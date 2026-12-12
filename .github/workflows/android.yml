@@ -24,7 +24,7 @@ concurrency:
 env:
   OPENMSX_REPO: muhanpong/openMSX-maxiwamoto
   OPENMSX_REF: ${{ inputs.openmsx_ref || 'topic/mobile-gles' }}
-  NDK_VERSION: 27.2.12479018 # r27c
+  NDK_VERSION: r27c
   JAVA_VERSION: "21"
   NODE_VERSION: "22"
 
@@ -50,11 +50,17 @@ jobs:
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "openMSX $OPENMSX_REPO $OPENMSX_REF -> $sha"
 
+      # sdkmanager exits non-zero on the runner image; fetch r27c directly.
       - name: Install NDK
-        run: |
+        id: ndk
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r27c
+          add-to-path: false
+
+      - run: |
+          echo "NDK_HOME=${{ steps.ndk.outputs.ndk-path }}" >> "$GITHUB_ENV"
           mkdir -p "$RUNNER_TEMP/logs"
-          yes 2>/dev/null | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" > "$RUNNER_TEMP/logs/ndk.log" 2>&1 || { tail -20 "$RUNNER_TEMP/logs/ndk.log"; exit 1; }
-          echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
 
       # libopenmsx.so + share.zip only change with the fork commit or the
       # build script, so a hit skips the whole openMSX build (~20+ min).
