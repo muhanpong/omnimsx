@@ -17,9 +17,11 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 /**
- * "Open with" / "Share" target for ROM, disk and tape files: copies the
- * file into share/software (the user folder when it is connected, and the
- * private mirror openMSX runs on), then starts the game screen with it.
+ * "Open with" / "Share" target for ROM, disk and tape files: keeps the file
+ * in the library by kind (share/software/roms, disks, tapes; the user folder
+ * when it is connected, and the private mirror openMSX runs on) or, to play
+ * it once, in home/received/ (see Received), then starts the game screen
+ * with it. The first time, the launcher or the game menu asks which.
  * No screen of its own.
  */
 public class OpenWithActivity extends Activity {
@@ -66,13 +68,15 @@ public class OpenWithActivity extends Activity {
             return null;
         }
         sysroms = loadSysroms();
+        mode = Received.mode(this);
+        Received.cleanOnce(home);
         java.util.List<String> rels = new java.util.ArrayList<>();
         java.util.List<String> kinds = new java.util.ArrayList<>();
         if (name.toLowerCase().endsWith(".zip")) {
             // openMSX only reads a zip's first file, and a zip may be a BIOS
             // pack: unpack every MSX file, BIOS files go to share/systemroms.
             java.util.List<String> entries = zipEntries(tmp);
-            String dir = entries.size() > 1 ? "share/software/" + name.substring(0, name.length() - 4).replaceAll("[/\\\\]", "_") + "/" : "share/software/";
+            String dir = entries.size() > 1 ? name.substring(0, name.length() - 4).replaceAll("[/\\\\]", "_") + "/" : "";
             try (ZipInputStream z = new ZipInputStream(new java.io.FileInputStream(tmp))) {
                 for (ZipEntry e; (e = z.getNextEntry()) != null; ) {
                     if (e.isDirectory()) continue;
@@ -85,7 +89,7 @@ public class OpenWithActivity extends Activity {
             } catch (Exception e) { Log.w(TAG, "unzip " + name, e); }
             tmp.delete();
         } else {
-            place(home, tmp, name, sha, "share/software/", rels, kinds);
+            place(home, tmp, name, sha, "", rels, kinds);
         }
         if (rels.isEmpty()) return null;
         String rel = rels.get(0), kind = kinds.get(0);
@@ -107,6 +111,9 @@ public class OpenWithActivity extends Activity {
         for (int i = rels.size() - 1; i >= 0; i--) if ("BIOS".equals(kinds.get(i))) { rels.remove(i); kinds.remove(i); }
         rel = rels.get(0); kind = kinds.get(0); local = new File(home, rel);
 
+        // Played once and no saved choice yet: the launcher / game menu asks
+        // whether to keep it in the library.
+        boolean ask = "ask".equals(mode);
         // A game is running: hand the file to it; the game's menu asks what to
         // do (insert the disk, switch game, load the state, type the text).
         if (gameRunning()) {
@@ -118,6 +125,7 @@ public class OpenWithActivity extends Activity {
                     o.put("rel", rr); o.put("kind", kinds.get(i));
                     o.put("name", rr.substring(rr.lastIndexOf('/') + 1));
                     o.put("path", new File(home, rr).getAbsolutePath());
+                    if (ask && Received.isOnce(rr)) o.put("ask", true);
                 } catch (Exception ignored) { }
                 arr.put(o);
             }
@@ -128,6 +136,7 @@ public class OpenWithActivity extends Activity {
         if (rels.size() > 1) {
             return new Intent(this, MainActivity.class)
                     .putExtra("openList", rels.toArray(new String[0])).putExtra("openKinds", kinds.toArray(new String[0]))
+                    .putExtra("askKeep", ask && Received.isOnce(rel))
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         }
         if ("ROM".equals(kind) || "DSK".equals(kind) || "CAS".equals(kind) || "TXT".equals(kind)) {
@@ -137,6 +146,7 @@ public class OpenWithActivity extends Activity {
             // with no game running only lands in the library with a note.
             return new Intent(this, MainActivity.class)
                     .putExtra("openRel", rel).putExtra("openKind", kind)
+                    .putExtra("askKeep", ask && Received.isOnce(rel))
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         }
         Intent game = new Intent(this, OpenMSXActivity.class);
@@ -149,6 +159,7 @@ public class OpenWithActivity extends Activity {
     }
 
     private java.util.Set<String> sysroms = new java.util.HashSet<>();
+    private String mode = "ask";
 
     /** sha1 of every system ROM openMSX knows (assets/sysrom-sha1.txt, scripts/mk_sysrom_sha1.py). */
     private java.util.Set<String> loadSysroms() {
@@ -181,10 +192,11 @@ public class OpenWithActivity extends Activity {
     /**
      * Puts one received file where it belongs: a known system ROM (by sha1)
      * into share/systemroms, a save state/replay into its folder, an MSX file
-     * into 'dir' unless the library already has the same file (sha1), then
-     * that one is used. Anything else is dropped.
+     * into its library folder (mode keep) or home/received/ (once / ask),
+     * under 'set' (a zip's own folder, or ""), unless the library already
+     * has the same file (sha1), then that one is used. Anything else is dropped.
      */
-    private void place(File home, File f, String name, String sha, String dir, java.util.List<String> rels, java.util.List<String> kinds) {
+    private void place(File home, File f, String name, String sha, String set, java.util.List<String> rels, java.util.List<String> kinds) {
         String kind = kindOf(name);
         String relDir;
         if (sysroms.contains(sha)) { kind = "BIOS"; relDir = "share/systemroms/"; }
@@ -194,7 +206,7 @@ public class OpenWithActivity extends Activity {
         else {
             String dup = findSame(new File(home, "share/software"), f.length(), sha, home);
             if (dup != null) { f.delete(); rels.add(dup); kinds.add(kind); return; }
-            relDir = dir;
+            relDir = ("keep".equals(mode) ? Received.libraryDir(kind) : Received.ONCE_DIR) + set;
         }
         File to = new File(home, relDir + name);
         to.getParentFile().mkdirs();

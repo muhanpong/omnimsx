@@ -266,7 +266,19 @@ async function openPending() {
   let p = null;
   try { p = await invoke('pending_open'); } catch (e) { return; }
   if (!p || !p.path) return;
+  // pages.js loads after this file: wait for it before asking or listing.
+  if (!window.Pages && document.readyState !== 'complete') await new Promise((r) => window.addEventListener('load', r, { once: true }));
   const entryOf = (x) => state.roms.find((r) => r.path === x.path) || { name: x.path.split('/').pop(), path: x.path, kind: x.kind || 'ROM', size: 0 };
+  if (p.ask && p.kind !== 'BIOS' && window.Pages) {
+    const list = (p.list && p.list.length ? p.list : [p]).map(entryOf).filter((e) => e.kind !== 'BIOS');
+    Pages.askKeep(list, async (out, kept) => {
+      if (kept) await refresh();
+      if (out.length > 1) Pages.openReceived(out, kept, true);
+      else if (out[0].kind === 'TXT') { Nav.back(); $('hint').textContent = out[0].name + ': 텍스트 파일은 게임 중에 받으면 바로 입력할 수 있습니다.'; }
+      else launch(out[0]);
+    });
+    return;
+  }
   if (p.list && p.list.length > 1 && window.Pages) { Pages.openReceived(p.list.map(entryOf)); return; }
   if (p.kind === 'BIOS') {
     const n = window.Pages ? (await Pages.usableReal(true)).length : 0;
@@ -360,6 +372,7 @@ async function importBios(cmd) {
 
 function renderPrefs() {
   renderOrientation();
+  renderOpenWith();
   renderBars();
   const box = $('videoPreset'); box.textContent = '';
   for (const [id, label] of VIDEO_PRESETS) {
@@ -438,6 +451,19 @@ async function renderBars(change) {
     $(id).classList.toggle('on', !!cur[key]);
     $(id).setAttribute('aria-checked', cur[key] ? 'true' : 'false');
     $(id).onclick = () => renderBars({ [key]: !cur[key] });
+  }
+}
+
+const OPEN_WITH = [['ask', '매번 묻기'], ['keep', '라이브러리에 보관'], ['once', '이번만 쓰기']];
+async function renderOpenWith() {
+  const box = $('openWith'); box.textContent = '';
+  let cur = 'ask';
+  if (invoke) { try { cur = (await invoke('received_files', {})).mode || 'ask'; } catch (e) { /* keep ask */ } }
+  for (const [v, l] of OPEN_WITH) {
+    const b = document.createElement('button');
+    b.textContent = l; b.className = v === cur ? 'on' : '';
+    b.onclick = async () => { if (invoke) { try { await invoke('received_files', { mode: v }); } catch (e) { /* ignore */ } } renderOpenWith(); };
+    box.appendChild(b);
   }
 }
 

@@ -529,6 +529,29 @@ public class OpenMSXActivity extends SDLActivity {
         /** 받은 파일: start it as a new game (after saving this one). */
         @JavascriptInterface
         public void switchTo(String rel, String kind) { runOnUiThread(() -> OpenMSXActivity.this.switchTo(rel, kind)); }
+        /**
+         * Received files played once (home/received/): mode "keep" moves them
+         * into the library (share/software/roms, ...), "once" leaves them;
+         * remember saves the mode for next time. rels/kinds are JSON arrays;
+         * returns the JSON array of paths (relative to the user folder) to use.
+         */
+        @JavascriptInterface
+        public String keepReceived(String rels, String kinds, String mode, boolean remember) {
+            org.json.JSONArray out = new org.json.JSONArray();
+            try {
+                org.json.JSONArray r = new org.json.JSONArray(rels), k = new org.json.JSONArray(kinds);
+                if (remember) Received.setMode(OpenMSXActivity.this, mode);
+                File home = new File(getFilesDir(), "home");
+                for (int i = 0; i < r.length(); i++) {
+                    String rel = r.getString(i);
+                    out.put("keep".equals(mode) ? Received.keep(home, rel, k.optString(i, kindOf(rel))) : rel);
+                }
+                if ("keep".equals(mode) && OmniStorage.hasAccess(OpenMSXActivity.this)) {
+                    new Thread(() -> OmniStorage.syncUp(OpenMSXActivity.this, new File(home, "share/software"), "share/software"), "omnimsx-keep").start();
+                }
+            } catch (Exception e) { Log.w(TAG, "keep received", e); }
+            return out.toString();
+        }
         /** First 4 kB of a received text file, for the preview. */
         @JavascriptInterface
         public String readText(String path) {

@@ -38,6 +38,13 @@ class SystemBarsArgs {
 }
 
 @InvokeArg
+class ReceivedArgs {
+    var mode: String? = null
+    var keep: Array<String>? = null
+    var kinds: Array<String>? = null
+}
+
+@InvokeArg
 class OrientationArgs {
     var mode: String? = null
 }
@@ -374,11 +381,34 @@ class OpenMSXPlugin(private val activity: Activity) : Plugin(activity) {
         val o = JSObject()
         if (p != null && p.isNotEmpty()) {
             o.put("path", p[0].first); o.put("kind", p[0].second)
+            o.put("ask", MainActivity.pendingAsk)
             val arr = org.json.JSONArray()
             for ((r, k) in p) arr.put(org.json.JSONObject().put("path", r).put("kind", k))
             o.put("list", arr)
         }
         invoke.resolve(o)
+    }
+
+    /**
+     * Received files: what to do with files from other apps (mode
+     * "ask" | "keep" | "once"; null reads it), and keep = paths of played-once
+     * files (home/received/...) to move into the library now. Returns
+     * {mode, paths: [new path relative to the user folder, in order]}.
+     */
+    @Command
+    fun receivedFiles(invoke: Invoke) {
+        val args = invoke.parseArgs(ReceivedArgs::class.java)
+        bg(invoke) {
+            args.mode?.let { Received.setMode(activity, it) }
+            val out = JSArray()
+            val keep = args.keep
+            if (keep != null && keep.isNotEmpty()) {
+                val home = File(activity.filesDir, "home")
+                for (i in keep.indices) out.put(Received.keep(home, keep[i], args.kinds?.getOrNull(i) ?: OpenMSXActivity.kindOf(keep[i])))
+                if (OmniStorage.hasAccess(activity)) OmniStorage.syncUp(activity, File(home, "share/software"), "share/software")
+            }
+            invoke.resolve(JSObject().put("mode", Received.mode(activity)).put("paths", out))
+        }
     }
 
     /** Pick system ROM files (zip too) and copy them into share/systemroms. */

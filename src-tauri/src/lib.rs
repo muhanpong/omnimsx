@@ -358,6 +358,24 @@ async fn system_bars(
     }
 }
 
+/// Files opened from other apps: mode ask | keep | once (None reads it);
+/// keep = played-once paths to move into the library now.
+#[tauri::command]
+async fn received_files(app: tauri::AppHandle, mode: Option<String>, keep: Option<Vec<String>>, kinds: Option<Vec<String>>) -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "android")]
+    {
+        native(&app)
+            .0
+            .run_mobile_plugin("receivedFiles", serde_json::json!({ "mode": mode, "keep": keep, "kinds": kinds }))
+            .map_err(|e| e.to_string())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (&app, &keep, &kinds);
+        Ok(serde_json::json!({ "mode": mode.unwrap_or_else(|| "ask".into()), "paths": [] }))
+    }
+}
+
 /// Game screen rotation (auto | landscape | portrait); None reads it.
 #[tauri::command]
 async fn orientation(app: tauri::AppHandle, mode: Option<String>) -> Result<serde_json::Value, String> {
@@ -467,6 +485,7 @@ pub fn run() {
             import_bios_folder,
             open_file,
             orientation,
+            received_files,
             system_bars,
             pending_open,
             auto_thumb,
