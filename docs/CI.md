@@ -1,0 +1,26 @@
+# Android CI
+
+`.github/workflows/android.yml` runs on pushes to `main`, on pull requests
+and by hand (Actions → Android → Run workflow).
+
+1. **apk**: builds `libopenmsx.so` and `share.zip` from
+   `muhanpong/openMSX-maxiwamoto` (default `topic/mobile-gles`) with NDK r27c
+   through `scripts/build-openmsx-android.sh`, then the Tauri debug APK
+   (aarch64). The APK is uploaded as the run's artifact
+   `omnimsx-<commit>-debug-apk` (kept 30 days).
+2. **smoke-test**: installs the APK on an x86_64 API 34 emulator (ARM
+   translation), opens the launcher, then the game screen with C-BIOS, and
+   uploads screenshots and logcat. It doesn't fail the run (`continue-on-error`).
+
+## Caching
+
+- openMSX outputs are cached by fork commit + NDK version + build script, so
+  the long openMSX build only runs when the fork moves.
+- 3rd party tarballs, Rust (`rust-cache`), npm and Gradle are cached too.
+- To build another fork branch or commit: Run workflow → `openmsx_ref`.
+
+## Notes
+
+- No system ROMs are used in CI; only C-BIOS from openMSX's share/.
+- Each runner signs with its own debug key, so an APK from CI can't be
+  installed over one built elsewhere (uninstall first).

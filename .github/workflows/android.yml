@@ -1,0 +1,172 @@
+name: Android
+
+# Builds libopenmsx.so from the openMSX fork, then the Tauri debug APK, and
+# starts it on an emulator. See docs/BUILD-android.md and docs/CI.md.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      openmsx_ref:
+        description: "openMSX fork branch, tag or commit"
+        default: topic/mobile-gles
+      smoke_test:
+        description: "Start the APK on an emulator"
+        type: boolean
+        default: true
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  OPENMSX_REPO: muhanpong/openMSX-maxiwamoto
+  OPENMSX_REF: ${{ inputs.openmsx_ref || 'topic/mobile-gles' }}
+  NDK_VERSION: 27.2.12479018 # r27c
+  JAVA_VERSION: "21"
+  NODE_VERSION: "22"
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    outputs:
+      artifact: ${{ steps.names.outputs.artifact }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Resolve openMSX commit
+        id: openmsx
+        run: |
+          sha=$(git ls-remote "https://github.com/$OPENMSX_REPO" "$OPENMSX_REF" | head -1 | cut -f1)
+          # A commit id is not listed by ls-remote; use it as given.
+          [ -n "$sha" ] || sha="$OPENMSX_REF"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "openMSX $OPENMSX_REPO $OPENMSX_REF -> $sha"
+
+      - name: Install NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" > /dev/null
+          echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+
+      # libopenmsx.so + share.zip only change with the fork commit or the
+      # build script, so a hit skips the whole openMSX build (~20+ min).
+      - name: Cache openMSX build
+        id: cache-openmsx
+        uses: actions/cache@v4
+        with:
+          path: |
+            src-tauri/gen/android/openmsx-libs
+            src-tauri/gen/android/app/src/main/assets/share.zip
+          key: openmsx-android-${{ steps.openmsx.outputs.sha }}-ndk${{ env.NDK_VERSION }}-${{ hashFiles('scripts/build-openmsx-android.sh') }}
+
+      - name: Check out openMSX
+        if: steps.cache-openmsx.outputs.cache-hit != 'true'
+        uses: actions/checkout@v5
+        with:
+          repository: ${{ env.OPENMSX_REPO }}
+          ref: ${{ steps.openmsx.outputs.sha }}
+          path: openMSX
+
+      # 3rd party source tarballs (SDL3, FreeType, Tcl, ...) keyed on the
+      # fork's package list, so a fork update doesn't download them again.
+      - name: Cache 3rd party downloads
+        if: steps.cache-openmsx.outputs.cache-hit != 'true'
+        uses: actions/cache@v4
+        with:
+          path: openMSX/derived/3rdparty/download
+          key: openmsx-3rdparty-${{ hashFiles('openMSX/build/3rdparty_libraries.py', 'openMSX/build/packages.py') }}
+          restore-keys: openmsx-3rdparty-
+
+      - name: Build openMSX for Android
+        if: steps.cache-openmsx.outputs.cache-hit != 'true'
+        run: scripts/build-openmsx-android.sh "$GITHUB_WORKSPACE/openMSX"
+
+      - name: Show openMSX outputs
+        run: ls -l src-tauri/gen/android/openmsx-libs/arm64-v8a src-tauri/gen/android/app/src/main/assets/share.zip
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: android-aarch64
+
+      - uses: gradle/actions/setup-gradle@v5
+
+      - run: npm ci
+
+      - name: Build APK
+        run: npx tauri android build --apk --target aarch64 --debug
+
+      - name: Name artifact
+        id: names
+        run: |
+          apk=$(find src-tauri/gen/android/app/build/outputs/apk -name '*.apk' | head -1)
+          echo "Built $apk"
+          ls -l "$apk"
+          mkdir -p out
+          cp "$apk" "out/omnimsx-${GITHUB_SHA::7}-debug.apk"
+          echo "artifact=omnimsx-${GITHUB_SHA::7}-debug-apk" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: ${{ steps.names.outputs.artifact }}
+          path: out/*.apk
+          if-no-files-found: error
+          retention-days: 30
+
+  # Starts the launcher and the game screen (C-BIOS) on an x86_64 emulator.
+  # The APK is arm64 only; Android 11+ x86_64 images run it through their
+  # ARM translation, so this checks "does it start", not speed.
+  smoke-test:
+    needs: apk
+    if: github.event_name != 'workflow_dispatch' || inputs.smoke_test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v5
+        with:
+          name: ${{ needs.apk.outputs.artifact }}
+          path: apk
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run on emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: bash scripts/ci-smoke-test.sh apk/*.apk smoke
+
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: smoke-test-${{ github.run_id }}
+          path: smoke
+          if-no-files-found: ignore
+          retention-days: 14
