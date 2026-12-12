@@ -116,7 +116,10 @@ final class HoldMenu extends View {
         if (!showing()) return;
         Item it = hot >= 0 ? items.get(hot) : null;
         cancel();
-        if (it != null) { performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY); it.run.run(); }
+        // Run it after the touch event: release() is called from inside a
+        // panel's touch loop, and items that change the controls (keyboard,
+        // pick mode, 원래대로) rebuild that panel's button list.
+        if (it != null) { performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY); post(it.run); }
     }
 
     void cancel() {
