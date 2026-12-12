@@ -66,7 +66,7 @@ jobs:
       # build script, so a hit skips the whole openMSX build (~20+ min).
       - name: Cache openMSX build
         id: cache-openmsx
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: |
             src-tauri/gen/android/openmsx-libs
@@ -108,43 +108,67 @@ jobs:
       - name: Show openMSX outputs
         run: ls -l src-tauri/gen/android/openmsx-libs/arm64-v8a src-tauri/gen/android/app/src/main/assets/share.zip
 
-      - uses: actions/setup-java@v5
+      # Saved right away, so a later failing step doesn't cost the build.
+      - name: Save openMSX build
+        if: steps.cache-openmsx.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            src-tauri/gen/android/openmsx-libs
+            src-tauri/gen/android/app/src/main/assets/share.zip
+          key: ${{ steps.cache-openmsx.outputs.cache-primary-key }}
+
+      - id: java
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: ${{ env.JAVA_VERSION }}
 
-      - uses: actions/setup-node@v5
+      - id: node
+        uses: actions/setup-node@v5
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
 
-      - uses: dtolnay/rust-toolchain@stable
+      - id: rust
+        uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
 
-      - uses: Swatinem/rust-cache@v2
+      - id: rustcache
+        uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
           key: android-aarch64
 
-      - uses: gradle/actions/setup-gradle@v5
+      - id: gradle
+        uses: gradle/actions/setup-gradle@v5
 
-      - run: npm ci
+      - id: npm
+        run: npm ci 2>&1 | tee "$RUNNER_TEMP/logs/npm.log"
 
       - name: Build APK
+        id: apkbuild
         run: npx tauri android build --apk --target aarch64 --debug 2>&1 | tee "$RUNNER_TEMP/logs/apk.log"
 
       # Job logs need a GitHub sign-in; annotations don't. Put the end of
       # the failing log in one so a failure can be read from the PR checks.
       - name: Report failure
         if: failure()
+        env:
+          OUTCOMES: >-
+            java=${{ steps.java.outcome }} node=${{ steps.node.outcome }}
+            rust=${{ steps.rust.outcome }} rust-cache=${{ steps.rustcache.outcome }}
+            gradle=${{ steps.gradle.outcome }} npm=${{ steps.npm.outcome }}
+            apk=${{ steps.apkbuild.outcome }}
         run: |
+          echo "::error title=step outcomes::$OUTCOMES"
           f=$(ls -t "$RUNNER_TEMP"/logs/*.log 2>/dev/null | head -1)
           [ -n "$f" ] || exit 0
           esc() { cut -c1-400 | sed 's/%/%25/g'; }
           # One annotation per line (10 errors + 10 warnings per step), errors first.
           grep -E 'error:|Error [0-9]|\*\*\*|No such file|not found|CMake Error|FAILED|Could not|Exception' "$f" \
-            | grep -vE '^\S*(clang|gcc|g\+\+|ar) ' | head -10 | esc | while IFS= read -r l; do echo "::error title=$(basename "$f")::$l"; done
+            | grep -vE '^\S*(clang|gcc|g\+\+|ar) ' | head -8 | esc | while IFS= read -r l; do echo "::error title=$(basename "$f")::$l"; done
           grep -v '^\s*$' "$f" | tail -10 | esc | while IFS= read -r l; do echo "::warning title=tail $(basename "$f")::$l"; done
 
       - name: Name artifact
