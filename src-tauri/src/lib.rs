@@ -49,14 +49,24 @@ fn kind_of(name: &str) -> Option<&'static str> {
     }
 }
 
-/// The user folder, Documents/OmniMSX: roms/, disks/, tapes/ hold the
-/// software the library lists; bios/, saves/ and screenshots/ are used by
-/// openMSX (see OmniStorage.java).
+/// Folders of the user folder Documents/OmniMSX. It is laid out like
+/// openMSX's own user folder (~/.openMSX), so it can serve as OPENMSX_HOME.
+const DIRS: [&str; 7] = [
+    "share", "share/systemroms", "share/software",
+    "persistent", "savestates", "screenshots", "replays",
+];
+
+#[cfg(target_os = "android")]
+fn native(app: &tauri::AppHandle) -> tauri::State<'_, Native> {
+    app.state::<Native>()
+}
+
+/// The user folder. Android: only shown (access goes through the system
+/// folder picker, see OmniStorage.java). Desktop: ~/Documents/OmniMSX.
 fn rom_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
     #[cfg(target_os = "android")]
     {
-        let dir: RomDir = app
-            .state::<Native>()
+        let dir: RomDir = native(app)
             .0
             .run_mobile_plugin("romDir", ())
             .map_err(|e| e.to_string())?;
@@ -65,22 +75,29 @@ fn rom_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
     #[cfg(not(target_os = "android"))]
     {
         let dir = app.path().document_dir().map_err(|e| e.to_string())?.join("OmniMSX");
-        for sub in ["roms", "disks", "tapes", "bios", "saves", "screenshots"] {
+        for sub in DIRS {
             std::fs::create_dir_all(dir.join(sub)).map_err(|e| e.to_string())?;
         }
         Ok(dir)
     }
 }
 
-fn add_media(dir: &std::path::Path, out: &mut Vec<RomEntry>) {
+#[cfg(not(target_os = "android"))]
+fn add_media(dir: &std::path::Path, depth: u32, out: &mut Vec<RomEntry>) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        let Some(kind) = kind_of(&name) else { continue };
-        let Ok(meta) = entry.metadata() else { continue };
-        if !meta.is_file() {
+        if name.starts_with('.') {
             continue;
         }
+        let Ok(meta) = entry.metadata() else { continue };
+        if meta.is_dir() {
+            if depth < 3 {
+                add_media(&entry.path(), depth + 1, out);
+            }
+            continue;
+        }
+        let Some(kind) = kind_of(&name) else { continue };
         out.push(RomEntry {
             name,
             path: entry.path().to_string_lossy().into_owned(),
@@ -90,17 +107,32 @@ fn add_media(dir: &std::path::Path, out: &mut Vec<RomEntry>) {
     }
 }
 
-/// Software in the user folder and its roms/, disks/ and tapes/ folders.
+#[cfg(target_os = "android")]
+#[derive(Deserialize)]
+struct MediaList {
+    items: Vec<RomEntry>,
+}
+
+/// ROM, disk and tape files in share/software. On Android `path` is
+/// relative to the user folder; launch takes it as is.
 #[tauri::command]
-fn list_roms(app: tauri::AppHandle) -> Result<Vec<RomEntry>, String> {
-    let root = rom_dir(&app)?;
-    let mut out = Vec::new();
-    add_media(&root, &mut out);
-    for sub in ["roms", "disks", "tapes"] {
-        add_media(&root.join(sub), &mut out);
+async fn list_roms(app: tauri::AppHandle) -> Result<Vec<RomEntry>, String> {
+    #[cfg(target_os = "android")]
+    {
+        let list: MediaList = native(&app)
+            .0
+            .run_mobile_plugin("listMedia", ())
+            .map_err(|e| e.to_string())?;
+        Ok(list.items)
     }
-    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
-    Ok(out)
+    #[cfg(not(target_os = "android"))]
+    {
+        let root = rom_dir(&app)?;
+        let mut out = Vec::new();
+        add_media(&root.join("share/software"), 0, &mut out);
+        out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        Ok(out)
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -108,49 +140,95 @@ fn list_roms(app: tauri::AppHandle) -> Result<Vec<RomEntry>, String> {
 pub struct StorageStatus {
     pub granted: bool,
     pub root: String,
+    /// share/systemroms is empty: offer to import system ROMs.
+    #[serde(default)]
+    pub needs_bios: bool,
 }
 
-/// Whether the app may use Documents/OmniMSX (Android asks for access).
+#[cfg(not(target_os = "android"))]
+fn desktop_status(app: &tauri::AppHandle) -> Result<StorageStatus, String> {
+    let root = rom_dir(app)?;
+    let needs_bios = std::fs::read_dir(root.join("share/systemroms"))
+        .map(|mut d| d.next().is_none())
+        .unwrap_or(true);
+    Ok(StorageStatus { granted: true, root: root.to_string_lossy().into_owned(), needs_bios })
+}
+
+/// Whether Documents/OmniMSX is connected (Android) and has system ROMs.
 #[tauri::command]
-fn storage_status(app: tauri::AppHandle) -> Result<StorageStatus, String> {
+async fn storage_status(app: tauri::AppHandle) -> Result<StorageStatus, String> {
     #[cfg(target_os = "android")]
     {
-        app.state::<Native>()
-            .0
-            .run_mobile_plugin("storageStatus", ())
-            .map_err(|e| e.to_string())
+        native(&app).0.run_mobile_plugin("storageStatus", ()).map_err(|e| e.to_string())
     }
     #[cfg(not(target_os = "android"))]
     {
-        let root = rom_dir(&app)?;
-        Ok(StorageStatus { granted: true, root: root.to_string_lossy().into_owned() })
+        desktop_status(&app)
     }
 }
 
-/// Opens Android's "all files access" screen for this app.
+/// Android: the system folder picker, opened at Documents/OmniMSX. The
+/// grant covers that one folder only and is kept across restarts.
 #[tauri::command]
-fn request_storage(app: tauri::AppHandle) -> Result<(), String> {
+async fn request_storage(app: tauri::AppHandle) -> Result<StorageStatus, String> {
     #[cfg(target_os = "android")]
     {
-        app.state::<Native>()
-            .0
-            .run_mobile_plugin::<serde_json::Value>("requestStorage", ())
-            .map_err(|e| e.to_string())?;
+        native(&app).0.run_mobile_plugin("requestStorage", ()).map_err(|e| e.to_string())
     }
-    let _ = &app;
-    Ok(())
+    #[cfg(not(target_os = "android"))]
+    {
+        desktop_status(&app)
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportResult {
+    pub count: u32,
+    #[serde(default)]
+    pub cancelled: bool,
+}
+
+/// Pick system ROM files (zip archives are unpacked) into share/systemroms.
+#[tauri::command]
+async fn import_bios_files(app: tauri::AppHandle) -> Result<ImportResult, String> {
+    #[cfg(target_os = "android")]
+    {
+        native(&app).0.run_mobile_plugin("importBiosFiles", ()).map_err(|e| e.to_string())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = &app;
+        Err("데스크톱에서는 share/systemroms 폴더에 직접 넣어 주세요".into())
+    }
+}
+
+/// Pick a folder; its system ROM files are copied into share/systemroms.
+#[tauri::command]
+async fn import_bios_folder(app: tauri::AppHandle) -> Result<ImportResult, String> {
+    #[cfg(target_os = "android")]
+    {
+        native(&app).0.run_mobile_plugin("importBiosFolder", ()).map_err(|e| e.to_string())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = &app;
+        Err("데스크톱에서는 share/systemroms 폴더에 직접 넣어 주세요".into())
+    }
 }
 
 #[tauri::command]
-fn rom_folder(app: tauri::AppHandle) -> Result<String, String> {
+async fn rom_folder(app: tauri::AppHandle) -> Result<String, String> {
     Ok(rom_dir(&app)?.to_string_lossy().into_owned())
 }
 
+/// Android: cart / disk are relative to the user folder; the plugin copies
+/// the folder to the private mirror openMSX runs on, then starts the game.
 #[tauri::command]
-fn launch(app: tauri::AppHandle, args: LaunchArgs) -> Result<(), String> {
+async fn launch(app: tauri::AppHandle, args: LaunchArgs) -> Result<(), String> {
     #[cfg(target_os = "android")]
     {
-        app.state::<Native>()
+        native(&app)
             .0
             .run_mobile_plugin::<serde_json::Value>("launch", args)
             .map_err(|e| e.to_string())?;
@@ -159,20 +237,22 @@ fn launch(app: tauri::AppHandle, args: LaunchArgs) -> Result<(), String> {
     #[cfg(not(target_os = "android"))]
     {
         // Desktop: start the openmsx binary as its own window.
-        let _ = &app;
+        let root = rom_dir(&app)?;
+        let abs = |p: &String| root.join(p).to_string_lossy().into_owned();
         let mut cmd = std::process::Command::new(
             std::env::var("OPENMSX_BIN").unwrap_or_else(|_| "openmsx".into()),
         );
         cmd.args(["-machine", &args.machine]);
         if let Some(c) = &args.cart {
-            cmd.args(["-cart", c]);
+            cmd.args(["-cart", &abs(c)]);
         }
         if let Some(d) = &args.disk {
-            cmd.args(["-diska", d]);
+            cmd.args(["-diska", &abs(d)]);
         }
         for c in &args.commands {
             cmd.args(["-command", c]);
         }
+        cmd.env("OPENMSX_HOME", &root);
         cmd.spawn().map_err(|e| e.to_string())?;
         Ok(())
     }
@@ -203,7 +283,15 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![list_roms, rom_folder, launch, storage_status, request_storage])
+        .invoke_handler(tauri::generate_handler![
+            list_roms,
+            rom_folder,
+            launch,
+            storage_status,
+            request_storage,
+            import_bios_files,
+            import_bios_folder
+        ])
         .run(tauri::generate_context!())
         .expect("error while building tauri application");
 }

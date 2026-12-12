@@ -36,11 +36,16 @@ import java.util.zip.ZipInputStream;
  * The native game screen: openMSX drawing with OpenGL ES 3.0 through SDL3.
  * The launcher (later the Tauri webview) starts it with intent extras:
  *   "machine"  machine config name (default C-BIOS_MSX2+)
- *   "cart"     path of a cartridge ROM to insert (optional)
- *   "disk"     path of a disk image to insert (optional)
+ *   "cart"     cartridge ROM to insert (optional)
+ *   "disk"     disk image to insert (optional)
+ *              both relative to the user folder (share/software/x.rom)
+ *              or absolute paths
  *   "commands" Tcl commands run at start-up (-command), e.g. settings
- *   "romDir"   the user folder (Documents/OmniMSX); the in-game media
- *              picker lists it and its roms/, disks/, tapes/ folders
+ *
+ * openMSX runs on filesDir/home (OPENMSX_HOME), a private mirror of the
+ * user folder Documents/OmniMSX (see OmniStorage). The launcher copies the
+ * folder down before it starts this screen; when the run ends, what openMSX
+ * wrote (SRAM, savestates, screenshots, replays, disk images) is copied back.
  *
  * On top of the SDL surface sits a small menu button and, when opened, the
  * in-game menu: a WebView showing assets/ingame/, which drives openMSX
@@ -63,9 +68,7 @@ public class OpenMSXActivity extends SDLActivity {
         File home = new File(getFilesDir(), "home");
         try {
             extractShareIfNeeded(share);
-            home.mkdirs();
-            // saves, screenshots and system ROMs live in Documents/OmniMSX.
-            if (OmniStorage.ensureFolders(this)) OmniStorage.linkInto(home);
+            for (String d : OmniStorage.DIRS) new File(home, d).mkdirs();
             Os.setenv("OPENMSX_SYSTEM_DATA", share.getAbsolutePath(), true);
             Os.setenv("OPENMSX_HOME", home.getAbsolutePath(), true);
         } catch (IOException | ErrnoException e) {
@@ -174,18 +177,38 @@ public class OpenMSXActivity extends SDLActivity {
             return o.toString();
         }
 
-        /** Files in the ROM folder, for swapping media: JSON [{name,path,kind}]. */
+        /** share/software in the mirror, for swapping media: JSON [{name,path,kind}]. */
         @JavascriptInterface
         public String listMedia() {
-            // Documents/OmniMSX and its roms/, disks/, tapes/ folders.
+            ArrayList<File> files = new ArrayList<>();
+            collectMedia(new File(home(), "share/software"), 0, files);
+            files.sort((x, y) -> x.getName().compareToIgnoreCase(y.getName()));
             JSONArray a = new JSONArray();
-            for (File f : OmniStorage.mediaFiles()) {
+            for (File f : files) {
                 JSONObject o = new JSONObject();
                 try { o.put("name", f.getName()); o.put("path", f.getAbsolutePath()); o.put("kind", kindOf(f.getName())); } catch (Exception ignored) { }
                 a.put(o);
             }
             return a.toString();
         }
+    }
+
+    private File home() { return new File(getFilesDir(), "home"); }
+
+    private static void collectMedia(File dir, int depth, ArrayList<File> out) {
+        File[] kids = dir.listFiles();
+        if (kids == null) return;
+        for (File k : kids) {
+            if (k.getName().startsWith(".")) continue;
+            if (k.isDirectory()) { if (depth < 3) collectMedia(k, depth + 1, out); }
+            else if (kindOf(k.getName()) != null) out.add(k);
+        }
+    }
+
+    /** A launcher path: relative ones are inside the user folder mirror. */
+    private String resolve(String p) {
+        if (p == null || p.isEmpty()) return null;
+        return p.startsWith("/") ? p : new File(home(), p).getAbsolutePath();
     }
 
     static String kindOf(String name) {
@@ -201,8 +224,26 @@ public class OpenMSXActivity extends SDLActivity {
     }
 
     @Override
+    protected void onStop() {
+        super.onStop();
+        // Going to the background may end the process without onDestroy:
+        // copy back saves and screenshots made so far.
+        if (!isFinishing() && OmniStorage.hasAccess(this)) {
+            new Thread(() -> {
+                for (String rel : new String[] {"persistent", "savestates", "screenshots", "replays"}) {
+                    OmniStorage.syncUp(this, new File(home(), rel), rel);
+                }
+            }, "omnimsx-sync").start();
+        }
+    }
+
+    @Override
     protected void onDestroy() {
         super.onDestroy();
+        // openMSX has exited now (SDL joined its thread): copy back what it wrote.
+        if (OmniStorage.hasAccess(this)) {
+            for (String rel : OmniStorage.UP) OmniStorage.syncUp(this, new File(home(), rel), rel);
+        }
         // This activity has a process of its own (":game"). openMSX and SDL
         // keep global state, so end the process with the run; the next
         // launch starts from a clean process.
@@ -220,9 +261,9 @@ public class OpenMSXActivity extends SDLActivity {
         String machine = getIntent().getStringExtra("machine");
         args.add("-machine");
         args.add(machine != null ? machine : "C-BIOS_MSX2+");
-        String cart = getIntent().getStringExtra("cart");
+        String cart = resolve(getIntent().getStringExtra("cart"));
         if (cart != null) { args.add("-cart"); args.add(cart); }
-        String disk = getIntent().getStringExtra("disk");
+        String disk = resolve(getIntent().getStringExtra("disk"));
         if (disk != null) { args.add("-diska"); args.add(disk); }
         String[] commands = getIntent().getStringArrayExtra("commands");
         if (commands != null) for (String c : commands) { args.add("-command"); args.add(c); }

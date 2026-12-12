@@ -34,10 +34,10 @@
 
   <section class="storage" id="storage" hidden>
     <div class="grow">
-      <div class="title">저장소 접근이 필요합니다</div>
-      <div class="sub">ROM·BIOS·세이브를 Documents/OmniMSX 폴더에 두고 씁니다. 다음 화면에서 OmniMSX의 "모든 파일 접근"을 켜 주세요.</div>
+      <div class="title">OmniMSX 폴더 연결</div>
+      <div class="sub">이 앱은 Documents/OmniMSX 폴더 하나만 씁니다. 다음 화면에서 폴더를 만들거나 고른 뒤 "이 폴더 사용"을 눌러 주세요. 다른 파일에는 접근하지 않습니다.</div>
     </div>
-    <button class="primary small" id="storageBtn">허용하기</button>
+    <button class="primary small" id="storageBtn">연결하기</button>
   </section>
 
   <div class="sectionhead"><h2>내 소프트웨어</h2><span class="sub" id="count"></span></div>
@@ -71,6 +71,27 @@
   <div class="row">openMSX 코어<span class="sub">fork 306ff16 + GLES 3.0</span></div>
   <div class="row">라이선스<span class="sub">GPL-2.0</span></div>
   <div class="row">사용자 폴더<span class="sub" id="romFolder">-</span></div>
+  <button class="row rowbtn" id="toBios">시스템 ROM(BIOS) 가져오기<span class="sub" id="biosState">›</span></button>
+  <button class="row rowbtn" id="relink">다른 폴더로 다시 연결<span class="sub">›</span></button>
+</main>
+
+<main id="bios" class="screen" hidden>
+  <header class="top">
+    <div class="brand">
+      <button class="icon" id="biosBack" aria-label="뒤로">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+      </button>
+      <h1>시스템 ROM</h1>
+    </div>
+  </header>
+  <p class="lead" id="biosLead">share/systemroms 폴더가 비어 있습니다. 직접 가진 MSX 시스템 ROM(BIOS)을 가져올까요?</p>
+  <p class="hint">가져온 파일은 Documents/OmniMSX/share/systemroms에 복사됩니다. zip은 풀어서 넣습니다. 실제 기종(예: Panasonic FS-A1GT)은 이 ROM이 있어야 켜지고, 없어도 C-BIOS 기종으로는 바로 쓸 수 있습니다.</p>
+  <div class="stack">
+    <button class="primary" id="biosFolder">폴더에서 가져오기</button>
+    <button class="ghost wide" id="biosFiles">파일 선택 (zip 가능)</button>
+    <button class="ghost wide" id="biosSkip">건너뛰기, C-BIOS로 계속</button>
+  </div>
+  <p class="result" id="biosResult" role="status" hidden></p>
 </main>
 
 <script src="app.js"></script>

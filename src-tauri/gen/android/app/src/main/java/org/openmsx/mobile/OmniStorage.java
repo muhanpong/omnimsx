@@ -1,106 +1,378 @@
 package org.openmsx.mobile;
 
-import android.Manifest;
+import android.content.ContentResolver;
 import android.content.Context;
-import android.content.pm.PackageManager;
-import android.os.Build;
-import android.os.Environment;
-import android.system.ErrnoException;
-import android.system.Os;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.UriPermission;
+import android.database.Cursor;
+import android.net.Uri;
+import android.provider.DocumentsContract;
+import android.provider.DocumentsContract.Document;
 import android.util.Log;
 
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 
 /**
- * The user's folder, Documents/OmniMSX in shared storage:
+ * The user's folder, Documents/OmniMSX, laid out like openMSX's own user
+ * folder (~/.openMSX):
  *
- *   roms/  disks/  tapes/   software the library lists
- *   bios/                   system ROMs (any file name: openMSX finds them by sha1)
- *   saves/                  openMSX savestates
- *   screenshots/            openMSX screenshots
+ *   share/systemroms/   system ROMs (BIOS); any file name, openMSX uses sha1
+ *   share/software/     the user's ROMs, disks and tapes (library)
+ *   persistent/         SRAM and other data openMSX keeps per machine
+ *   savestates/  screenshots/  replays/
  *
- * openMSX's own home stays private (filesDir/home); the parts of it a user
- * cares about are symbolic links into this folder, so openMSX needs no
- * special paths. The native code needs plain file paths, so the app asks
- * for "all files access" (Android 11+) or the storage permission (older).
+ * Access is limited to this one folder: the user grants it once in the
+ * system folder picker (Storage Access Framework), and the grant is kept.
+ * openMSX needs plain file paths, so it runs on a private mirror with the
+ * same layout (filesDir/home, its OPENMSX_HOME): the game screen copies the
+ * folder down when it starts (only new or changed files) and writes back
+ * what openMSX produced when it stops.
  */
 public final class OmniStorage {
     private static final String TAG = "OmniMSX";
-    public static final String[] FOLDERS = { "roms", "disks", "tapes", "bios", "saves", "screenshots" };
-    public static final String[] MEDIA_FOLDERS = { "roms", "disks", "tapes" };
+    private static final String PREFS = "omnimsx";
+    private static final String KEY_TREE = "tree";
+    private static final String EXTERNAL = "com.android.externalstorage.documents";
+
+    /** Folders created in the user folder. */
+    public static final String[] DIRS = {
+        "share", "share/systemroms", "share/software",
+        "persistent", "savestates", "screenshots", "replays",
+    };
+    /** Copied to the mirror when a game starts. */
+    public static final String[] DOWN = { "share/systemroms", "share/software", "persistent", "savestates", "replays" };
+    /** Written back when it stops (share/software: changed disk images). */
+    public static final String[] UP = { "persistent", "savestates", "screenshots", "replays", "share/software" };
+
+    /** Largest file a system ROM import takes (bigger ones are no BIOS). */
+    private static final long MAX_ROM = 4L << 20;
 
     private OmniStorage() {}
 
-    public static File root() {
-        return new File(Environment.getExternalStoragePublicDirectory(
-                Environment.DIRECTORY_DOCUMENTS), "OmniMSX");
+    // ---- the grant -------------------------------------------------------
+
+    public static Uri tree(Context c) {
+        String s = prefs(c).getString(KEY_TREE, null);
+        return s != null ? Uri.parse(s) : null;
     }
 
     public static boolean hasAccess(Context c) {
-        if (Build.VERSION.SDK_INT >= 30) return Environment.isExternalStorageManager();
-        return c.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)
-                == PackageManager.PERMISSION_GRANTED;
-    }
-
-    /** Creates the folders; returns whether the root is usable. */
-    public static boolean ensureFolders(Context c) {
-        if (!hasAccess(c)) return false;
-        File root = root();
-        for (String f : FOLDERS) new File(root, f).mkdirs();
-        return root.isDirectory() && root.canWrite();
-    }
-
-    /** Points the parts of openMSX's home at the user's folder. */
-    public static void linkInto(File home) {
-        File root = root();
-        link(new File(home, "share/systemroms"), new File(root, "bios"));
-        link(new File(home, "share/software"), root);
-        link(new File(home, "savestates"), new File(root, "saves"));
-        link(new File(home, "screenshots"), new File(root, "screenshots"));
-    }
-
-    private static void link(File at, File target) {
-        try {
-            at.getParentFile().mkdirs();
-            String path = at.getAbsolutePath();
-            try {
-                if (target.getAbsolutePath().equals(Os.readlink(path))) return;
-                at.delete(); // a link to somewhere else
-            } catch (ErrnoException notALink) {
-                if (at.isDirectory()) {
-                    // A real folder from an older version: keep its files.
-                    String[] kids = at.list();
-                    if (kids != null && kids.length > 0) {
-                        at.renameTo(new File(path + ".old"));
-                    } else {
-                        at.delete();
-                    }
-                }
-            }
-            Os.symlink(target.getAbsolutePath(), path);
-        } catch (ErrnoException e) {
-            Log.w(TAG, "Could not link " + at + " -> " + target, e);
+        Uri t = tree(c);
+        if (t == null) return false;
+        for (UriPermission p : c.getContentResolver().getPersistedUriPermissions()) {
+            if (p.getUri().equals(t) && p.isReadPermission() && p.isWritePermission()) return true;
         }
+        return false;
     }
 
-    /** Software files in the root and in roms/, disks/ and tapes/. */
-    public static List<File> mediaFiles() {
-        File root = root();
-        List<File> out = new ArrayList<>();
-        addMedia(root, out);
-        for (String f : MEDIA_FOLDERS) addMedia(new File(root, f), out);
-        out.sort((x, y) -> x.getName().compareToIgnoreCase(y.getName()));
+    /** Keeps the grant for the folder the user picked. */
+    public static void takeTree(Context c, Uri treeUri) {
+        c.getContentResolver().takePersistableUriPermission(treeUri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        prefs(c).edit().putString(KEY_TREE, treeUri.toString()).commit();
+    }
+
+    /** Where the picker opens: Documents/OmniMSX if it exists, else Documents. */
+    public static Uri initialUri() {
+        return DocumentsContract.buildDocumentUri(EXTERNAL, "primary:Documents/OmniMSX");
+    }
+
+    /** "Documents/OmniMSX" for the usual case, else the raw document id. */
+    public static String displayPath(Context c) {
+        Uri t = tree(c);
+        if (t == null) return "";
+        String id = DocumentsContract.getTreeDocumentId(t);
+        int colon = id.indexOf(':');
+        return colon >= 0 ? id.substring(colon + 1) : id;
+    }
+
+    private static SharedPreferences prefs(Context c) {
+        return c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+    }
+
+    // ---- documents -------------------------------------------------------
+
+    public static final class Entry {
+        public String id, name, mime;
+        public long size, mtime;
+        public boolean isDir() { return Document.MIME_TYPE_DIR.equals(mime); }
+    }
+
+    private static List<Entry> children(ContentResolver r, Uri tree, String parentId) {
+        List<Entry> out = new ArrayList<>();
+        Uri uri = DocumentsContract.buildChildDocumentsUriUsingTree(tree, parentId);
+        String[] cols = { Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME,
+                Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE, Document.COLUMN_LAST_MODIFIED };
+        try (Cursor cur = r.query(uri, cols, null, null, null)) {
+            while (cur != null && cur.moveToNext()) {
+                Entry e = new Entry();
+                e.id = cur.getString(0);
+                e.name = cur.getString(1);
+                e.mime = cur.getString(2);
+                e.size = cur.isNull(3) ? 0 : cur.getLong(3);
+                e.mtime = cur.isNull(4) ? 0 : cur.getLong(4);
+                out.add(e);
+            }
+        } catch (Exception ex) {
+            Log.w(TAG, "listing " + parentId, ex);
+        }
         return out;
     }
 
-    private static void addMedia(File dir, List<File> out) {
-        File[] files = dir.listFiles();
-        if (files == null) return;
-        for (File f : files) {
-            if (f.isFile() && OpenMSXActivity.kindOf(f.getName()) != null) out.add(f);
+    private static Entry child(List<Entry> kids, String name) {
+        for (Entry e : kids) if (e.name.equals(name)) return e;
+        return null;
+    }
+
+    /** Document id of folder 'rel' below the root, or null; creates it if asked. */
+    private static String dirId(ContentResolver r, Uri tree, String rel, boolean create) {
+        String id = DocumentsContract.getTreeDocumentId(tree);
+        if (rel.isEmpty()) return id;
+        for (String seg : rel.split("/")) {
+            Entry e = child(children(r, tree, id), seg);
+            if (e != null && e.isDir()) { id = e.id; continue; }
+            if (!create) return null;
+            try {
+                Uri made = DocumentsContract.createDocument(r,
+                        DocumentsContract.buildDocumentUriUsingTree(tree, id), Document.MIME_TYPE_DIR, seg);
+                if (made == null) return null;
+                id = DocumentsContract.getDocumentId(made);
+            } catch (Exception ex) {
+                Log.w(TAG, "creating " + rel, ex);
+                return null;
+            }
         }
+        return id;
+    }
+
+    /** Creates the openMSX folder layout; returns whether the folder is usable. */
+    public static boolean ensureFolders(Context c) {
+        if (!hasAccess(c)) return false;
+        ContentResolver r = c.getContentResolver();
+        Uri t = tree(c);
+        for (String d : DIRS) if (dirId(r, t, d, true) == null) return false;
+        return true;
+    }
+
+    public static boolean isEmpty(Context c, String rel) {
+        if (!hasAccess(c)) return true;
+        String id = dirId(c.getContentResolver(), tree(c), rel, false);
+        if (id == null) return true;
+        for (Entry e : children(c.getContentResolver(), tree(c), id)) {
+            if (!e.name.startsWith(".")) return false;   // .nomedia, .trashed-* etc.
+        }
+        return true;
+    }
+
+    // ---- mirror ----------------------------------------------------------
+
+    /** Copies new or changed files of folder 'rel' (recursively) into 'local'. */
+    public static void syncDown(Context c, String rel, File local) {
+        if (!hasAccess(c)) return;
+        ContentResolver r = c.getContentResolver();
+        String id = dirId(r, tree(c), rel, false);
+        if (id != null) syncDown(r, tree(c), id, local);
+    }
+
+    private static void syncDown(ContentResolver r, Uri tree, String id, File local) {
+        local.mkdirs();
+        for (Entry e : children(r, tree, id)) {
+            File f = new File(local, e.name);
+            if (e.isDir()) { syncDown(r, tree, e.id, f); continue; }
+            if (f.exists() && f.length() == e.size && f.lastModified() + 2000 >= e.mtime) continue;
+            try (InputStream in = r.openInputStream(DocumentsContract.buildDocumentUriUsingTree(tree, e.id));
+                 OutputStream out = new FileOutputStream(f)) {
+                copy(in, out);
+            } catch (IOException ex) {
+                Log.w(TAG, "download " + e.name, ex);
+                continue;
+            }
+            if (e.mtime > 0) f.setLastModified(e.mtime);
+        }
+    }
+
+    /** Writes files of 'local' that are new or changed back to folder 'rel'. */
+    public static void syncUp(Context c, File local, String rel) {
+        if (!hasAccess(c) || !local.isDirectory()) return;
+        ContentResolver r = c.getContentResolver();
+        String id = dirId(r, tree(c), rel, true);
+        if (id != null) syncUp(r, tree(c), local, id);
+    }
+
+    private static void syncUp(ContentResolver r, Uri tree, File local, String id) {
+        File[] files = local.listFiles();
+        if (files == null) return;
+        List<Entry> kids = children(r, tree, id);
+        for (File f : files) {
+            Entry e = child(kids, f.getName());
+            if (f.isDirectory()) {
+                String sub = e != null && e.isDir() ? e.id : null;
+                if (sub == null) {
+                    try {
+                        Uri made = DocumentsContract.createDocument(r,
+                                DocumentsContract.buildDocumentUriUsingTree(tree, id), Document.MIME_TYPE_DIR, f.getName());
+                        sub = made != null ? DocumentsContract.getDocumentId(made) : null;
+                    } catch (Exception ex) { Log.w(TAG, "mkdir " + f, ex); }
+                }
+                if (sub != null) syncUp(r, tree, f, sub);
+                continue;
+            }
+            if (e != null && e.size == f.length() && f.lastModified() <= e.mtime + 2000) continue;
+            try {
+                Uri dst = e != null ? DocumentsContract.buildDocumentUriUsingTree(tree, e.id)
+                        : DocumentsContract.createDocument(r, DocumentsContract.buildDocumentUriUsingTree(tree, id),
+                                "application/octet-stream", f.getName());
+                if (dst == null) continue;
+                try (InputStream in = new FileInputStream(f); OutputStream out = r.openOutputStream(dst, "wt")) {
+                    copy(in, out);
+                }
+                f.setLastModified(System.currentTimeMillis());
+            } catch (Exception ex) {
+                Log.w(TAG, "upload " + f, ex);
+            }
+        }
+    }
+
+    // ---- software list ---------------------------------------------------
+
+    public static final class Media {
+        public String name, rel, kind;
+        public long size;
+    }
+
+    /** ROM / disk / tape files below share/software (3 levels deep). */
+    public static List<Media> listSoftware(Context c) {
+        List<Media> out = new ArrayList<>();
+        if (!hasAccess(c)) return out;
+        ContentResolver r = c.getContentResolver();
+        String id = dirId(r, tree(c), "share/software", false);
+        if (id != null) listSoftware(r, tree(c), id, "share/software", 0, out);
+        out.sort((a, b) -> a.name.compareToIgnoreCase(b.name));
+        return out;
+    }
+
+    private static void listSoftware(ContentResolver r, Uri tree, String id, String rel, int depth, List<Media> out) {
+        for (Entry e : children(r, tree, id)) {
+            if (e.isDir()) {
+                if (depth < 3) listSoftware(r, tree, e.id, rel + "/" + e.name, depth + 1, out);
+                continue;
+            }
+            String kind = OpenMSXActivity.kindOf(e.name);
+            if (kind == null) continue;
+            Media m = new Media();
+            m.name = e.name; m.rel = rel + "/" + e.name; m.kind = kind; m.size = e.size;
+            out.add(m);
+        }
+    }
+
+    // ---- system ROM import -----------------------------------------------
+
+    /**
+     * Copies picked files into folder 'rel'; a zip is unpacked (its files,
+     * not its folders). Returns the number of files written.
+     * TODO: match against the sha1 index of the ROM import design and keep
+     * only known system ROMs.
+     */
+    public static int importFiles(Context c, List<Uri> sources, String rel) {
+        if (!hasAccess(c)) return 0;
+        ContentResolver r = c.getContentResolver();
+        Uri t = tree(c);
+        String dst = dirId(r, t, rel, true);
+        if (dst == null) return 0;
+        int n = 0;
+        for (Uri src : sources) n += importOne(r, t, dst, src, nameOf(r, src));
+        return n;
+    }
+
+    /** Same for every file of a picked folder (and its sub folders). */
+    public static int importTree(Context c, Uri srcTree, String rel) {
+        if (!hasAccess(c)) return 0;
+        ContentResolver r = c.getContentResolver();
+        Uri t = tree(c);
+        String dst = dirId(r, t, rel, true);
+        if (dst == null) return 0;
+        return importTree(r, srcTree, DocumentsContract.getTreeDocumentId(srcTree), t, dst, 0);
+    }
+
+    private static int importTree(ContentResolver r, Uri srcTree, String srcId, Uri t, String dst, int depth) {
+        int n = 0;
+        for (Entry e : children(r, srcTree, srcId)) {
+            if (e.isDir()) {
+                if (depth < 4) n += importTree(r, srcTree, e.id, t, dst, depth + 1);
+            } else {
+                n += importOne(r, t, dst, DocumentsContract.buildDocumentUriUsingTree(srcTree, e.id), e.name);
+            }
+        }
+        return n;
+    }
+
+    private static int importOne(ContentResolver r, Uri t, String dst, Uri src, String name) {
+        if (name == null) name = "rom.bin";
+        try (InputStream in = r.openInputStream(src)) {
+            if (in == null) return 0;
+            if (name.toLowerCase().endsWith(".zip")) {
+                int n = 0;
+                try (ZipInputStream zip = new ZipInputStream(in)) {
+                    for (ZipEntry ze; (ze = zip.getNextEntry()) != null; ) {
+                        if (ze.isDirectory()) continue;
+                        String base = ze.getName().substring(ze.getName().lastIndexOf('/') + 1);
+                        if (base.isEmpty() || base.startsWith(".")) continue;
+                        if (writeNew(r, t, dst, base, zip)) n++;
+                    }
+                }
+                return n;
+            }
+            return writeNew(r, t, dst, name, in) ? 1 : 0;
+        } catch (Exception ex) {
+            Log.w(TAG, "import " + name, ex);
+            return 0;
+        }
+    }
+
+    /** Writes 'in' as a new file (an existing name is replaced); skips big files. */
+    private static boolean writeNew(ContentResolver r, Uri t, String dst, String name, InputStream in) throws IOException {
+        byte[] data = readLimited(in, MAX_ROM);
+        if (data == null || data.length == 0) return false;
+        Entry old = child(children(r, t, dst), name);
+        Uri out = old != null ? DocumentsContract.buildDocumentUriUsingTree(t, old.id)
+                : DocumentsContract.createDocument(r, DocumentsContract.buildDocumentUriUsingTree(t, dst),
+                        "application/octet-stream", name);
+        if (out == null) return false;
+        try (OutputStream os = r.openOutputStream(out, "wt")) {
+            os.write(data);
+        }
+        return true;
+    }
+
+    private static byte[] readLimited(InputStream in, long max) throws IOException {
+        java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+        byte[] buf = new byte[64 * 1024];
+        for (int n; (n = in.read(buf)) > 0; ) {
+            bos.write(buf, 0, n);
+            if (bos.size() > max) return null;
+        }
+        return bos.toByteArray();
+    }
+
+    private static String nameOf(ContentResolver r, Uri u) {
+        try (Cursor cur = r.query(u, new String[] { Document.COLUMN_DISPLAY_NAME }, null, null, null)) {
+            if (cur != null && cur.moveToFirst()) return cur.getString(0);
+        } catch (Exception ignored) { }
+        return u.getLastPathSegment();
+    }
+
+    private static void copy(InputStream in, OutputStream out) throws IOException {
+        byte[] buf = new byte[64 * 1024];
+        for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
     }
 }

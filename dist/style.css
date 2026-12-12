@@ -52,3 +52,9 @@ h2 { margin:0; font-size:15px; font-weight:600; }
 .storage { margin: 12px 20px 0; padding: 14px; border-radius: 16px; background: #2A2213; border: 1px solid #5A4520; display:flex; gap:12px; align-items:center; }
 .storage .sub { color: #D9C7A3; line-height: 1.45; }
 .primary.small { flex: none; height: 44px; padding: 0 16px; font-size: 14px; }
+.rowbtn { width: calc(100% - 40px); border:0; border-bottom:1px solid #22252E; background:transparent; text-align:left; padding:0; }
+.lead { margin: 8px 20px; font-size:16px; line-height:1.5; }
+.stack { display:flex; flex-direction:column; gap:10px; padding: 12px 20px; }
+.stack .primary { flex:none; }
+.ghost.wide { width:100%; }
+.result { margin: 4px 20px; padding:12px 16px; border-radius:12px; background:#2A2E3A; font-size:14px; line-height:1.5; }

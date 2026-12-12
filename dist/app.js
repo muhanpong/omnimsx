@@ -55,7 +55,8 @@ async function launch(entry) {
   localStorage.setItem('last', JSON.stringify(state.last));
   renderResume();
   if (!invoke) { toast('Tauri 밖에서는 실행할 수 없습니다'); return; }
-  try { await invoke('launch', { args }); }
+  toast('폴더를 맞추는 중…');
+  try { await invoke('launch', { args }); $('toast').hidden = true; }
   catch (e) { toast('실행 실패: ' + e); }
 }
 
@@ -115,23 +116,57 @@ async function refresh() {
   if (!invoke) { $('hint').textContent = '미리보기 모드: Tauri 밖에서 열렸습니다.'; return; }
   try {
     const st = await invoke('storage_status');
-    $('storage').hidden = st.granted;
-    $('romFolder').textContent = 'Documents/OmniMSX';
+    applyStatus(st);
     if (!st.granted) {
       state.roms = [];
       $('hint').textContent = '';
     } else {
       state.roms = await invoke('list_roms');
       $('hint').textContent = state.roms.length ? '' :
-        '아직 소프트웨어가 없습니다. 직접 가진 파일을 Documents/OmniMSX의 roms·disks·tapes 폴더에 넣고 새로고침하세요. BIOS는 bios 폴더에 넣으면 됩니다.';
+        '아직 소프트웨어가 없습니다. 직접 가진 ROM·디스크·테이프 파일을 Documents/OmniMSX/share/software 폴더에 넣고 새로고침하세요.';
     }
   } catch (e) { $('hint').textContent = '목록을 읽지 못했습니다: ' + e; }
   renderList();
 }
 
+let current = 'library';
 function show(id) {
-  $('library').hidden = id !== 'library';
-  $('settings').hidden = id !== 'settings';
+  current = id;
+  for (const s of ['library', 'settings', 'bios']) $(s).hidden = id !== s;
+}
+
+// Folder status from storage_status / request_storage. When the system ROM
+// folder is empty, the BIOS page opens once (until skipped or filled).
+function applyStatus(st) {
+  state.storage = st;
+  $('storage').hidden = st.granted;
+  $('romFolder').textContent = st.granted ? (st.root || 'Documents/OmniMSX') : '연결 안 됨';
+  $('biosState').textContent = st.needsBios ? '비어 있음 ›' : '›';
+  if (st.granted && st.needsBios && !localStorage.getItem('biosSkipped') && current === 'library') openBios();
+}
+
+function openBios() {
+  $('biosResult').hidden = true;
+  const st = state.storage || {};
+  $('biosLead').textContent = st.needsBios
+    ? 'share/systemroms 폴더가 비어 있습니다. 직접 가진 MSX 시스템 ROM(BIOS)을 가져올까요?'
+    : '시스템 ROM을 더 가져올 수 있습니다. 같은 이름의 파일은 새 파일로 바뀝니다.';
+  show('bios');
+}
+
+async function importBios(cmd) {
+  const r = $('biosResult');
+  r.hidden = false; r.textContent = '가져오는 중…';
+  try {
+    const res = await invoke(cmd);
+    if (res.cancelled) { r.hidden = true; return; }
+    r.textContent = res.count
+      ? `${res.count}개 파일을 share/systemroms에 넣었습니다.`
+      : '가져올 파일을 찾지 못했습니다. ROM 파일이나 zip을 골라 주세요 (4MB 이하).';
+    if (res.count) localStorage.removeItem('biosSkipped');
+    const st = await invoke('storage_status'); state.storage = st;
+    $('biosState').textContent = st.needsBios ? '비어 있음 ›' : '›';
+  } catch (e) { r.textContent = '가져오지 못했습니다: ' + e; }
 }
 
 function renderPrefs() {
@@ -153,9 +188,21 @@ $('toSettings').onclick = () => { renderMachines(); renderPrefs(); show('setting
 $('back').onclick = () => show('library');
 $('bootBtn').onclick = () => launch(null);
 $('refreshBtn').onclick = refresh;
-$('storageBtn').onclick = async () => {
-  try { await invoke('request_storage'); } catch (e) { toast('권한 화면을 열지 못했습니다: ' + e); }
-};
+async function connectFolder() {
+  try {
+    const st = await invoke('request_storage');
+    if (!st.granted) { toast('폴더가 연결되지 않았습니다. Documents 안의 OmniMSX 폴더를 골라 주세요.'); return; }
+    show('library');
+    await refresh();
+  } catch (e) { toast('폴더 선택 화면을 열지 못했습니다: ' + e); }
+}
+$('storageBtn').onclick = connectFolder;
+$('relink').onclick = connectFolder;
+$('toBios').onclick = openBios;
+$('biosBack').onclick = () => show('library');
+$('biosFolder').onclick = () => importBios('import_bios_folder');
+$('biosFiles').onclick = () => importBios('import_bios_files');
+$('biosSkip').onclick = () => { localStorage.setItem('biosSkipped', '1'); show('library'); };
 $('resumeBtn').onclick = () => launch(state.last && state.last.entry);
 $('q').oninput = (e) => { state.query = e.target.value; renderList(); };
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
