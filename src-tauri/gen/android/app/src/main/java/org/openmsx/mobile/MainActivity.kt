@@ -19,6 +19,11 @@ class MainActivity : TauriActivity() {
   /** A file from "open with"/share, waiting for the library page to start it. */
   private fun takeOpen(i: Intent?) {
     if (i == null) return
+    if (i.getBooleanExtra("pickMachine", false)) {
+      pendingPick = (i.getStringExtra("pickRel") ?: "") to (i.getStringExtra("pickKind") ?: "")
+      i.removeExtra("pickMachine")
+      return
+    }
     if (i.hasExtra("openList") || i.hasExtra("openRel")) pendingAsk = i.getBooleanExtra("askKeep", false)
     val list = i.getStringArrayExtra("openList")
     if (list != null) {
@@ -37,6 +42,8 @@ class MainActivity : TauriActivity() {
     @JvmStatic @Volatile var pendingOpen: List<Pair<String, String>>? = null
     /** Those files are played once (home/received/) and no choice is saved: ask whether to keep them. */
     @JvmStatic @Volatile var pendingAsk: Boolean = false
+    /** 기종 바꾸기 from the game: (path or "", kind) whose machine to pick, then start. */
+    @JvmStatic @Volatile var pendingPick: Pair<String, String>? = null
   }
 
   // Library screen: hide the Android bars only if the player asked for it

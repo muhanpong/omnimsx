@@ -324,6 +324,25 @@ public class OpenMSXActivity extends SDLActivity {
         pauseIo.execute(() -> runOnUiThread(() -> menuView.evaluateJavascript(js, null)));
     }
 
+    /**
+     * 기종 바꾸기: save, then the library opens its machine picker for this
+     * game; the pick becomes the game's machine and the game starts again
+     * on it (media and extensions as the library sets them up).
+     */
+    void switchMachine() {
+        android.content.Intent cur = getIntent();
+        String rel = null;
+        for (String k : new String[] { "cart", "disk", "tape" }) {
+            String v = cur.getStringExtra(k);
+            if (v != null && !v.isEmpty()) { rel = v; break; }
+        }
+        String kind = rel == null ? "" : (kindOf(rel) == null ? "" : kindOf(rel));
+        android.content.Intent i = new android.content.Intent(this, MainActivity.class)
+                .putExtra("pickMachine", true).putExtra("pickRel", rel == null ? "" : rel).putExtra("pickKind", kind)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        leaveTo(rel == null ? i : Received.grantInto(this, i, java.util.Collections.singletonList(rel)));
+    }
+
     /** Leave this game for another one: save, then the library starts it. */
     void switchTo(String rel, String kind) {
         leaveTo(Received.grantInto(this, new android.content.Intent(this, MainActivity.class).putExtra("openRel", rel).putExtra("openKind", kind)
@@ -541,6 +560,9 @@ public class OpenMSXActivity extends SDLActivity {
         /** 받은 파일: start it as a new game (after saving this one). */
         @JavascriptInterface
         public void switchTo(String rel, String kind) { runOnUiThread(() -> OpenMSXActivity.this.switchTo(rel, kind)); }
+        /** 기종 바꾸기: save and pick another machine in the library. */
+        @JavascriptInterface
+        public void switchMachine() { runOnUiThread(OpenMSXActivity.this::switchMachine); }
         /**
          * Received files played once (home/received/): mode "keep" moves them
          * into the library (share/software/roms, ...), "once" leaves them;
