@@ -157,3 +157,8 @@ svg.i { width:24px; height:24px; fill:none; stroke:currentColor; stroke-width:1.
 .thumb.big.ROM { background-color:var(--media-rom); } .thumb.big.DSK { background-color:var(--media-dsk); } .thumb.big.CAS { background-color:var(--media-cas); }
 .resume .thumb.big:not(.shot) { aspect-ratio:auto; height:88px; }
 #library.isempty #resume { display:none; }
+/* design v1 B: icons */
+.logo svg.i { stroke:var(--on-accent); stroke-width:2; }
+svg.chevi { width:18px; height:18px; vertical-align:-4px; margin-left:2px; color:var(--mute); }
+.sub svg.i, .row svg.i { vertical-align:-4px; }
+.info svg.i { width:20px; height:20px; }

@@ -522,7 +522,11 @@ const ICON = {
   load: '<path d="M12 3v12M7 10l5 5 5-5"/><path d="M4 21h16"/>',
   undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/>',
 };
+// Media / kind badges with the design icon set (design v1 B).
+const BADGE_ICON = { ROM: 'cart', DSK: 'floppy', CAS: 'tape', SAV: 'save', EXT: 'ext', JOY: 'gamepad' };
+function badge(kind, icon) { return h('div', { class: 'badge ' + kind }, omniIcon(icon || BADGE_ICON[kind] || 'chip')); }
 function svg(name) {
+  if (window.OMNI_ICONS && OMNI_ICONS[name]) return omniIcon(name);
   const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('fill', 'none'); s.setAttribute('stroke', 'currentColor');
   s.setAttribute('stroke-width', '2'); s.setAttribute('stroke-linecap', 'round'); s.setAttribute('aria-hidden', 'true');
@@ -664,7 +668,7 @@ function renderSaves(body) {
   if (!names.length) body.append(note('저장된 상태가 없습니다.'));
   for (const n of names) {
     body.append(h('button', { class: 'navrow', onclick: () => openState(n) },
-      h('div', { class: 'badge SAV' }, 'SAVE'),
+      badge('SAV'),
       h('div', { class: 'grow' }, h('div', { class: 'name' }, ui.saveScope === 'all' ? n : stateLabel(n)), h('div', { class: 'sub' }, ago(st[n]))),
       h('span', { class: 'chev' }, '›')));
   }
@@ -673,7 +677,7 @@ function renderSaves(body) {
 function openState(name) {
   openPage(stateLabel(name), (body) => {
     const t = readStates()[name];
-    body.append(h('div', { class: 'card' }, h('div', { class: 'badge SAV' }, 'SAVE'),
+    body.append(h('div', { class: 'card' }, badge('SAV'),
       h('div', { class: 'grow' }, h('div', { class: 'name' }, name), h('div', { class: 'sub' }, t ? ago(t) : '없음'))));
     body.append(h('div', { class: 'stack' },
       confirmBtn('load:' + name, '불러오기', '한 번 더 누르면 불러옵니다', () => { ui.stack = []; loadState(name, stateLabel(name)); closeMenu(); }, 'btn primary wide'),
@@ -778,7 +782,7 @@ function renderMedia(body) {
         : h('button', { class: 'btn', 'aria-label': lab + ' 꺼내기', onclick: () => { run(slot + ' eject', lab + ' 꺼냄'); render(); } }, '⏏'));
     }
     body.append(h('div', { class: 'card' },
-      h('div', { class: 'badge ' + kind }, kind === 'ROM' ? 'CART' : kind),
+      badge(kind),
       holdable(h('button', { class: 'grow plain', onclick: () => { if (slot !== 'hda') openDevice(slot, kind, lab); } },
         h('div', { class: 'sub' }, lab + ' · 눌러서 바꾸기' + (slot === 'diska' ? ' · 길게 눌러 디스크 세트' : slot.startsWith('cart') ? ' · 길게 눌러 매퍼' : '')), h('div', { class: 'name' }, baseName(path))),
         () => slot === 'diska' ? diskSetItems() : slot.startsWith('cart') ? mapperItems(slot, path) : []),
@@ -803,7 +807,7 @@ function openDevice(slot, kind, lab) {
   openPage(lab, (body) => {
     const me = topPage();
     const cur = tclList(tclOk('mobileui::media')).map(tclList).find(([s]) => s === slot);
-    if (cur && cur[1]) body.append(h('div', { class: 'card' }, h('div', { class: 'badge ' + kind }, kind === 'ROM' ? 'CART' : kind),
+    if (cur && cur[1]) body.append(h('div', { class: 'card' }, badge(kind),
       h('div', { class: 'grow' }, h('div', { class: 'sub' }, '지금 꽂힘'), h('div', { class: 'name' }, baseName(cur[1])))));
     const files = mediaFiles(kind);
     const stem = setStem(baseName((cur && cur[1]) || launch.cart || launch.disk || ''));
@@ -824,7 +828,7 @@ function openDevice(slot, kind, lab) {
         const pick = () => { if (insertMedia(slot, kind, it)) closePage(); };
         list.append(kind === 'ROM' && cur && cur[1]
           ? confirmBtn('ins:' + it.path, it.name, it.name + ' · 리셋됩니다, 한 번 더', pick, 'pick')
-          : h('button', { class: 'pick', onclick: pick }, h('div', { class: 'badge ' + kind }, kind === 'ROM' ? 'CART' : kind), h('div', { class: 'name' }, it.name)));
+          : h('button', { class: 'pick', onclick: pick }, badge(kind), h('div', { class: 'name' }, it.name)));
       }
     };
     search.oninput = () => { me.q = search.value; draw(); };
@@ -847,7 +851,7 @@ window.onIncoming = (json) => {
     const slot = (n) => slots.find(([sl]) => sl === n);
     const disk = slot('diska');
     for (const f of list) {
-      const card = h('div', { class: 'card' }, h('div', { class: 'badge ' + (f.kind === 'ROM' || f.kind === 'DSK' || f.kind === 'CAS' ? f.kind : 'EXT') }, f.kind),
+      const card = h('div', { class: 'card' }, badge(f.kind === 'ROM' || f.kind === 'DSK' || f.kind === 'CAS' ? f.kind : 'EXT'),
         h('div', { class: 'grow' }, h('div', { class: 'name' }, f.name)));
       body.append(card);
       const sw = (primary) => h('button', { class: 'btn wide' + (primary ? ' primary' : ''), onclick: () => { status('저장하고 전환합니다…'); bridge.switchTo(f.rel, f.kind); } },
@@ -930,7 +934,7 @@ function openMapper(slot, path) {
       const f = search.value.trim().toLowerCase();
       for (const [t, d] of all.filter(([t, d]) => !f || (t + ' ' + d).toLowerCase().includes(f)).slice(0, 120)) {
         list.append(h('button', { class: 'pick' + (t === cur ? ' on' : ''), onclick: () => setMapper(slot, path, t) },
-          h('div', { class: 'badge ROM' }, 'MAP'), h('div', { class: 'grow' }, h('div', { class: 'name' }, t), h('div', { class: 'sub' }, d))));
+          badge('ROM', 'chip'), h('div', { class: 'grow' }, h('div', { class: 'name' }, t), h('div', { class: 'sub' }, d))));
       }
     };
     search.oninput = () => { me.q = search.value; draw(); };
@@ -1009,7 +1013,7 @@ function screenBlocks(body) {
   if (bridge.orientation) {
     const o = bridge.orientation();
     body.append(block('화면 방향', chips(ORIENT, o, (v) => { bridge.setOrientation(v); status(v === 'auto' ? '휴대폰 방향을 따라 돌아갑니다' : (v === 'portrait' ? '세로' : '가로') + '로 고정했습니다'); render(); }),
-      note('게임 화면 오른쪽 위 ⟳ 회전 버튼으로도 바꿉니다. 세로에서는 아래에 조이패드와 키보드가 나옵니다.')));
+      note('게임 화면 오른쪽 위 회전 버튼으로도 바꿉니다. 세로에서는 아래에 조이패드와 키보드가 나옵니다.')));
   }
   if (bridge.systemBars) {
     const sb = JSON.parse(bridge.systemBars());
@@ -1248,7 +1252,7 @@ function renderExt(body) {
   const exts = tclList(tclOk('list_extensions'));
   if (!exts.length) body.append(note('꽂힌 확장 기기가 없습니다.'));
   for (const e of exts) {
-    body.append(h('div', { class: 'card' }, h('div', { class: 'badge EXT' }, 'EXT'),
+    body.append(h('div', { class: 'card' }, badge('EXT'),
       h('div', { class: 'grow' }, h('div', { class: 'name' }, e)),
       h('div', { class: 'btns' }, confirmBtn('ext:' + e, '빼기', '한 번 더', () => { run('remove_extension ' + q(e), e + ' 뺐습니다'); readContext(); render(); }))));
     if (SOUND_EXT.test(e)) body.append(h('div', { class: 'seg' }, h('button', { class: 'btn', onclick: () => go('sound.chips') }, '음원 칩 ›')));
@@ -1278,7 +1282,7 @@ function pickExtension(filter) {
           if (SOUND_EXT.test(e) && !(topPage() && topPage().id === 'sound.chips')) acts.push(['음원 칩 ›', () => go('sound.chips')]);
           if (EXT_FILTER.disk[1].test(e)) acts.push(['디스크 넣기 ›', () => { ui.stack = []; ui.tab = 'media'; render(); }]);
           status(e + ' 꽂음 · 리셋해야 인식하는 기기가 많습니다', false, acts);
-        } }, h('div', { class: 'badge EXT' }, 'EXT'), h('div', { class: 'name' }, e)));
+        } }, badge('EXT'), h('div', { class: 'name' }, e)));
       }
     };
     search.oninput = () => { me.q = search.value; draw(); };
@@ -1293,7 +1297,7 @@ function renderCheat(body) {
   const guess = (ui.title || '').toLowerCase();
   ui.trainer = ui.trainer || names.find((n) => guess && (n.toLowerCase() === guess || guess.includes(n.toLowerCase()))) || '';
   if (ui.trainer) {
-    body.append(h('div', { class: 'card' }, h('div', { class: 'badge' }, 'CHEAT'),
+    body.append(h('div', { class: 'card' }, badge('', 'cheat'),
       h('div', { class: 'grow' }, h('div', { class: 'sub' }, '지금 게임'), h('div', { class: 'name' }, ui.trainer))));
     trainerItems(body, ui.trainer);
   } else {

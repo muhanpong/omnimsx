@@ -246,7 +246,7 @@ public class OpenMSXActivity extends SDLActivity {
         menuButton.removeCallbacks(resetPill);
         menuButton.postDelayed(resetPill, 1500);
     }
-    private final Runnable resetPill = () -> { if (menuButton != null) menuButton.setText("\u2630 메뉴"); };
+    private final Runnable resetPill = () -> { if (menuButton != null) menuButton.setText("메뉴"); };
 
     /** Back to the launcher (the library); the game is auto-saved in onPause. */
     // ---------- diagnostics for 정보·도움말 (the launcher reads these) ----------
@@ -342,17 +342,26 @@ public class OpenMSXActivity extends SDLActivity {
         t.start();
     }
 
-    private TextView pill(String text, String desc) {
+    /** Round 44dp edge button: design icon (res/drawable/ic_omni_*) + a word. */
+    private TextView pill(String text, String desc, int icon) {
         TextView b = new TextView(this);
         b.setText(text);
-        b.setTextColor(0xFFFFB020);
+        b.setTextColor(0xFFE8EAF0);
         b.setTextSize(14);
         b.setGravity(Gravity.CENTER);
-        b.setPadding(dp(12), 0, dp(12), 0);
+        b.setPadding(dp(12), 0, dp(14), 0);
+        android.graphics.drawable.Drawable d = getDrawable(icon);
+        if (d != null) {
+            d = d.mutate();
+            d.setTint(0xFFE8EAF0);
+            d.setBounds(0, 0, dp(20), dp(20));
+            b.setCompoundDrawablesRelative(d, null, null, null);
+            b.setCompoundDrawablePadding(dp(6));
+        }
         GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(dp(20));
-        bg.setColor(0xA0000000);
-        bg.setStroke(dp(1), 0x60FFB020);
+        bg.setCornerRadius(dp(22));
+        bg.setColor(0xA0101217);
+        bg.setStroke(dp(1), 0x403A3F4D);
         b.setBackground(bg);
         b.setContentDescription(desc);
         return b;
@@ -378,19 +387,19 @@ public class OpenMSXActivity extends SDLActivity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         // Edge buttons with words, so a first-time player finds them:
-        // [⟳ 회전] [☰ 메뉴] at the top right, over the picture's corner.
-        menuButton = pill("\u2630 메뉴", "메뉴");
+        // [회전] [메뉴] (with their icons) at the top right, over the picture's corner.
+        menuButton = pill("메뉴", "메뉴", R.drawable.ic_omni_panel);
         menuButton.setId(View.generateViewId());
         menuButton.setOnClickListener(v -> toggleMenu()); // TalkBack; touches go through HoldMenu
-        RelativeLayout.LayoutParams lp = new RelativeLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40));
+        RelativeLayout.LayoutParams lp = new RelativeLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44));
         lp.addRule(RelativeLayout.ALIGN_PARENT_TOP);
         lp.addRule(RelativeLayout.ALIGN_PARENT_RIGHT);
         lp.setMargins(0, dp(12), dp(12), 0);
         mLayout.addView(menuButton, lp);
 
-        rotateButton = pill("\u27F3 회전", "화면 회전");
+        rotateButton = pill("회전", "화면 회전", R.drawable.ic_omni_rotate);
         rotateButton.setOnClickListener(v -> rotate());
-        RelativeLayout.LayoutParams rl = new RelativeLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40));
+        RelativeLayout.LayoutParams rl = new RelativeLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44));
         rl.addRule(RelativeLayout.ALIGN_PARENT_TOP);
         rl.addRule(RelativeLayout.LEFT_OF, menuButton.getId());
         rl.setMargins(0, dp(12), dp(8), 0);

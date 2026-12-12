@@ -478,6 +478,7 @@ for (const p of document.querySelectorAll('p.hint[data-info]')) {
   if (sw) { host.insertBefore(b, sw); sw.style.marginLeft = '8px'; } else host.append(b);
 }
 $('resumeBtn').append(omniIcon('play'));
+$('logo').append(omniIcon('omni', 22));
 renderChips(); renderResume(); renderBoot(); refresh();
 
 // Design v1: a switch row is one touch target. A tap anywhere on the row
