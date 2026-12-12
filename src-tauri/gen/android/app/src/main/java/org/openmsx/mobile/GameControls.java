@@ -253,9 +253,14 @@ final class GameControls {
         p.invalidate();
     }
 
-    // Mega Drive keys (JoyMega): host keys bound into joymega1_config.
-    private static final int K_C = KeyEvent.KEYCODE_N, K_X = KeyEvent.KEYCODE_H, K_Y = KeyEvent.KEYCODE_J,
-            K_Z = KeyEvent.KEYCODE_K, K_START = KeyEvent.KEYCODE_P, K_MODE = KeyEvent.KEYCODE_O;
+    // Mega Drive keys (JoyMega): host keys bound into joymega1_config. Media
+    // keys, because openMSX also types every host key on the MSX keyboard and
+    // these have no MSX key (letters would type N, H, P... into the game).
+    // SDL maps them to MediaPlay, MediaPause, ... (SDL_androidkeyboard.c).
+    private static final int K_A = KeyEvent.KEYCODE_MEDIA_PLAY, K_B = KeyEvent.KEYCODE_MEDIA_PAUSE,
+            K_C = KeyEvent.KEYCODE_MEDIA_RECORD, K_X = KeyEvent.KEYCODE_MEDIA_REWIND,
+            K_Y = KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, K_Z = KeyEvent.KEYCODE_MEDIA_NEXT,
+            K_START = KeyEvent.KEYCODE_MEDIA_STOP, K_MODE = KeyEvent.KEYCODE_MEDIA_PREVIOUS;
 
     /** Six round buttons, A B C below and X Y Z above, in a box (right-hand side). */
     private void megaButtons(Panel p, float x0, float y0, float x1, float y1) {
@@ -263,7 +268,7 @@ final class GameControls {
         float b = Math.min(bw / 3.5f, bh / 2.3f);
         float gx = (bw - 3 * b) / 4, cy2 = y1 - b / 2 - bh * 0.04f, cy1 = cy2 - b * 1.15f;
         String[] top = { "X", "Y", "Z" }, bot = { "A", "B", "C" };
-        int[] tk = { K_X, K_Y, K_Z }, bk = { KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_M, K_C };
+        int[] tk = { K_X, K_Y, K_Z }, bk = { K_A, K_B, K_C };
         for (int i = 0; i < 3; i++) {
             float cx = x0 + gx + b / 2 + i * (b + gx);
             float lift = (1 - i) * b * 0.12f; // a slight arc, like the pad
@@ -417,13 +422,18 @@ final class GameControls {
      * own bindings. Retries until openMSX answers on the control socket.
      */
     private boolean bindJoystickKeys() {
-        String tcl = "apply {{} {set c [set msxjoystick1_config]; if {[string match *keyb* $c]} return;"
+        String tcl = "apply {{} {set c [set ::msxjoystick1_config]; if {[string match *keyb* $c]} return;"
                 + " foreach {k v} {UP Up DOWN Down LEFT Left RIGHT Right A Space B M} {dict lappend c $k \"keyb $v\"};"
-                + " set msxjoystick1_config $c}}";
-        // joymega1 (Mega Drive pad): the same pad keys plus C X Y Z, START and MODE (= SELECT).
-        String mega = "catch {apply {{} {set c [set joymega1_config]; if {[string match *keyb* $c]} return;"
-                + " foreach {k v} {UP Up DOWN Down LEFT Left RIGHT Right A Space B M C N X H Y J Z K START P SELECT O} {dict lappend c $k \"keyb $v\"};"
-                + " set joymega1_config $c}}}";
+                + " set ::msxjoystick1_config $c}}";
+        // joymega1 (Mega Drive pad): cursor keys + the media keys above; MODE is
+        // openMSX's SELECT. Earlier keyb entries (0.18 used letters) are replaced,
+        // host-joystick entries are kept.
+        String mega = "catch {apply {{} {set c [set ::joymega1_config]; if {[string match {*keyb MediaPlay*} $c]} return;"
+                + " foreach {k v} {UP Up DOWN Down LEFT Left RIGHT Right A MediaPlay B MediaPause C MediaRecord"
+                + " X MediaRewind Y MediaFastForward Z MediaTrackNext START MediaStop SELECT MediaTrackPrevious} {"
+                + " set l {}; if {[dict exists $c $k]} {foreach e [dict get $c $k] {if {![string match keyb* $e]} {lappend l $e}}};"
+                + " lappend l \"keyb $v\"; dict set c $k $l};"
+                + " set ::joymega1_config $c}}}";
         for (int i = 0; i < 20; i++) {
             try { Thread.sleep(1500); } catch (InterruptedException e) { return false; }
             OpenMSXControl.Reply r = control.command(tcl);
