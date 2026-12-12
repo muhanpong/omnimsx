@@ -1,7 +1,21 @@
 package org.openmsx.mobile;
 
+import android.annotation.SuppressLint;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
 import android.os.Bundle;
 import android.system.ErrnoException;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.RelativeLayout;
+import android.widget.TextView;
+import android.window.OnBackInvokedDispatcher;
 import android.system.Os;
 import android.util.Log;
 
@@ -13,6 +27,9 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.ArrayList;
+import java.util.Arrays;
+import org.json.JSONArray;
+import org.json.JSONObject;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
@@ -22,15 +39,27 @@ import java.util.zip.ZipInputStream;
  *   "machine"  machine config name (default C-BIOS_MSX2+)
  *   "cart"     path of a cartridge ROM to insert (optional)
  *   "disk"     path of a disk image to insert (optional)
+ *   "commands" Tcl commands run at start-up (-command), e.g. settings
+ *   "romDir"   folder the in-game media picker lists
+ *
+ * On top of the SDL surface sits a small menu button and, when opened, the
+ * in-game menu: a WebView showing assets/ingame/, which drives openMSX
+ * through its control socket (OpenMSXControl). Back opens/closes the menu.
  */
 public class OpenMSXActivity extends SDLActivity {
     private static final String TAG = "openMSX";
     // Bump when share.zip changes, so the extracted copy is replaced.
     private static final String SHARE_VERSION = "1";
 
+    private OpenMSXControl control;
+    private WebView menuView;
+    private TextView menuButton;
+    private boolean menuOpen;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         File share = new File(getFilesDir(), "share");
+        control = new OpenMSXControl(share);
         File home = new File(getFilesDir(), "home");
         try {
             extractShareIfNeeded(share);
@@ -40,7 +69,139 @@ public class OpenMSXActivity extends SDLActivity {
         } catch (IOException | ErrnoException e) {
             Log.e(TAG, "Could not prepare openMSX data", e);
         }
+        control.prepare();
+        // The launcher process already uses WebView; each process needs its own data dir.
+        if (Build.VERSION.SDK_INT >= 28) {
+            try { WebView.setDataDirectorySuffix("game"); } catch (IllegalStateException ignored) { }
+        }
         super.onCreate(savedInstanceState);
+        if (mLayout != null) addMenuViews();
+        if (Build.VERSION.SDK_INT >= 33) {
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::toggleMenu);
+        }
+    }
+
+    @Override
+    public void onBackPressed() {
+        toggleMenu();
+    }
+
+    private int dp(float v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+
+    @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
+    private void addMenuViews() {
+        menuView = new WebView(this);
+        menuView.setBackgroundColor(Color.TRANSPARENT);
+        WebSettings ws = menuView.getSettings();
+        ws.setJavaScriptEnabled(true);
+        ws.setDomStorageEnabled(true);
+        ws.setAllowFileAccess(false);
+        menuView.setWebViewClient(new WebViewClient());
+        menuView.addJavascriptInterface(new Bridge(), "MSX");
+        menuView.loadUrl("file:///android_asset/ingame/index.html");
+        menuView.setVisibility(View.GONE);
+        mLayout.addView(menuView, new RelativeLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        menuButton = new TextView(this);
+        menuButton.setText("\u2630");
+        menuButton.setTextColor(0xFFFFB020);
+        menuButton.setTextSize(20);
+        menuButton.setGravity(Gravity.CENTER);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setShape(GradientDrawable.OVAL);
+        bg.setColor(0x80000000);
+        bg.setStroke(dp(1), 0x60FFB020);
+        menuButton.setBackground(bg);
+        menuButton.setContentDescription("메뉴");
+        menuButton.setOnClickListener(v -> toggleMenu());
+        RelativeLayout.LayoutParams lp = new RelativeLayout.LayoutParams(dp(44), dp(44));
+        lp.addRule(RelativeLayout.ALIGN_PARENT_TOP);
+        lp.addRule(RelativeLayout.ALIGN_PARENT_RIGHT);
+        lp.setMargins(0, dp(12), dp(12), 0);
+        mLayout.addView(menuButton, lp);
+    }
+
+    private void toggleMenu() {
+        setMenuOpen(!menuOpen);
+    }
+
+    private void setMenuOpen(boolean open) {
+        if (menuView == null) return;
+        menuOpen = open;
+        menuView.setVisibility(open ? View.VISIBLE : View.GONE);
+        menuButton.setVisibility(open ? View.GONE : View.VISIBLE);
+        if (open) {
+            menuView.requestFocus();
+            menuView.evaluateJavascript("window.onMenuOpen && onMenuOpen()", null);
+        } else {
+            menuView.evaluateJavascript("window.onMenuClose && onMenuClose()", null);
+            if (mSurface != null) mSurface.requestFocus();
+        }
+    }
+
+    /** What the in-game menu page (assets/ingame) can call, as window.MSX. */
+    private final class Bridge {
+        /** Runs a Tcl command; returns JSON {ok, result}. Blocks (JS bridge thread). */
+        @JavascriptInterface
+        public String cmd(String tcl) {
+            OpenMSXControl.Reply r = control.command(tcl);
+            JSONObject o = new JSONObject();
+            try { o.put("ok", r.ok); o.put("result", r.text); } catch (Exception ignored) { }
+            return o.toString();
+        }
+
+        @JavascriptInterface
+        public void close() { runOnUiThread(() -> setMenuOpen(false)); }
+
+        @JavascriptInterface
+        public void quit() { runOnUiThread(OpenMSXActivity.this::finish); }
+
+        /** Launch info: machine, cart, disk as passed by the launcher. */
+        @JavascriptInterface
+        public String launchInfo() {
+            JSONObject o = new JSONObject();
+            try {
+                o.put("machine", getIntent().getStringExtra("machine"));
+                o.put("cart", getIntent().getStringExtra("cart"));
+                o.put("disk", getIntent().getStringExtra("disk"));
+            } catch (Exception ignored) { }
+            return o.toString();
+        }
+
+        /** Files in the ROM folder, for swapping media: JSON [{name,path,kind}]. */
+        @JavascriptInterface
+        public String listMedia() {
+            JSONArray a = new JSONArray();
+            String dir = getIntent().getStringExtra("romDir");
+            File[] files = dir != null ? new File(dir).listFiles() : null;
+            if (files != null) {
+                Arrays.sort(files, (x, y) -> x.getName().compareToIgnoreCase(y.getName()));
+                for (File f : files) {
+                    String kind = kindOf(f.getName());
+                    if (kind == null) continue;
+                    JSONObject o = new JSONObject();
+                    try { o.put("name", f.getName()); o.put("path", f.getAbsolutePath()); o.put("kind", kind); } catch (Exception ignored) { }
+                    a.put(o);
+                }
+            }
+            return a.toString();
+        }
+    }
+
+    static String kindOf(String name) {
+        String n = name.toLowerCase();
+        int dot = n.lastIndexOf('.');
+        String ext = dot >= 0 ? n.substring(dot + 1) : "";
+        switch (ext) {
+            case "rom": case "ri": case "mx1": case "mx2": case "col": return "ROM";
+            case "dsk": case "di1": case "di2": case "dmk": case "xsa": return "DSK";
+            case "cas": case "wav": return "CAS";
+            default: return null;
+        }
     }
 
     @Override
@@ -67,6 +228,8 @@ public class OpenMSXActivity extends SDLActivity {
         if (cart != null) { args.add("-cart"); args.add(cart); }
         String disk = getIntent().getStringExtra("disk");
         if (disk != null) { args.add("-diska"); args.add(disk); }
+        String[] commands = getIntent().getStringArrayExtra("commands");
+        if (commands != null) for (String c : commands) { args.add("-command"); args.add(c); }
         return args.toArray(new String[0]);
     }
 

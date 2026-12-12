@@ -17,6 +17,10 @@ pub struct LaunchArgs {
     pub machine: String,
     pub cart: Option<String>,
     pub disk: Option<String>,
+    /// Tcl commands run at start-up (openMSX `-command`), e.g. settings
+    /// chosen in the launcher. Applied before the machine powers on.
+    #[serde(default)]
+    pub commands: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -114,6 +118,9 @@ fn launch(app: tauri::AppHandle, args: LaunchArgs) -> Result<(), String> {
         }
         if let Some(d) = &args.disk {
             cmd.args(["-diska", d]);
+        }
+        for c in &args.commands {
+            cmd.args(["-command", c]);
         }
         cmd.spawn().map_err(|e| e.to_string())?;
         Ok(())

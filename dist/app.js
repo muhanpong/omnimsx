@@ -10,6 +10,28 @@ const MACHINES = [
 ];
 const FILTERS = [['전체', null], ['ROM', 'ROM'], ['디스크', 'DSK'], ['테이프', 'CAS']];
 
+// Same looks as the in-game menu's 화면 tab (assets/ingame/ingame.js).
+const VIDEO_PRESETS = [
+  ['pixel', '픽셀', { scale_algorithm: 'simple', scanline: 0, blur: 0, glow: 0 }],
+  ['crt', 'CRT', { scale_algorithm: 'simple', scanline: 35, blur: 40, glow: 15 }],
+  ['tv', 'TV', { scale_algorithm: 'TV', scanline: 20, blur: 0, glow: 0 }],
+  ['smooth', '부드럽게', { scale_algorithm: 'hq', scanline: 0, blur: 0, glow: 0 }],
+];
+const prefs = Object.assign({ video: 'pixel', volume: 75, reverse: false },
+  JSON.parse(localStorage.getItem('prefs') || '{}'));
+function savePrefs() { localStorage.setItem('prefs', JSON.stringify(prefs)); }
+
+// Start-up Tcl commands for openMSX (-command). Each is wrapped in catch:
+// a failing start-up command would otherwise stop openMSX from starting.
+function startupCommands() {
+  const cmds = [];
+  const p = VIDEO_PRESETS.find((v) => v[0] === prefs.video);
+  if (p) for (const [k, v] of Object.entries(p[2])) cmds.push(`set ${k} ${v}`);
+  cmds.push(`set master_volume ${Number(prefs.volume) | 0}`);
+  if (prefs.reverse) cmds.push('reverse start');
+  return cmds.map((c) => `catch {${c}}`);
+}
+
 const state = {
   roms: [],
   filter: null,
@@ -26,7 +48,7 @@ function toast(msg) {
 function machineName(id) { return (MACHINES.find((m) => m.id === id) || { name: id }).name; }
 
 async function launch(entry) {
-  const args = { machine: state.machine, cart: null, disk: null };
+  const args = { machine: state.machine, cart: null, disk: null, commands: startupCommands() };
   if (entry && entry.kind === 'ROM') args.cart = entry.path;
   if (entry && entry.kind === 'DSK') args.disk = entry.path;
   state.last = { name: entry ? entry.name : 'C-BIOS 부팅', entry: entry || null, machine: state.machine };
@@ -106,7 +128,22 @@ function show(id) {
   $('settings').hidden = id !== 'settings';
 }
 
-$('toSettings').onclick = () => { renderMachines(); show('settings'); };
+function renderPrefs() {
+  const box = $('videoPreset'); box.textContent = '';
+  for (const [id, label] of VIDEO_PRESETS) {
+    const b = document.createElement('button');
+    b.textContent = label; b.className = prefs.video === id ? 'on' : '';
+    b.onclick = () => { prefs.video = id; savePrefs(); renderPrefs(); };
+    box.appendChild(b);
+  }
+  $('volume').value = prefs.volume; $('volumeVal').textContent = prefs.volume;
+  $('reverse').classList.toggle('on', !!prefs.reverse);
+  $('reverse').setAttribute('aria-checked', prefs.reverse ? 'true' : 'false');
+}
+$('volume').oninput = (e) => { prefs.volume = Number(e.target.value); $('volumeVal').textContent = prefs.volume; savePrefs(); };
+$('reverse').onclick = () => { prefs.reverse = !prefs.reverse; savePrefs(); renderPrefs(); };
+
+$('toSettings').onclick = () => { renderMachines(); renderPrefs(); show('settings'); };
 $('back').onclick = () => show('library');
 $('bootBtn').onclick = () => launch(null);
 $('refreshBtn').onclick = refresh;

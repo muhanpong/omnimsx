@@ -53,6 +53,11 @@
   </header>
   <h2 class="label">머신 프로필</h2>
   <div class="grid" id="machines"></div>
+  <h2 class="label">게임 기본값 <span class="sub">· 실행할 때 openMSX에 적용, 게임 중에는 ☰ 메뉴에서 바꿈</span></h2>
+  <div class="seg" id="videoPreset"></div>
+  <div class="row">음량<span class="rowctl"><input type="range" id="volume" min="0" max="100" step="5"><span class="sub" id="volumeVal"></span></span></div>
+  <div class="row">되감기 기록<button class="switch" id="reverse" role="switch" aria-label="되감기 기록"></button></div>
+  <p class="hint">되감기 기록을 켜면 게임 메뉴의 "5초 되감기"를 바로 쓸 수 있습니다. 메모리와 배터리를 조금 더 씁니다.</p>
   <h2 class="label">정보</h2>
   <div class="row">openMSX 코어<span class="sub">fork 306ff16 + GLES 3.0</span></div>
   <div class="row">라이선스<span class="sub">GPL-2.0</span></div>
