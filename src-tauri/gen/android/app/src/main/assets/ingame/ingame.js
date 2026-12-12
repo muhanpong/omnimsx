@@ -226,15 +226,17 @@ function goHome() { if (bridge.home) bridge.home(); else bridge.quit(); }
 // Called by OpenMSXActivity when the menu opens/closes.
 window.onMenuOpen = () => {
   if (!ui.helpers) ui.helpers = tcl(HELPERS).ok;
-  ui.wasPaused = isOn(tclOk('set pause', 'false'));
-  if (pauseOnMenu()) tcl('set pause on');
+  // The app pauses before calling this (OpenMSXActivity.pauseForMenu); the
+  // preview has no app, so it pauses here.
+  if (!bridge.setPauseOnMenu) { ui.wasPaused = isOn(tclOk('set pause', 'false')); if (pauseOnMenu()) tcl('set pause on'); }
+  const paused = isOn(tclOk('set pause', 'false'));
   if (pref('autosave', 'on') === 'on') tcl('mobileui::autosave ' + q(gameBase()));
   if (pref('reverseAlways', 'off') === 'on' || pref('reverse:' + gameBase(), 'off') === 'on') {
     const st = tclDict(tclOk('reverse status'));
     if (st.status === 'disabled') tcl('reverse start');
   }
   ui.title = tclOk('guess_title', '') || baseName(launch.cart || launch.disk || '') || 'OmniMSX';
-  ui.subtitle = tclOk('machine_info config_name', launch.machine || '') + (pauseOnMenu() ? ' · 일시정지됨' : '');
+  ui.subtitle = tclOk('machine_info config_name', launch.machine || '') + (paused ? ' · 일시정지됨' : ' · 게임 진행 중');
   // Reopen: keep the last tab, start from its first screen.
   ui.stack = []; ui.scrolls = {}; ui.armed = null;
   readContext();
@@ -243,7 +245,7 @@ window.onMenuOpen = () => {
 };
 window.onMenuClose = () => {
   ui.stack = []; ui.armed = null;
-  if (pauseOnMenu() && !ui.wasPaused) tcl('set pause off');
+  if (!bridge.setPauseOnMenu && pauseOnMenu() && !ui.wasPaused) tcl('set pause off');
 };
 
 // ---------- tabs ----------
@@ -580,7 +582,7 @@ function renderGame(body) {
   if (ui.gameSeg === 'rewind') renderRewind(body); else renderSaves(body);
 
   body.append(label('메뉴'),
-    h('div', { class: 'row' }, '메뉴를 열면 일시정지', toggle(pauseOnMenu(), (on) => setPref('pauseOnMenu', on ? 'on' : 'off'))),
+    h('div', { class: 'row' }, '메뉴를 열면 일시정지', toggle(pauseOnMenu(), (on) => { setPref('pauseOnMenu', on ? 'on' : 'off'); if (bridge.setPauseOnMenu) bridge.setPauseOnMenu(on); })),
     h('div', { class: 'row' }, h('div', { class: 'grow' }, '자동 저장', h('div', { class: 'sub' }, '메뉴를 열 때와 앱을 벗어날 때 저장합니다')),
       toggle(pref('autosave', 'on') === 'on', (on) => { setPref('autosave', on ? 'on' : 'off'); if (bridge.setAutoSave) bridge.setAutoSave(on); })),
     h('div', { class: 'row' }, h('div', { class: 'grow' }, '고급 기능 보기', h('div', { class: 'sub' }, '콘솔과 분석 탭')),
@@ -1314,4 +1316,5 @@ function mockBridge() {
   };
 }
 if (bridge.setAutoSave) bridge.setAutoSave(pref('autosave', 'on') === 'on');
+if (bridge.setPauseOnMenu && pref('pauseOnMenu', 'on') === 'off') bridge.setPauseOnMenu(false);
 if (!window.MSX) { document.body.style.background = '#2b3a55'; window.onMenuOpen(); }

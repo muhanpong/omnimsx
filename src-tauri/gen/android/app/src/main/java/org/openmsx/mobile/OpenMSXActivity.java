@@ -328,11 +328,53 @@ public class OpenMSXActivity extends SDLActivity {
         }
         if (open) {
             menuView.requestFocus();
-            menuView.evaluateJavascript("window.onMenuOpen && onMenuOpen()", null);
+            // Pause first (in order with the close below), then let the page
+            // read the machine, so it shows the real state.
+            pauseIo.execute(this::pauseForMenu);
+            pauseIo.execute(() -> runOnUiThread(() -> {
+                if (menuOpen) menuView.evaluateJavascript("window.onMenuOpen && onMenuOpen()", null);
+            }));
         } else {
             menuView.evaluateJavascript("window.onMenuClose && onMenuClose()", null);
+            pauseIo.execute(this::resumeAfterMenu);
             if (mSurface != null) mSurface.requestFocus();
         }
+    }
+
+    // ---------- pause while the menu is open ----------
+    // Done here, not in the page, so every way of opening the menu (☰, back,
+    // the slow-device hint, before the page has even loaded) pauses the game.
+    // A game the player had already paused stays paused on close.
+    private final java.util.concurrent.ExecutorService pauseIo = java.util.concurrent.Executors.newSingleThreadExecutor();
+    private volatile boolean pausedByMenu;
+    private static boolean on(OpenMSXControl.Reply r) {
+        if (r == null || !r.ok || r.text == null) return false;
+        String t = r.text.trim();
+        return t.equals("true") || t.equals("on") || t.equals("1");
+    }
+    private boolean pauseOnMenu() {
+        File f = new File(getFilesDir(), "ui/pauseonmenu");
+        try { return !f.exists() || !"off".equals(new String(java.nio.file.Files.readAllBytes(f.toPath())).trim()); }
+        catch (Exception e) { return true; }
+    }
+    private void pauseForMenu() {
+        pausedByMenu = false;
+        if (!pauseOnMenu()) return;
+        // The control socket may still be connecting right after start: retry briefly.
+        for (int i = 0; i < 4; i++) {
+            OpenMSXControl.Reply cur = control.command("set pause");
+            if (cur.ok) {
+                if (on(cur)) return; // already paused by the player: leave it alone
+                if (control.command("set pause on").ok && on(control.command("set pause"))) { pausedByMenu = true; return; }
+            }
+            try { Thread.sleep(250); } catch (InterruptedException e) { return; }
+        }
+        Log.w(TAG, "menu: could not pause");
+    }
+    private void resumeAfterMenu() {
+        if (!pausedByMenu) return;
+        pausedByMenu = false;
+        control.command("set pause off");
     }
 
     /** What the in-game menu page (assets/ingame) can call, as window.MSX. */
@@ -345,6 +387,16 @@ public class OpenMSXActivity extends SDLActivity {
             try { o.put("ok", r.ok); o.put("result", r.text); } catch (Exception ignored) { }
             return o.toString();
         }
+
+        /** 메뉴를 열면 일시정지 (default on), kept in filesDir/ui/pauseonmenu. */
+        @JavascriptInterface
+        public void setPauseOnMenu(boolean on) {
+            File f = new File(getFilesDir(), "ui/pauseonmenu");
+            try { f.getParentFile().mkdirs(); java.nio.file.Files.write(f.toPath(), (on ? "on" : "off").getBytes()); } catch (Exception ignored) { }
+            if (menuOpen) pauseIo.execute(on ? OpenMSXActivity.this::pauseForMenu : OpenMSXActivity.this::resumeAfterMenu);
+        }
+        @JavascriptInterface
+        public boolean pausedByMenu() { return pausedByMenu; }
 
         /** The menu's auto save switch (default on); used by onPause. */
         @JavascriptInterface
