@@ -48,9 +48,14 @@ grep -iE 'openMSX' "$OUT/logcat.txt" | tail -40
 if [ -n "${game_dead:-}" ]; then
   # Only what concerns the game process: its own lines, its start, its death.
   gpids=$(grep -oE 'Start proc ([0-9]+):'"$PKG"':game' "$OUT/logcat.txt" | grep -oE '[0-9]+' | tr '\n' '|')
-  grep -E "${gpids:+ (${gpids%|}) +[0-9]+ [VDIWEF] |}(Fatal signal|Abort message|#0[0-5] pc|has died|died:|Process $PKG:game)" "$OUT/logcat.txt" \
-    | grep -vE 'nativeloader|Access denied' | grep -E ' [IWEF] |Fatal|Abort|#0|died' | tail -9 | cut -c1-300 \
-    | while IFS= read -r l; do note "$l" warning; done
+  grep -E "${gpids:+ (${gpids%|}) +[0-9]+ [VDIWEF] |}(Fatal signal|Abort message|#0[0-9] pc|Process $PKG:game)" "$OUT/logcat.txt" \
+    | grep -vE 'nativeloader|Access denied|OpenGLRenderer|Gralloc|WindowOnBackDispatcher|HWUI|EGL_emulation|libEGL' > "$OUT/game.txt"
+  # Whole list on the run's summary page, the gist as annotations.
+  if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+    { echo '### Game process log'; echo '```'; tail -150 "$OUT/game.txt" | cut -c1-250; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+  fi
+  head -9 "$OUT/game.txt" | cut -c1-300 | while IFS= read -r l; do note "$l" notice; done
+  tail -9 "$OUT/game.txt" | cut -c1-300 | while IFS= read -r l; do note "$l" warning; done
 fi
 
 exit $fail
