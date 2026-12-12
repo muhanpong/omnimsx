@@ -290,7 +290,12 @@ class OpenMSXPlugin(private val activity: Activity) : Plugin(activity) {
         val p = MainActivity.pendingOpen
         MainActivity.pendingOpen = null
         val o = JSObject()
-        if (p != null) { o.put("path", p.first); o.put("kind", p.second) }
+        if (p != null && p.isNotEmpty()) {
+            o.put("path", p[0].first); o.put("kind", p[0].second)
+            val arr = org.json.JSONArray()
+            for ((r, k) in p) arr.put(org.json.JSONObject().put("path", r).put("kind", k))
+            o.put("list", arr)
+        }
         invoke.resolve(o)
     }
 

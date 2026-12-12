@@ -143,3 +143,4 @@ pre.mono { margin:0 0 8px; background:#0A0B0F; border:1px solid var(--line); bor
 .holditem.hot { background:#F2A93B; border-color:#F2A93B; color:#101217; }
 .holditem.danger { color:#E5604D; }
 .holditem.danger.hot { background:#E5604D; color:#101217; border-color:#E5604D; }
+.preview { white-space:pre-wrap; font:12px/1.4 monospace; background:#0B0D12; border:1px solid var(--line); border-radius:10px; padding:10px; max-height:40vh; overflow:auto; color:var(--fg); }

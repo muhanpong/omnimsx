@@ -18,13 +18,22 @@ class MainActivity : TauriActivity() {
 
   /** A file from "open with"/share, waiting for the library page to start it. */
   private fun takeOpen(i: Intent?) {
-    val rel = i?.getStringExtra("openRel") ?: return
-    pendingOpen = rel to (i.getStringExtra("openKind") ?: "")
+    if (i == null) return
+    val list = i.getStringArrayExtra("openList")
+    if (list != null) {
+      val kinds = i.getStringArrayExtra("openKinds") ?: arrayOf()
+      pendingOpen = list.mapIndexed { n, r -> r to (kinds.getOrNull(n) ?: "") }
+      i.removeExtra("openList")
+      return
+    }
+    val rel = i.getStringExtra("openRel") ?: return
+    pendingOpen = listOf(rel to (i.getStringExtra("openKind") ?: ""))
     i.removeExtra("openRel")
   }
 
   companion object {
-    @JvmStatic @Volatile var pendingOpen: Pair<String, String>? = null
+    /** Files from "open with"/share for the library page: one starts, several are listed. */
+    @JvmStatic @Volatile var pendingOpen: List<Pair<String, String>>? = null
   }
 
   // Library screen: hide the Android bars only if the player asked for it

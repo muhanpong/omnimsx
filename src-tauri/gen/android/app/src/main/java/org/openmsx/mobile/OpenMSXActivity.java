@@ -115,6 +115,17 @@ public class OpenMSXActivity extends SDLActivity {
         applyOrientation();
         perf = new PerfMonitor(this, control, gameBase(), this::setMenuDot);
         perf.start();
+        // Opened from another app: a save state (swaps in its machine) or a replay.
+        String ls = getIntent().getStringExtra("loadstate"), rp = getIntent().getStringExtra("replay");
+        if (ls != null || rp != null) {
+            final String tcl = ls != null ? "loadstate " + tclWord(ls) : "reverse loadreplay " + tclWord(rp);
+            new Thread(() -> {
+                for (int i = 0; i < 20; i++) {
+                    if (control.command(tcl).ok) return;
+                    try { Thread.sleep(500); } catch (InterruptedException e) { return; }
+                }
+            }, "omnimsx-open-state").start();
+        }
         if (getIntent().getBooleanExtra("resume", false)) {
             new Thread(() -> control.command("catch {loadstate " + gameBase() + "_auto}"),
                     "omnimsx-resume").start();
@@ -227,8 +238,29 @@ public class OpenMSXActivity extends SDLActivity {
     private final Runnable resetPill = () -> { if (menuButton != null) menuButton.setText("\u2630 메뉴"); };
 
     /** Back to the launcher (the library); the game is auto-saved in onPause. */
+    /** A file sent from another app while this game runs (OpenWithActivity). */
+    @Override
+    protected void onNewIntent(android.content.Intent i) {
+        super.onNewIntent(i); // keep getIntent(): it names this run's game
+        String incoming = i.getStringExtra("incoming");
+        if (incoming == null || menuView == null) return;
+        if (!menuOpen) setMenuOpen(true);
+        final String js = "window.onIncoming && onIncoming(" + org.json.JSONObject.quote(incoming) + ")";
+        pauseIo.execute(() -> runOnUiThread(() -> menuView.evaluateJavascript(js, null)));
+    }
+
+    /** Leave this game for another one: save, then the library starts it. */
+    void switchTo(String rel, String kind) {
+        leaveTo(new android.content.Intent(this, MainActivity.class).putExtra("openRel", rel).putExtra("openKind", kind)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP));
+    }
+
     private boolean leaving;
     private void goHome() {
+        leaveTo(new android.content.Intent(this, MainActivity.class)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT));
+    }
+    private void leaveTo(android.content.Intent next) {
         if (leaving) return;
         leaving = true;
         // onPause skips the auto save when finishing, so save here first,
@@ -241,8 +273,7 @@ public class OpenMSXActivity extends SDLActivity {
                 try { s.join(4000); } catch (InterruptedException ignored) { }
             }
             runOnUiThread(() -> {
-                startActivity(new android.content.Intent(this, MainActivity.class)
-                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT));
+                startActivity(next);
                 finish();
             });
         }, "omnimsx-leave");
@@ -402,6 +433,23 @@ public class OpenMSXActivity extends SDLActivity {
             JSONObject o = new JSONObject();
             try { o.put("ok", r.ok); o.put("result", r.text); } catch (Exception ignored) { }
             return o.toString();
+        }
+
+        /** 받은 파일: start it as a new game (after saving this one). */
+        @JavascriptInterface
+        public void switchTo(String rel, String kind) { runOnUiThread(() -> OpenMSXActivity.this.switchTo(rel, kind)); }
+        /** First 4 kB of a received text file, for the preview. */
+        @JavascriptInterface
+        public String readText(String path) {
+            File f = new File(path);
+            File home = new File(getFilesDir(), "home");
+            try {
+                if (!f.getCanonicalPath().startsWith(home.getCanonicalPath() + "/")) return "";
+                byte[] b = new byte[4096];
+                int n;
+                try (java.io.FileInputStream in = new java.io.FileInputStream(f)) { n = Math.max(0, in.read(b)); }
+                return new String(b, 0, n, java.nio.charset.StandardCharsets.ISO_8859_1);
+            } catch (Exception e) { return ""; }
         }
 
         /** 메뉴를 열면 일시정지 (default on), kept in filesDir/ui/pauseonmenu. */

@@ -156,9 +156,10 @@ async function openPending() {
   let p = null;
   try { p = await invoke('pending_open'); } catch (e) { return; }
   if (!p || !p.path) return;
-  const name = p.path.split('/').pop();
-  const entry = state.roms.find((r) => r.path === p.path) || { name, path: p.path, kind: p.kind || 'ROM', size: 0 };
-  launch(entry);
+  const entryOf = (x) => state.roms.find((r) => r.path === x.path) || { name: x.path.split('/').pop(), path: x.path, kind: x.kind || 'ROM', size: 0 };
+  if (p.list && p.list.length > 1 && window.Pages) { Pages.openReceived(p.list.map(entryOf)); return; }
+  if (p.kind === 'TXT') { $('hint').textContent = p.path.split('/').pop() + ': 텍스트 파일은 게임 중에 받으면 바로 입력할 수 있습니다. 라이브러리 폴더에 넣어 두었습니다.'; return; }
+  launch(entryOf(p));
 }
 
 let current = 'library';

@@ -516,6 +516,31 @@ const Pages = (() => {
       'Last error: ' + (localStorage.getItem('lastError') || '-'),
     ].join('\n');
   }
+  // Several MSX files out of one zip ("open with"/share): pick one. Disks of
+  // one set become a single row that starts with disk 1; the rest are in the
+  // game menu's 미디어 tab as "디스크 2, 3" chips.
+  const setStem = (n) => n.replace(/\.[^.]*$/, '').toLowerCase()
+    .replace(/[\s_-]*[\[(]?\s*(disk|disc|side|d)?\s*[\s_-]*([0-9]+|[a-d])\s*(of\s*[0-9]+)?[\])]?$/i, '').trim();
+  function openReceived(list) {
+    push('받은 파일 ' + list.length + '개', (body) => {
+      body.append(h('p', { class: 'hint' }, 'zip 안의 파일을 라이브러리에 풀어 두었습니다. 시작할 것을 고르세요.'));
+      const sets = new Map();
+      for (const e of list) {
+        const k = e.kind === 'DSK' ? 'DSK:' + setStem(e.name) : e.path;
+        if (!sets.has(k)) sets.set(k, []);
+        sets.get(k).push(e);
+      }
+      for (const group of sets.values()) {
+        group.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+        const e = group[0];
+        const sub = group.length > 1 ? '디스크 ' + group.length + '장 · 1장째로 시작, 나머지는 게임 메뉴 › 미디어' : e.kind;
+        body.append(h('button', { class: 'row rowbtn', onclick: () => launch(e) },
+          h('div', { class: 'thumb ' + e.kind }, e.kind), h('div', { class: 'grow' }, h('div', { class: 'name' }, group.length > 1 ? setStem(e.name) || e.name : e.name), h('div', { class: 'sub' }, sub)),
+          h('span', { class: 'sub' }, '▶')));
+      }
+    });
+  }
+
   function openHelp() {
     const open = new Set();
     push('정보·도움말', (body) => {
@@ -561,6 +586,6 @@ const Pages = (() => {
     function afterImportRedraw() { for (const b of seg.children) b.className = b.textContent === machineLabel(state.machine) ? 'on' : ''; }
   }
 
-  return { machineLabel, recentMachines: () => recent(), profileFor, profileCommands, profileExts, openGame, renderSettings, noteRecent, beforeImport, afterImport, usableReal, redraw };
+  return { openReceived, machineLabel, recentMachines: () => recent(), profileFor, profileCommands, profileExts, openGame, renderSettings, noteRecent, beforeImport, afterImport, usableReal, redraw };
 })();
 window.Pages = Pages;

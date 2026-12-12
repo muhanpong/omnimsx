@@ -781,6 +781,58 @@ function openDevice(slot, kind, lab) {
   }, 'media.device', { slot, kind });
 }
 
+// ---------- 받은 파일 (another app sent a file while this game runs) ----------
+// OpenMSXActivity pauses, opens the menu and calls onIncoming(json list).
+// A disk of the same set as the one in drive A is put in by default;
+// anything else starts as a new game (this one is auto-saved first).
+window.onIncoming = (json) => {
+  let list = [];
+  try { list = JSON.parse(json); } catch (e) { return; }
+  if (!list.length) return;
+  readContext();
+  openPage('받은 파일', (body) => {
+    const slots = tclList(tclOk('mobileui::media')).map(tclList);
+    const slot = (n) => slots.find(([sl]) => sl === n);
+    const disk = slot('diska');
+    for (const f of list) {
+      const card = h('div', { class: 'card' }, h('div', { class: 'badge ' + (f.kind === 'ROM' || f.kind === 'DSK' || f.kind === 'CAS' ? f.kind : 'EXT') }, f.kind),
+        h('div', { class: 'grow' }, h('div', { class: 'name' }, f.name)));
+      body.append(card);
+      const sw = (primary) => h('button', { class: 'btn wide' + (primary ? ' primary' : ''), onclick: () => { status('저장하고 전환합니다…'); bridge.switchTo(f.rel, f.kind); } },
+        '새 게임으로 전환', h('span', { class: 'sub' }, ' · 지금 게임은 자동 저장'));
+      if (f.kind === 'DSK') {
+        const same = disk && disk[1] && setStem(baseName(disk[1])) === setStem(f.name);
+        if (disk) {
+          body.append(h('button', { class: 'btn wide' + (same ? ' primary' : ''), onclick: () => { if (insertMedia('diska', 'DSK', f)) { closePage(); closeMenu(); } } },
+            '디스크 A에 넣기', same ? h('span', { class: 'sub' }, ' · 같은 게임의 다른 디스크') : null));
+        }
+        body.append(sw(!same));
+      } else if (f.kind === 'ROM') {
+        const b = slot('cartb');
+        body.append(sw(true));
+        if (b && !b[1]) body.append(h('button', { class: 'btn wide', onclick: () => { if (insertMedia('cartb', 'ROM', f)) { closePage(); closeMenu(); } } }, '카트리지 B에 꽂고 리셋'));
+      } else if (f.kind === 'CAS') {
+        if (slot('cassetteplayer')) body.append(h('button', { class: 'btn wide primary', onclick: () => { if (insertMedia('cassetteplayer', 'CAS', f)) { closePage(); closeMenu(); } } }, '테이프에 넣기'));
+        body.append(sw(!slot('cassetteplayer')));
+      } else if (f.kind === 'OMS') {
+        const stem = f.name.replace(/\.oms$/i, '');
+        body.append(h('button', { class: 'btn wide primary', onclick: () => { loadState(stem, f.name); closePage(); closeMenu(); } }, '이 상태 불러오기'),
+          note('저장된 기종과 게임으로 바뀝니다. 지금 상태는 되돌리기 띠로 돌아갈 수 있습니다.'));
+      } else if (f.kind === 'OMR') {
+        const stem = f.name.replace(/\.omr$/i, '');
+        body.append(h('button', { class: 'btn wide primary', onclick: () => {
+          backupThen(() => run('reverse loadreplay ' + q(stem), '리플레이를 재생합니다')); closePage(); closeMenu();
+        } }, '리플레이 재생'));
+      } else if (f.kind === 'TXT') {
+        const text = bridge.readText ? bridge.readText(f.path) : '';
+        body.append(h('pre', { class: 'preview' }, text.split('\n').slice(0, 12).join('\n') || '(미리보기 없음)'),
+          h('button', { class: 'btn wide primary', onclick: () => { if (run('type_from_file ' + q(f.path)).ok) { closePage(); closeMenu(); } } }, '지금 게임에 입력'),
+          note('BASIC 화면에서 키보드로 치듯 입력합니다. 멈추려면 리셋하세요.'));
+      }
+    }
+  }, 'file.incoming');
+};
+
 // ---------- 카트리지 매퍼 ----------
 // openMSX guesses the mapper (softwaredb by sha1, else a heuristic). When it
 // guesses wrong the game hangs or shows garbage; re-inserting the same file
