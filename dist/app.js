@@ -47,8 +47,8 @@ function toast(msg) {
 
 function machineName(id) { return (MACHINES.find((m) => m.id === id) || { name: id }).name; }
 
-async function launch(entry) {
-  const args = { machine: state.machine, cart: null, disk: null, commands: startupCommands() };
+async function launch(entry, resume) {
+  const args = { machine: state.machine, cart: null, disk: null, commands: startupCommands(), resume: !!resume };
   if (entry && entry.kind === 'ROM') args.cart = entry.path;
   if (entry && entry.kind === 'DSK') args.disk = entry.path;
   state.last = { name: entry ? entry.name : 'C-BIOS 부팅', entry: entry || null, machine: state.machine };
@@ -203,7 +203,12 @@ $('biosBack').onclick = () => show('library');
 $('biosFolder').onclick = () => importBios('import_bios_folder');
 $('biosFiles').onclick = () => importBios('import_bios_files');
 $('biosSkip').onclick = () => { localStorage.setItem('biosSkipped', '1'); show('library'); };
-$('resumeBtn').onclick = () => launch(state.last && state.last.entry);
+// 이어하기: same game, then its auto save (<game>_auto) once openMSX is up.
+$('resumeBtn').onclick = () => {
+  const l = state.last;
+  if (l && l.machine) state.machine = l.machine;
+  launch(l && l.entry, true);
+};
 $('q').oninput = (e) => { state.query = e.target.value; renderList(); };
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
 

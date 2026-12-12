@@ -1,0 +1,109 @@
+package org.openmsx.mobile;
+
+import android.app.Activity;
+import android.content.ContentResolver;
+import android.content.Intent;
+import android.database.Cursor;
+import android.net.Uri;
+import android.os.Bundle;
+import android.provider.OpenableColumns;
+import android.util.Log;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+
+/**
+ * "Open with" / "Share" target for ROM, disk and tape files: copies the
+ * file into share/software (the user folder when it is connected, and the
+ * private mirror openMSX runs on), then starts the game screen with it.
+ * No screen of its own.
+ */
+public class OpenWithActivity extends Activity {
+    private static final String TAG = "OmniMSX";
+    private static final long MAX = 64L << 20;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        Intent in = getIntent();
+        Uri uri = in.getData();
+        if (uri == null && Intent.ACTION_SEND.equals(in.getAction())) {
+            uri = in.getParcelableExtra(Intent.EXTRA_STREAM);
+        }
+        if (uri == null) { finish(); return; }
+        final Uri src = uri;
+        new Thread(() -> {
+            Intent game = prepare(src);
+            runOnUiThread(() -> {
+                // Not an MSX file: open the launcher instead (no popups).
+                startActivity(game != null ? game : new Intent(this, MainActivity.class)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                finish();
+            });
+        }, "omnimsx-openwith").start();
+    }
+
+    private Intent prepare(Uri src) {
+        ContentResolver r = getContentResolver();
+        String name = displayName(r, src);
+        if (name == null) name = src.getLastPathSegment();
+        if (name == null) return null;
+        name = name.substring(name.lastIndexOf('/') + 1);
+        File home = new File(getFilesDir(), "home");
+        for (String d : OmniStorage.DIRS) new File(home, d).mkdirs();
+        String rel = "share/software/" + name;
+        File local = new File(home, rel);
+        try (InputStream is = r.openInputStream(src); OutputStream os = new FileOutputStream(local)) {
+            if (is == null) return null;
+            byte[] b = new byte[64 * 1024];
+            long total = 0;
+            for (int n; (n = is.read(b)) > 0; ) {
+                total += n;
+                if (total > MAX) throw new java.io.IOException("too big");
+                os.write(b, 0, n);
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "open with " + name, e);
+            local.delete();
+            return null;
+        }
+        String kind = OpenMSXActivity.kindOf(name);
+        if (kind == null && name.toLowerCase().endsWith(".zip")) kind = zipKind(local);
+        if (kind == null) { local.delete(); return null; }
+
+        if (OmniStorage.hasAccess(this)) {
+            // Keep a copy in Documents/OmniMSX too, and bring the mirror up to date.
+            OmniStorage.syncUp(this, new File(home, "share/software"), "share/software");
+            for (String d : OmniStorage.DOWN) OmniStorage.syncDown(this, d, new File(home, d));
+        }
+        Intent game = new Intent(this, OpenMSXActivity.class);
+        game.putExtra("machine", "C-BIOS_MSX2+");
+        if ("ROM".equals(kind)) game.putExtra("cart", rel);
+        else if ("DSK".equals(kind)) game.putExtra("disk", rel);
+        else game.putExtra("commands", new String[] { "cassetteplayer insert {" + local.getAbsolutePath() + "}" });
+        game.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+        return game;
+    }
+
+    /** openMSX reads the first entry of a zip: classify by its name. */
+    private static String zipKind(File f) {
+        try (ZipInputStream z = new ZipInputStream(new java.io.FileInputStream(f))) {
+            for (ZipEntry e; (e = z.getNextEntry()) != null; ) {
+                if (!e.isDirectory()) return OpenMSXActivity.kindOf(e.getName());
+            }
+        } catch (Exception ignored) { }
+        return null;
+    }
+
+    private static String displayName(ContentResolver r, Uri u) {
+        if ("file".equals(u.getScheme())) return u.getLastPathSegment();
+        try (Cursor c = r.query(u, new String[] { OpenableColumns.DISPLAY_NAME }, null, null, null)) {
+            if (c != null && c.moveToFirst()) return c.getString(0);
+        } catch (Exception ignored) { }
+        return null;
+    }
+}

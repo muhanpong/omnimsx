@@ -21,6 +21,7 @@ class LaunchArgs {
     var cart: String? = null
     var disk: String? = null
     var commands: Array<String>? = null
+    var resume: Boolean = false
 }
 
 /**
@@ -56,6 +57,7 @@ class OpenMSXPlugin(private val activity: Activity) : Plugin(activity) {
                 args.cart?.let { putExtra("cart", it) }
                 args.disk?.let { putExtra("disk", it) }
                 args.commands?.let { putExtra("commands", it) }
+                putExtra("resume", args.resume)
                 // A new emulator run each time: SDL keeps global state per process.
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
             }

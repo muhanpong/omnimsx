@@ -41,6 +41,13 @@ import java.util.zip.ZipInputStream;
  *              both relative to the user folder (share/software/x.rom)
  *              or absolute paths
  *   "commands" Tcl commands run at start-up (-command), e.g. settings
+ *   "resume"   true: load the game's auto save (<game>_auto) once openMSX
+ *              is up; if there is none, the game starts from scratch
+ *
+ * A disk image runs from a work copy, persistent/disks/<game>/<file>, so
+ * the user's original in share/software stays as it was.
+ * When the screen goes to the background, the game is saved as <game>_auto
+ * (unless the in-game menu turned auto save off).
  *
  * openMSX runs on filesDir/home (OPENMSX_HOME), a private mirror of the
  * user folder Documents/OmniMSX (see OmniStorage). The launcher copies the
@@ -60,6 +67,7 @@ public class OpenMSXActivity extends SDLActivity {
     private WebView menuView;
     private TextView menuButton;
     private boolean menuOpen;
+    private volatile boolean autoSave = true;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -81,6 +89,10 @@ public class OpenMSXActivity extends SDLActivity {
         }
         super.onCreate(savedInstanceState);
         if (mLayout != null) addMenuViews();
+        if (getIntent().getBooleanExtra("resume", false)) {
+            new Thread(() -> control.command("catch {loadstate " + gameBase() + "_auto}"),
+                    "omnimsx-resume").start();
+        }
         if (Build.VERSION.SDK_INT >= 33) {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                     OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::toggleMenu);
@@ -159,6 +171,14 @@ public class OpenMSXActivity extends SDLActivity {
             return o.toString();
         }
 
+        /** The menu's auto save switch (default on); used by onPause. */
+        @JavascriptInterface
+        public void setAutoSave(boolean on) { autoSave = on; }
+
+        /** Save name prefix of this run, as the menu computes it. */
+        @JavascriptInterface
+        public String gameBase() { return OpenMSXActivity.this.gameBase(); }
+
         @JavascriptInterface
         public void close() { runOnUiThread(() -> setMenuOpen(false)); }
 
@@ -211,6 +231,27 @@ public class OpenMSXActivity extends SDLActivity {
         return p.startsWith("/") ? p : new File(home(), p).getAbsolutePath();
     }
 
+    /** persistent/disks/<game>/<file>, copied from 'disk' the first time. */
+    private String workCopy(String disk) {
+        if (disk == null) return null;
+        File src = new File(disk);
+        File dst = new File(home(), "persistent/disks/" + gameBase() + "/" + src.getName());
+        if (dst.exists()) return dst.getAbsolutePath();
+        try {
+            dst.getParentFile().mkdirs();
+            try (InputStream in = new java.io.FileInputStream(src);
+                 OutputStream out = new FileOutputStream(dst)) {
+                byte[] b = new byte[64 * 1024];
+                for (int n; (n = in.read(b)) > 0; ) out.write(b, 0, n);
+            }
+            return dst.getAbsolutePath();
+        } catch (IOException e) {
+            Log.w(TAG, "disk work copy", e);
+            dst.delete();
+            return disk;
+        }
+    }
+
     static String kindOf(String name) {
         String n = name.toLowerCase();
         int dot = n.lastIndexOf('.');
@@ -221,6 +262,35 @@ public class OpenMSXActivity extends SDLActivity {
             case "cas": case "wav": return "CAS";
             default: return null;
         }
+    }
+
+    /**
+     * <game>: base name of the cart/disk file without extension, characters
+     * other than [A-Za-z0-9가-힣_-] replaced by _, at most 40 characters.
+     * Same rule as gameBase() in assets/ingame/ingame.js.
+     */
+    String gameBase() {
+        String f = getIntent().getStringExtra("cart");
+        if (f == null || f.isEmpty()) f = getIntent().getStringExtra("disk");
+        if (f == null || f.isEmpty()) f = getIntent().getStringExtra("machine");
+        if (f == null || f.isEmpty()) f = "msx";
+        f = f.substring(f.lastIndexOf('/') + 1).replaceAll("\\.[^.]*$", "")
+                .replaceAll("[^A-Za-z0-9\uAC00-\uD7A3_-]+", "_");
+        if (f.length() > 40) f = f.substring(0, 40);
+        return f.isEmpty() ? "msx" : f;
+    }
+
+    @Override
+    protected void onPause() {
+        // Save before SDL pauses openMSX's main loop (it then stops serving
+        // the control socket). Wait a little, never long.
+        if (autoSave && !isFinishing()) {
+            Thread t = new Thread(() -> control.command("catch {savestate " + gameBase() + "_auto}"),
+                    "omnimsx-autosave");
+            t.start();
+            try { t.join(1500); } catch (InterruptedException ignored) { }
+        }
+        super.onPause();
     }
 
     @Override
@@ -263,7 +333,7 @@ public class OpenMSXActivity extends SDLActivity {
         args.add(machine != null ? machine : "C-BIOS_MSX2+");
         String cart = resolve(getIntent().getStringExtra("cart"));
         if (cart != null) { args.add("-cart"); args.add(cart); }
-        String disk = resolve(getIntent().getStringExtra("disk"));
+        String disk = workCopy(resolve(getIntent().getStringExtra("disk")));
         if (disk != null) { args.add("-diska"); args.add(disk); }
         String[] commands = getIntent().getStringArrayExtra("commands");
         if (commands != null) for (String c : commands) { args.add("-command"); args.add(c); }
