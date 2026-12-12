@@ -103,3 +103,8 @@ h2 { margin:0; font-size:15px; font-weight:600; }
 .holditem.danger.hot { background:#E5604D; color:#101217; border-color:#E5604D; }
 
 .thumb.shot { background-size:cover; background-position:center; image-rendering:pixelated; }
+
+/* ⓘ: explanation folded under its row */
+.info { margin-left:auto; min-width:36px; height:32px; border-radius:16px; border:1px solid var(--line, #2A2E3A); background:transparent; color:var(--mute, #9AA0AE); font-size:16px; }
+.info[aria-expanded="true"] { color:#F2A93B; border-color:#F2A93B; }
+pre.license { white-space:pre-wrap; max-height:none; }

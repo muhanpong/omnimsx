@@ -268,6 +268,40 @@ async fn open_file(app: tauri::AppHandle) -> Result<ImportResult, String> {
     }
 }
 
+/// Device, GPU and last openMSX session details for 정보·도움말.
+#[tauri::command]
+async fn diagnostics(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "android")]
+    {
+        native(&app)
+            .0
+            .run_mobile_plugin("diagnostics", serde_json::json!({}))
+            .map_err(|e| e.to_string())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = &app;
+        Ok(serde_json::json!({}))
+    }
+}
+
+/// Opens one of the app's own links in the browser (allow-listed natively).
+#[tauri::command]
+async fn open_url(app: tauri::AppHandle, url: String) -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "android")]
+    {
+        native(&app)
+            .0
+            .run_mobile_plugin("openUrl", serde_json::json!({ "url": url }))
+            .map_err(|e| e.to_string())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (&app, url);
+        Ok(serde_json::json!({ "ok": false }))
+    }
+}
+
 /// The picture of a game's last auto save, as a data URL ({} if none).
 #[tauri::command]
 async fn auto_thumb(app: tauri::AppHandle, name: String) -> Result<serde_json::Value, String> {
@@ -435,7 +469,9 @@ pub fn run() {
             orientation,
             system_bars,
             pending_open,
-            auto_thumb
+            auto_thumb,
+            diagnostics,
+            open_url
         ])
         .run(tauri::generate_context!())
         .expect("error while building tauri application");

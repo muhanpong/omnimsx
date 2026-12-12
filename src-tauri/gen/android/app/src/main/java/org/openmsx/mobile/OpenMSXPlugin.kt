@@ -21,6 +21,11 @@ class PerfArgs {
 }
 
 @InvokeArg
+class UrlArgs {
+    var url: String? = null
+}
+
+@InvokeArg
 class ThumbArgs {
     var name: String? = null
 }
@@ -289,6 +294,63 @@ class OpenMSXPlugin(private val activity: Activity) : Plugin(activity) {
         if (args.hide != null || args.cutout != null || args.launcher != null) s.write(activity)
         activity.runOnUiThread { SystemBars.apply(activity, s.launcher) }
         invoke.resolve(JSObject().put("hide", s.hide).put("cutout", s.cutout).put("launcher", s.launcher))
+    }
+
+    /**
+     * For 정보·도움말: Android/device, GPU (a throwaway EGL ES3 context), the
+     * last game's openMSX version/machine/extensions (lastsession.txt, written
+     * by the game screen) and the end of its messages without paths/file names.
+     */
+    @Command
+    fun diagnostics(invoke: Invoke) {
+        val o = JSObject()
+        o.put("android", android.os.Build.VERSION.RELEASE + " (API " + android.os.Build.VERSION.SDK_INT + ")")
+        o.put("device", android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL)
+        o.put("abi", android.os.Build.SUPPORTED_ABIS.firstOrNull() ?: "?")
+        o.put("gl", glInfo())
+        val dir = File(activity.filesDir, "ui")
+        val session = File(dir, "lastsession.txt")
+        o.put("session", if (session.exists()) session.readText() else "")
+        val log = File(dir, "openmsx-log.txt")
+        if (log.exists()) {
+            val lines = log.readLines().filter { it.isNotBlank() }.takeLast(12)
+            o.put("log", lines.joinToString("\n") { scrub(it) })
+        }
+        invoke.resolve(o)
+    }
+
+    private fun scrub(s: String): String = s
+        .replace(Regex("(/[^\\s\"':]+)+"), "<경로>")
+        .replace(Regex("[^\\s\"'/]+\\.(rom|ri|mx1|mx2|dsk|di1|di2|dmk|xsa|cas|wav|zip|oms|omr|txt)", RegexOption.IGNORE_CASE), "<파일>")
+
+    private fun glInfo(): String {
+        try {
+            val d = android.opengl.EGL14.eglGetDisplay(android.opengl.EGL14.EGL_DEFAULT_DISPLAY)
+            val v = IntArray(2)
+            if (!android.opengl.EGL14.eglInitialize(d, v, 0, v, 1)) return "?"
+            val attrs = intArrayOf(android.opengl.EGL14.EGL_RENDERABLE_TYPE, 0x40 /* EGL_OPENGL_ES3_BIT */, android.opengl.EGL14.EGL_SURFACE_TYPE, android.opengl.EGL14.EGL_PBUFFER_BIT, android.opengl.EGL14.EGL_NONE)
+            val cfgs = arrayOfNulls<android.opengl.EGLConfig>(1); val n = IntArray(1)
+            android.opengl.EGL14.eglChooseConfig(d, attrs, 0, cfgs, 0, 1, n, 0)
+            if (n[0] == 0) { android.opengl.EGL14.eglTerminate(d); return "no ES3 config" }
+            val ctx = android.opengl.EGL14.eglCreateContext(d, cfgs[0], android.opengl.EGL14.EGL_NO_CONTEXT, intArrayOf(android.opengl.EGL14.EGL_CONTEXT_CLIENT_VERSION, 3, android.opengl.EGL14.EGL_NONE), 0)
+            val surf = android.opengl.EGL14.eglCreatePbufferSurface(d, cfgs[0], intArrayOf(android.opengl.EGL14.EGL_WIDTH, 1, android.opengl.EGL14.EGL_HEIGHT, 1, android.opengl.EGL14.EGL_NONE), 0)
+            android.opengl.EGL14.eglMakeCurrent(d, surf, surf, ctx)
+            val r = (android.opengl.GLES20.glGetString(android.opengl.GLES20.GL_RENDERER) ?: "?") + " · " + (android.opengl.GLES20.glGetString(android.opengl.GLES20.GL_VERSION) ?: "?")
+            android.opengl.EGL14.eglMakeCurrent(d, android.opengl.EGL14.EGL_NO_SURFACE, android.opengl.EGL14.EGL_NO_SURFACE, android.opengl.EGL14.EGL_NO_CONTEXT)
+            android.opengl.EGL14.eglDestroySurface(d, surf); android.opengl.EGL14.eglDestroyContext(d, ctx); android.opengl.EGL14.eglTerminate(d)
+            return r
+        } catch (e: Throwable) { return "?" }
+    }
+
+    /** Opens one of the app's own links (openMSX.org, the OmniMSX repository) in the browser. */
+    @Command
+    fun openUrl(invoke: Invoke) {
+        val url = invoke.parseArgs(UrlArgs::class.java).url ?: ""
+        val ok = url == "https://openmsx.org/" || url.startsWith("https://github.com/muhanpong/omnimsx")
+        if (ok) activity.runOnUiThread {
+            activity.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+        invoke.resolve(JSObject().put("ok", ok))
     }
 
     /** The picture of a game's last auto save (<game>_auto.png), as a data URL. */

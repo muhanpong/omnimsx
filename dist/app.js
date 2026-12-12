@@ -367,4 +367,17 @@ $('resumeBtn').onclick = () => {
 $('q').oninput = (e) => { state.query = e.target.value; renderList(); };
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { refresh(); renderResume(); } });
 
+// ⓘ: long explanations stay folded under their row; ⓘ opens them in place.
+for (const p of document.querySelectorAll('p.hint[data-info]')) {
+  let row = p.previousElementSibling;
+  while (row && !row.classList.contains('row') && !row.classList.contains('seg')) row = row.previousElementSibling;
+  if (!row) continue;
+  p.hidden = true; p.classList.add('answer');
+  const b = document.createElement('button');
+  b.className = 'info'; b.textContent = 'ⓘ'; b.setAttribute('aria-label', '설명'); b.setAttribute('aria-expanded', 'false');
+  b.onclick = (e) => { e.stopPropagation(); p.hidden = !p.hidden; b.setAttribute('aria-expanded', String(!p.hidden)); };
+  const host = row.classList.contains('seg') ? row.previousElementSibling || row : row;
+  const sw = host.querySelector('.switch');
+  if (sw) { host.insertBefore(b, sw); sw.style.marginLeft = '8px'; } else host.append(b);
+}
 renderChips(); renderResume(); renderBoot(); refresh();

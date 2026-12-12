@@ -90,6 +90,7 @@ public class OpenMSXActivity extends SDLActivity {
             Log.e(TAG, "Could not prepare openMSX data", e);
         }
         control.prepare();
+        captureStderr();
         // The launcher process already uses WebView; each process needs its own data dir.
         if (Build.VERSION.SDK_INT >= 28) {
             try { WebView.setDataDirectorySuffix("game"); } catch (IllegalStateException ignored) { }
@@ -113,6 +114,7 @@ public class OpenMSXActivity extends SDLActivity {
         bars = SystemBars.read(this);
         SystemBars.apply(this, bars.hide);
         applyOrientation();
+        recordSession();
         perf = new PerfMonitor(this, control, gameBase(), this::setMenuDot);
         perf.start();
         // Opened from another app: a save state (swaps in its machine) or a replay.
@@ -247,6 +249,41 @@ public class OpenMSXActivity extends SDLActivity {
     private final Runnable resetPill = () -> { if (menuButton != null) menuButton.setText("\u2630 메뉴"); };
 
     /** Back to the launcher (the library); the game is auto-saved in onPause. */
+    // ---------- diagnostics for 정보·도움말 (the launcher reads these) ----------
+    /** openMSX writes its messages to stderr; keep this run's in filesDir/ui/openmsx-log.txt. */
+    private static java.io.FileOutputStream stderrFile;
+    private void captureStderr() {
+        try {
+            File f = new File(getFilesDir(), "ui/openmsx-log.txt");
+            f.getParentFile().mkdirs();
+            stderrFile = new java.io.FileOutputStream(f, false); // kept open: closing it would close fd 2's file
+            Os.dup2(stderrFile.getFD(), 2);
+        } catch (Exception e) { Log.w(TAG, "stderr", e); }
+    }
+    /** filesDir/ui/lastsession.txt: openMSX version, machine, extensions, once openMSX answers. */
+    private void recordSession() {
+        new Thread(() -> {
+            for (int i = 0; i < 30; i++) {
+                try { Thread.sleep(1000); } catch (InterruptedException e) { return; }
+                OpenMSXControl.Reply v = control.command("openmsx_info version");
+                if (!v.ok) continue;
+                OpenMSXControl.Reply m = control.command("machine_info config_name");
+                OpenMSXControl.Reply x = control.command("list_extensions");
+                OpenMSXControl.Reply vs = control.command("set videosource");
+                String t = "openMSX: " + v.text.trim() + "\nMachine: " + (m.ok ? m.text.trim() : "?")
+                        + "\nExtensions: " + (x.ok && !x.text.trim().isEmpty() ? x.text.trim() : "-")
+                        + "\nVideo source: " + (vs.ok ? vs.text.trim() : "?")
+                        + "\nStarted: " + new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US).format(new java.util.Date()) + "\n";
+                try {
+                    File f = new File(getFilesDir(), "ui/lastsession.txt");
+                    f.getParentFile().mkdirs();
+                    java.nio.file.Files.write(f.toPath(), t.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                } catch (Exception ignored) { }
+                return;
+            }
+        }, "omnimsx-session").start();
+    }
+
     // ---------- auto save: two in turn, on leaving and every 2 minutes ----------
     /** <game>_auto becomes <game>_auto_prev, then a fresh <game>_auto is saved. */
     String autoSaveTcl() {
