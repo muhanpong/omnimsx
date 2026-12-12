@@ -14,9 +14,12 @@ APP=$(cd "$(dirname "$0")/.." && pwd)
 API=26
 export PATH="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
 
+# Only CXX: openMSX derives the C compiler from it. CC on the make command
+# line would reach the host-built pkgconf too (make passes command-line
+# variables down), which then fails to build with the Android compiler.
 MAKEARGS=(
   OPENMSX_TARGET_CPU=aarch64 OPENMSX_TARGET_OS=android OPENMSX_FLAVOUR=opt
-  CC=aarch64-linux-android$API-clang CXX=aarch64-linux-android$API-clang++
+  CXX=aarch64-linux-android$API-clang++
   "CMAKE_TARGET_FLAGS=-DCMAKE_TOOLCHAIN_FILE=$NDK_HOME/build/cmake/android.toolchain.cmake -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=$API -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=BOTH -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=BOTH -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=BOTH"
 )
 
