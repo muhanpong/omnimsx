@@ -12,17 +12,21 @@ PKG=org.openmsx.mobile.debug
 mkdir -p "$OUT"
 fail=0
 
+# Job logs need a GitHub sign-in; annotations show on the PR checks.
+note() { echo "$1"; [ -n "${GITHUB_ACTIONS:-}" ] && echo "::$2::${1//%/%25}"; return 0; }
+
 alive() { adb shell pidof "$1" > /dev/null 2>&1; }
 shot() { adb exec-out screencap -p > "$OUT/$1.png" || true; }
 
-adb install -r -g "$APK" || { echo "install failed"; exit 1; }
+note "abi: $(adb shell getprop ro.product.cpu.abilist | tr -d '\r')" notice
+if ! out=$(adb install -r -g "$APK" 2>&1); then note "install failed: $(echo "$out" | tail -1)" error; exit 1; fi
 adb logcat -c
 
 echo "== launcher"
 adb shell am start -W -n "$PKG/org.openmsx.mobile.MainActivity"
 sleep 15
 shot launcher
-if alive "$PKG"; then echo "launcher running"; else echo "launcher NOT running"; fail=1; fi
+if alive "$PKG"; then note "launcher running" notice; else note "launcher NOT running" error; fail=1; fi
 
 echo "== game screen (C-BIOS_MSX2+)"
 # The game activity isn't exported; root (google_apis image) may start it.
@@ -30,10 +34,14 @@ adb root > /dev/null 2>&1 && sleep 3
 adb shell am start -W -n "$PKG/org.openmsx.mobile.OpenMSXActivity" --es machine C-BIOS_MSX2+
 sleep 40 # first start extracts share.zip; ARM code runs translated
 shot game
-if alive "$PKG:game"; then echo "game process running"; else echo "game process NOT running"; fail=1; fi
+if alive "$PKG:game"; then note "game process running" notice; else note "game process NOT running" error; fail=1; fi
 
 adb logcat -d > "$OUT/logcat.txt"
-grep -E 'FATAL EXCEPTION|SIGSEGV|SIGABRT|UnsatisfiedLinkError' "$OUT/logcat.txt" && fail=1
+if grep -qE 'FATAL EXCEPTION|SIGSEGV|SIGABRT|UnsatisfiedLinkError' "$OUT/logcat.txt"; then
+  fail=1
+  grep -E -A3 'FATAL EXCEPTION|SIGSEGV|SIGABRT|UnsatisfiedLinkError' "$OUT/logcat.txt" | head -8 | cut -c1-300 \
+    | while IFS= read -r l; do note "$l" error; done
+fi
 grep -iE 'openMSX' "$OUT/logcat.txt" | tail -40
 
 exit $fail

@@ -175,13 +175,17 @@ jobs:
 
       - name: Name artifact
         id: names
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           apk=$(find src-tauri/gen/android/app/build/outputs/apk -name '*.apk' | head -1)
           echo "Built $apk"
           ls -l "$apk"
           mkdir -p out
-          cp "$apk" "out/omnimsx-${GITHUB_SHA::7}-debug.apk"
-          echo "artifact=omnimsx-${GITHUB_SHA::7}-debug-apk" >> "$GITHUB_OUTPUT"
+          # On a PR, name it after the branch head, not GitHub's merge commit.
+          sha=${HEAD_SHA::7}
+          cp "$apk" "out/omnimsx-$sha-debug.apk"
+          echo "artifact=omnimsx-$sha-debug-apk" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v5
         with:
