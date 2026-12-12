@@ -28,3 +28,13 @@ The app has two parts:
   its classpath snapshot in it).
 - On the desktop the renderer can be tested on GLES with
   `make OPENMSX_GLES=true` and `SDL_VIDEO_FORCE_EGL=1`.
+
+## Signing debug APKs with the shared key
+
+Every debug APK must be signed with the same key, or Android refuses to
+install it over the previous one. Before building, run
+`scripts/use-shared-debug-key.sh` (it copies the shared key to
+`~/.android/debug.keystore`). In CI, store the keystore base64-encoded in the
+secret `OMNIMSX_DEBUG_KEYSTORE_B64` and decode it to `~/.android/debug.keystore`
+before the Gradle build. Check a build with
+`apksigner verify --print-certs <apk>`.

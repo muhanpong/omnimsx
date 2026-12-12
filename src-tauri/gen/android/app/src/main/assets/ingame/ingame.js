@@ -192,7 +192,7 @@ proc analysis {} {
 
 // ---------- state ----------
 const launch = JSON.parse(bridge.launchInfo ? bridge.launchInfo() : '{}');
-const ui = { tab: 'game', gameSeg: 'save', stack: [], scrolls: {}, view: '', wasPaused: false, title: '', subtitle: '', consoleLog: [],
+const ui = { tab: 'game', stack: [], scrolls: {}, view: '', wasPaused: false, title: '', subtitle: '', consoleLog: [],
   armed: null, undo: false, saveScope: 'game', advSeg: 'console' };
 const pref = (k, d) => { const v = localStorage.getItem(k); return v === null ? d : v; };
 const setPref = (k, v) => localStorage.setItem(k, v);
@@ -282,31 +282,85 @@ function render() {
   const page = topPage();
   // Portrait 화면 tab: the panel takes the bottom 60% so the picture stays visible.
   $('panel').classList.toggle('half', !page && ui.tab === 'video');
-  $('homeBtn').hidden = !!page;
+  renderTabs(nav);
+  renderThumbs();
   if (page) {
-    nav.hidden = true; $('backBtn').hidden = false;
+    $('backBtn').hidden = false;
     $('title').textContent = page.title;
     // path: 화면 › 호환성 · 성능 (the tab, then the pages under this one)
     const tabName = (tabs().find((t) => t[0] === ui.tab) || ['', ''])[1];
     $('subtitle').textContent = [tabName].concat(ui.stack.slice(0, -1).map((x) => x.title)).join(' › ');
     page.fill(body);
     relatedBlock(body, page.id);
-    restore();
+    restore(); fade();
     return;
   }
-  nav.hidden = false; $('backBtn').hidden = true;
+  $('backBtn').hidden = true;
   $('title').textContent = ui.title; $('subtitle').textContent = ui.subtitle;
+  if (ui.undo) body.append(undoBanner());
+  tabs().find((t) => t[0] === ui.tab)[2](body);
+  restore(); fade();
+}
+
+const TAB_ICON = { game: 'game', media: 'media', video: 'monitor', sound: 'sound', input: 'gamepad',
+  speed: 'speed', ext: 'ext', cheat: 'cheat', adv: 'tools' };
+// All tabs visible at once on the edge. Tapping the open tab again goes to
+// its first screen, or to the top when already there.
+function renderTabs(nav) {
   const list = tabs();
   if (!list.find((t) => t[0] === ui.tab)) ui.tab = 'game';
+  nav.style.setProperty('--ntabs', list.length);
   for (const [id, text] of list) {
     const tb = h('button', { class: 'tab' + (ui.tab === id ? ' on' : ''), role: 'tab',
-      'aria-selected': ui.tab === id ? 'true' : 'false', onclick: () => { ui.tab = id; ui.stack = []; ui.armed = null; render(); } }, text);
+      'aria-selected': ui.tab === id ? 'true' : 'false', onclick: () => {
+        if (ui.tab === id && !ui.stack.length) { const b = $('body'); b.scrollTop = 0; ui.scrolls[ui.view] = 0; fade(); return; }
+        if (ui.tab === id) ui.scrolls['tab:' + id] = 0;
+        ui.tab = id; ui.stack = []; ui.armed = null; render();
+      } }, omniIcon(TAB_ICON[id] || 'more'), h('span', null, text));
     if (window.holdable) holdable(tb, () => tabHold(id));
     nav.append(tb);
   }
-  if (ui.undo) body.append(undoBanner());
-  list.find((t) => t[0] === ui.tab)[2](body);
-  restore();
+}
+
+// Edge fade on the body while there is more below.
+function fade() {
+  const b = $('body');
+  requestAnimationFrame(() => b.classList.toggle('fade', b.scrollTop + b.clientHeight < b.scrollHeight - 4));
+}
+
+// Thumb row: fixed above the tabs. 계속하기 (the one filled amber button)
+// first, then the tab's most used actions.
+function renderThumbs() {
+  const box = $('thumbs'); box.textContent = '';
+  const tb = (icon, text, onclick, cls, disabled) =>
+    h('button', { class: 'tbtn' + (cls ? ' ' + cls : ''), onclick, disabled: !!disabled }, omniIcon(icon), h('span', null, text));
+  box.append(tb('play', '계속하기', closeMenu, 'go'));
+  if (topPage()) return;
+  if (ui.tab === 'game') {
+    const st = readStates(), quick = gameBase() + '_quick';
+    box.append(
+      holdable(tb('save', '빠른 저장', () => { run('savestate ' + q(quick), '빠른 저장 완료'); render(); }), saveItems),
+      holdable(tb('load', '빠른 불러오기', () => { loadState(quick, '빠른 저장'); closeMenu(); }, 'load', !st[quick]), loadItems),
+      tb('camera', '스크린샷', takeShot));
+  } else if (ui.tab === 'media') {
+    const slots = tclList(tclOk('mobileui::media')).map(tclList);
+    if (slots.find(([s]) => s === 'diska')) box.append(tb('floppy', '디스크 바꾸기', () => openDevice('diska', 'DSK', '디스크 드라이브 A')));
+    if (slots.find(([s]) => s === 'cassetteplayer')) box.append(tb('tape', '테이프', () => openDevice('cassetteplayer', 'CAS', '테이프')));
+  } else if (ui.tab === 'video') {
+    box.append(tb('monitor', '세부 조정', openVideoDetail));
+  } else if (ui.tab === 'speed') {
+    const ff = isOn(tclOk('set fastforward', 'false'));
+    box.append(tb('ff', ff ? '빨리감기 끄기' : '빨리감기', () => { run('set fastforward ' + (ff ? 'off' : 'on')); if (!ff) closeMenu(); else render(); }, ff ? 'on' : ''));
+  } else if (ui.tab === 'sound') {
+    const m = isOn(tclOk('set mute', 'false'));
+    box.append(tb(m ? 'sound' : 'mute', m ? '소리 켜기' : '음소거', () => { run('set mute ' + (m ? 'off' : 'on')); render(); }, m ? 'on' : ''));
+  }
+}
+
+function takeShot() {
+  const r = run('screenshot -prefix ' + q(gameBase() + '_'));
+  if (r.ok) status('스크린샷 저장: ' + baseName(r.result), false,
+    bridge.share ? [['공유', () => { if (!bridge.share(r.result.trim(), 'image/png')) status('공유할 수 없습니다', true); }]] : []);
 }
 
 // ---------- press and hold (hold.js) ----------
@@ -396,6 +450,7 @@ window.onBack = () => { if (!ui.stack.length) return false; closePage(); return 
 
 // Linkable pages by id (related links, status chips).
 const PAGES = {
+  'game.rewind': () => openPage('되감기', renderRewind, 'game.rewind'),
   'video.detail': () => openVideoDetail(),
   'video.compat': () => openCompat(),
   'speed.slow': () => openSlow(),
@@ -468,7 +523,11 @@ const ICON = {
   load: '<path d="M12 3v12M7 10l5 5 5-5"/><path d="M4 21h16"/>',
   undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/>',
 };
+// Media / kind badges with the design icon set (design v1 B).
+const BADGE_ICON = { ROM: 'cart', DSK: 'floppy', CAS: 'tape', SAV: 'save', EXT: 'ext', JOY: 'gamepad' };
+function badge(kind, icon) { return h('div', { class: 'badge ' + kind }, omniIcon(icon || BADGE_ICON[kind] || 'chip')); }
 function svg(name) {
+  if (window.OMNI_ICONS && OMNI_ICONS[name]) return omniIcon(name);
   const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('fill', 'none'); s.setAttribute('stroke', 'currentColor');
   s.setAttribute('stroke-width', '2'); s.setAttribute('stroke-linecap', 'round'); s.setAttribute('aria-hidden', 'true');
@@ -565,23 +624,18 @@ function undoBanner() {
 function renderGame(body) {
   // Machine (from the Machine panel: no separate tab, no pause button).
   const s = settingsMap(['firmwareswitch']);
-  body.append(h('div', { class: 'bigrow' },
-    h('button', { class: 'big', onclick: closeMenu }, svg('play'), '계속하기'),
-    h('button', { class: 'big', onclick: () => {
-      backupThen(() => { tcl('set power off'); tcl('set power on'); });
-      status('전원을 껐다 켰습니다'); closeMenu();
-    } }, svg('power'), '전원 껐다 켜기')),
-  chips([['reset', 'RESET'], ['home', '라이브러리로 나가기']], '', (v) => {
+  // Saves first (the thumb row has 계속하기, quick save/load, screenshot).
+  renderSaves(body);
+  body.append(navRow('되감기', rewindSub(), () => go('game.rewind')));
+
+  body.append(label('기계'), chips([['power', '전원 껐다 켜기'], ['reset', '리셋']], '', (v) => {
     if (v === 'reset') { backupThen(() => run('reset')); status('리셋했습니다'); closeMenu(); }
-    else goHome();
+    else { backupThen(() => { tcl('set power off'); tcl('set power on'); }); status('전원을 껐다 켰습니다'); closeMenu(); }
   }, 'wide'));
   if (s.firmwareswitch !== undefined) {
     body.append(h('div', { class: 'row' }, h('div', { class: 'grow' }, '펌웨어 스위치', h('div', { class: 'sub' }, '전원을 껐다 켜면 적용')),
       toggle(isOn(s.firmwareswitch), (v) => run('set firmwareswitch ' + (v ? 'on' : 'off')))));
   }
-
-  body.append(chips([['save', '저장'], ['rewind', '되감기']], ui.gameSeg, (v) => { ui.gameSeg = v; render(); }, 'segtop'));
-  if (ui.gameSeg === 'rewind') renderRewind(body); else renderSaves(body);
 
   body.append(label('메뉴'),
     h('div', { class: 'row' }, '메뉴를 열면 일시정지', toggle(pauseOnMenu(), (on) => { setPref('pauseOnMenu', on ? 'on' : 'off'); if (bridge.setPauseOnMenu) bridge.setPauseOnMenu(on); })),
@@ -604,31 +658,32 @@ function renderSaves(body) {
   const g = gameBase();
   const quick = g + '_quick', auto = g + '_auto';
   if (st[auto]) body.append(h('div', { class: 'sub autoline' }, '마지막 자동 저장 · ' + ago(st[auto])));
-  body.append(h('div', { class: 'bigrow' },
-    holdable(h('button', { class: 'big', onclick: () => { run('savestate ' + q(quick), '빠른 저장 완료'); render(); } },
-      svg('save'), '빠른 저장', h('span', { class: 'sub' }, st[quick] ? ago(st[quick]) : '비어 있음')), saveItems),
-    holdable(h('button', { class: 'big', disabled: !st[quick], onclick: () => { loadState(quick, '빠른 저장'); closeMenu(); } },
-      svg('load'), '빠른 불러오기', h('span', { class: 'sub' }, st[quick] ? ago(st[quick]) : '')), loadItems)));
-  body.append(h('button', { class: 'btn wide', onclick: () => {
-    let n = 1; while (st[g + '_' + n]) n++;
-    run('savestate ' + q(g + '_' + n), '저장 ' + n + ' 만들었습니다'); render();
-  } }, '+ 새로 저장'));
-
+  if (st[quick]) body.append(h('div', { class: 'sub autoline' }, '빠른 저장 · ' + ago(st[quick])));
   body.append(chips([['game', '이 게임'], ['all', '모든 게임']], ui.saveScope, (v) => { ui.saveScope = v; render(); }));
   const names = Object.keys(st).filter((n) => ui.saveScope === 'all' || n.startsWith(g + '_')).sort((a, b) => st[b] - st[a]);
   if (!names.length) body.append(note('저장된 상태가 없습니다.'));
   for (const n of names) {
     body.append(h('button', { class: 'navrow', onclick: () => openState(n) },
-      h('div', { class: 'badge SAV' }, 'SAVE'),
+      badge('SAV'),
       h('div', { class: 'grow' }, h('div', { class: 'name' }, ui.saveScope === 'all' ? n : stateLabel(n)), h('div', { class: 'sub' }, ago(st[n]))),
       h('span', { class: 'chev' }, '›')));
   }
+  // One row at the end of the list (design v1 follow-up c).
+  body.append(h('button', { class: 'navrow addrow', onclick: () => {
+    let n = 1; while (st[g + '_' + n]) n++;
+    run('savestate ' + q(g + '_' + n), '저장 ' + n + ' 만들었습니다'); render();
+  } }, svg('plus'), h('div', { class: 'grow' }, h('div', { class: 'name' }, '새로 저장'))));
+}
+function rewindSub() {
+  const st = tclDict(tclOk('reverse status'));
+  if (!st.status || st.status === 'disabled') return '기록 꺼짐';
+  return '최근 ' + Math.round(Number(st.end) - Number(st.begin)) + '초 기록';
 }
 
 function openState(name) {
   openPage(stateLabel(name), (body) => {
     const t = readStates()[name];
-    body.append(h('div', { class: 'card' }, h('div', { class: 'badge SAV' }, 'SAVE'),
+    body.append(h('div', { class: 'card' }, badge('SAV'),
       h('div', { class: 'grow' }, h('div', { class: 'name' }, name), h('div', { class: 'sub' }, t ? ago(t) : '없음'))));
     body.append(h('div', { class: 'stack' },
       confirmBtn('load:' + name, '불러오기', '한 번 더 누르면 불러옵니다', () => { ui.stack = []; loadState(name, stateLabel(name)); closeMenu(); }, 'btn primary wide'),
@@ -733,7 +788,7 @@ function renderMedia(body) {
         : h('button', { class: 'btn', 'aria-label': lab + ' 꺼내기', onclick: () => { run(slot + ' eject', lab + ' 꺼냄'); render(); } }, '⏏'));
     }
     body.append(h('div', { class: 'card' },
-      h('div', { class: 'badge ' + kind }, kind === 'ROM' ? 'CART' : kind),
+      badge(kind),
       holdable(h('button', { class: 'grow plain', onclick: () => { if (slot !== 'hda') openDevice(slot, kind, lab); } },
         h('div', { class: 'sub' }, lab + ' · 눌러서 바꾸기' + (slot === 'diska' ? ' · 길게 눌러 디스크 세트' : slot.startsWith('cart') ? ' · 길게 눌러 매퍼' : '')), h('div', { class: 'name' }, baseName(path))),
         () => slot === 'diska' ? diskSetItems() : slot.startsWith('cart') ? mapperItems(slot, path) : []),
@@ -758,7 +813,7 @@ function openDevice(slot, kind, lab) {
   openPage(lab, (body) => {
     const me = topPage();
     const cur = tclList(tclOk('mobileui::media')).map(tclList).find(([s]) => s === slot);
-    if (cur && cur[1]) body.append(h('div', { class: 'card' }, h('div', { class: 'badge ' + kind }, kind === 'ROM' ? 'CART' : kind),
+    if (cur && cur[1]) body.append(h('div', { class: 'card' }, badge(kind),
       h('div', { class: 'grow' }, h('div', { class: 'sub' }, '지금 꽂힘'), h('div', { class: 'name' }, baseName(cur[1])))));
     const files = mediaFiles(kind);
     const stem = setStem(baseName((cur && cur[1]) || launch.cart || launch.disk || ''));
@@ -779,7 +834,7 @@ function openDevice(slot, kind, lab) {
         const pick = () => { if (insertMedia(slot, kind, it)) closePage(); };
         list.append(kind === 'ROM' && cur && cur[1]
           ? confirmBtn('ins:' + it.path, it.name, it.name + ' · 리셋됩니다, 한 번 더', pick, 'pick')
-          : h('button', { class: 'pick', onclick: pick }, h('div', { class: 'badge ' + kind }, kind === 'ROM' ? 'CART' : kind), h('div', { class: 'name' }, it.name)));
+          : h('button', { class: 'pick', onclick: pick }, badge(kind), h('div', { class: 'name' }, it.name)));
       }
     };
     search.oninput = () => { me.q = search.value; draw(); };
@@ -801,8 +856,32 @@ window.onIncoming = (json) => {
     const slots = tclList(tclOk('mobileui::media')).map(tclList);
     const slot = (n) => slots.find(([sl]) => sl === n);
     const disk = slot('diska');
+    // Not in the library yet (only a link to the original): keep them?
+    // Keeping is the recommended choice; the box makes it the rule.
+    const asking = list.filter((f) => f.ask);
+    if (asking.length && bridge.keepReceived) {
+      const decide = (mode) => {
+        let paths = [];
+        try { paths = JSON.parse(bridge.keepReceived(JSON.stringify(asking.map((f) => f.rel)), JSON.stringify(asking.map((f) => f.kind)), mode, mode === 'keep' && !!ui.keepAlways)); } catch (e) { paths = []; }
+        asking.forEach((f, i) => {
+          const nr = paths[i];
+          if (nr && nr !== f.rel) { f.path = bridge.homePath ? bridge.homePath(nr) : f.path; f.rel = nr; }
+          f.ask = false;
+        });
+        status(mode === 'keep' ? '라이브러리에 보관했습니다' : '원래 파일을 그대로 씁니다');
+        render();
+      };
+      body.append(h('div', { class: 'card' }, h('div', { class: 'grow' }, h('div', { class: 'name' }, '라이브러리에 보관할까요?'),
+        h('div', { class: 'sub' }, '보관하면 OmniMSX/share/software 아래 roms·disks·tapes에 복사됩니다. 보관하지 않으면 원래 파일을 가리키는 링크만 남깁니다.'))));
+      const box = h('input', { type: 'checkbox' });
+      box.checked = !!ui.keepAlways;
+      box.onchange = () => { ui.keepAlways = box.checked; };
+      body.append(h('button', { class: 'btn wide primary', onclick: () => decide('keep') }, '라이브러리에 보관 (추천)'),
+        h('label', { class: 'row check' }, box, h('span', { class: 'grow' }, '앞으로 항상 라이브러리에 보관 (묻지 않기)')),
+        h('button', { class: 'btn wide', onclick: () => decide('once') }, '보관하지 않고 쓰기'));
+    }
     for (const f of list) {
-      const card = h('div', { class: 'card' }, h('div', { class: 'badge ' + (f.kind === 'ROM' || f.kind === 'DSK' || f.kind === 'CAS' ? f.kind : 'EXT') }, f.kind),
+      const card = h('div', { class: 'card' }, badge(f.kind === 'ROM' || f.kind === 'DSK' || f.kind === 'CAS' ? f.kind : 'EXT'),
         h('div', { class: 'grow' }, h('div', { class: 'name' }, f.name)));
       body.append(card);
       const sw = (primary) => h('button', { class: 'btn wide' + (primary ? ' primary' : ''), onclick: () => { status('저장하고 전환합니다…'); bridge.switchTo(f.rel, f.kind); } },
@@ -885,7 +964,7 @@ function openMapper(slot, path) {
       const f = search.value.trim().toLowerCase();
       for (const [t, d] of all.filter(([t, d]) => !f || (t + ' ' + d).toLowerCase().includes(f)).slice(0, 120)) {
         list.append(h('button', { class: 'pick' + (t === cur ? ' on' : ''), onclick: () => setMapper(slot, path, t) },
-          h('div', { class: 'badge ROM' }, 'MAP'), h('div', { class: 'grow' }, h('div', { class: 'name' }, t), h('div', { class: 'sub' }, d))));
+          badge('ROM', 'chip'), h('div', { class: 'grow' }, h('div', { class: 'name' }, t), h('div', { class: 'sub' }, d))));
       }
     };
     search.oninput = () => { me.q = search.value; draw(); };
@@ -944,19 +1023,6 @@ const MONITORS = [['normal', '컬러'], ['monochrome_white', '흑백'], ['monoch
 const ORIENT = [['auto', '자동'], ['landscape', '가로'], ['portrait', '세로']];
 function renderVideo(body) {
   const s = settingsMap(['scale_algorithm', 'scanline', 'blur', 'glow', 'brightness']);
-  if (bridge.orientation) {
-    const o = bridge.orientation();
-    body.append(block('화면 방향', chips(ORIENT, o, (v) => { bridge.setOrientation(v); status(v === 'auto' ? '휴대폰 방향을 따라 돌아갑니다' : (v === 'portrait' ? '세로' : '가로') + '로 고정했습니다'); render(); }),
-      note('게임 화면 오른쪽 위 ⟳ 회전 버튼으로도 바꿉니다. 세로에서는 아래에 조이패드와 키보드가 나옵니다.')));
-  }
-  if (bridge.systemBars) {
-    const sb = JSON.parse(bridge.systemBars());
-    body.append(block('상태 표시줄 · 내비게이션 바',
-      h('div', { class: 'row' }, h('div', { class: 'grow' }, '숨기기', h('div', { class: 'sub' }, '가장자리에서 쓸어 넘기면 잠깐 나타납니다')),
-        toggle(sb.hide, (v) => { bridge.setSystemBars(v, sb.cutout); status(v ? '바를 숨겼습니다' : '바를 보입니다'); render(); })),
-      h('div', { class: 'row' }, h('div', { class: 'grow' }, '노치 영역까지 쓰기', h('div', { class: 'sub' }, '끄면 게임 화면과 버튼이 노치를 피합니다')),
-        toggle(sb.cutout, (v) => { bridge.setSystemBars(sb.hide, v); render(); }))));
-  }
   const preset = VIDEO_PRESETS.find(([, p]) => Object.entries(p).every(([k, v]) => Number(s[k]) === v || String(s[k]) === String(v)));
   body.append(block('스타일', chips(VIDEO_PRESETS.map(([l]) => [l, l]), preset ? preset[0] : '', (l) => {
     for (const [k, v] of Object.entries(VIDEO_PRESETS.find((p) => p[0] === l)[1])) tcl('set ' + k + ' ' + v);
@@ -970,6 +1036,23 @@ function renderVideo(body) {
   body.append(slider('밝기', 'brightness', s.brightness, -100, 100, 5, ''),
     navRow('세부 조정', '주사선, 번짐, 잔광, 노이즈, 대비, 감마', openVideoDetail),
     navRow('호환성 · 성능', '스프라이트 깜박임', openCompat));
+  // Set once and rarely touched: below the picture settings.
+  screenBlocks(body);
+}
+function screenBlocks(body) {
+  if (bridge.orientation) {
+    const o = bridge.orientation();
+    body.append(block('화면 방향', chips(ORIENT, o, (v) => { bridge.setOrientation(v); status(v === 'auto' ? '휴대폰 방향을 따라 돌아갑니다' : (v === 'portrait' ? '세로' : '가로') + '로 고정했습니다'); render(); }),
+      note('게임 화면 오른쪽 위 회전 버튼으로도 바꿉니다. 세로에서는 아래에 조이패드와 키보드가 나옵니다.')));
+  }
+  if (bridge.systemBars) {
+    const sb = JSON.parse(bridge.systemBars());
+    body.append(block('상태 표시줄 · 내비게이션 바',
+      h('div', { class: 'row' }, h('div', { class: 'grow' }, '숨기기', h('div', { class: 'sub' }, '가장자리에서 쓸어 넘기면 잠깐 나타납니다')),
+        toggle(sb.hide, (v) => { bridge.setSystemBars(v, sb.cutout); status(v ? '바를 숨겼습니다' : '바를 보입니다'); render(); })),
+      h('div', { class: 'row' }, h('div', { class: 'grow' }, '노치 영역까지 쓰기', h('div', { class: 'sub' }, '끄면 게임 화면과 버튼이 노치를 피합니다')),
+        toggle(sb.cutout, (v) => { bridge.setSystemBars(sb.hide, v); render(); }))));
+  }
 }
 function openVideoDetail() {
   openPage('화면 세부 조정', (body) => {
@@ -1138,6 +1221,7 @@ function openPort(port) {
     const plug = (v) => {
       if (v && usedBy[v]) tcl('unplug ' + usedBy[v]);
       if (run(v ? 'plug ' + port + ' ' + q(v) : 'unplug ' + port).ok) status(who + ': ' + (v || '비움'));
+      if (bridge.portsChanged) bridge.portsChanged();
       render();
     };
     body.append(chips(quick, me.cur, plug));
@@ -1162,7 +1246,7 @@ function openOtherPorts(names) {
   openPage('기타 포트', (body) => {
     for (const x of readConnectors().filter((y) => names.includes(y.c))) {
       body.append(block(x.c === 'printerport' ? '프린터 포트' : x.c,
-        chips([['', '비움']].concat(x.opts.map(([p]) => [p, p])), x.cur, (v) => { run(v ? 'plug ' + x.c + ' ' + q(v) : 'unplug ' + x.c); render(); })));
+        chips([['', '비움']].concat(x.opts.map(([p]) => [p, p])), x.cur, (v) => { run(v ? 'plug ' + x.c + ' ' + q(v) : 'unplug ' + x.c); if (bridge.portsChanged) bridge.portsChanged(); render(); })));
     }
   });
 }
@@ -1199,7 +1283,7 @@ function renderExt(body) {
   const exts = tclList(tclOk('list_extensions'));
   if (!exts.length) body.append(note('꽂힌 확장 기기가 없습니다.'));
   for (const e of exts) {
-    body.append(h('div', { class: 'card' }, h('div', { class: 'badge EXT' }, 'EXT'),
+    body.append(h('div', { class: 'card' }, badge('EXT'),
       h('div', { class: 'grow' }, h('div', { class: 'name' }, e)),
       h('div', { class: 'btns' }, confirmBtn('ext:' + e, '빼기', '한 번 더', () => { run('remove_extension ' + q(e), e + ' 뺐습니다'); readContext(); render(); }))));
     if (SOUND_EXT.test(e)) body.append(h('div', { class: 'seg' }, h('button', { class: 'btn', onclick: () => go('sound.chips') }, '음원 칩 ›')));
@@ -1229,7 +1313,7 @@ function pickExtension(filter) {
           if (SOUND_EXT.test(e) && !(topPage() && topPage().id === 'sound.chips')) acts.push(['음원 칩 ›', () => go('sound.chips')]);
           if (EXT_FILTER.disk[1].test(e)) acts.push(['디스크 넣기 ›', () => { ui.stack = []; ui.tab = 'media'; render(); }]);
           status(e + ' 꽂음 · 리셋해야 인식하는 기기가 많습니다', false, acts);
-        } }, h('div', { class: 'badge EXT' }, 'EXT'), h('div', { class: 'name' }, e)));
+        } }, badge('EXT'), h('div', { class: 'name' }, e)));
       }
     };
     search.oninput = () => { me.q = search.value; draw(); };
@@ -1244,7 +1328,7 @@ function renderCheat(body) {
   const guess = (ui.title || '').toLowerCase();
   ui.trainer = ui.trainer || names.find((n) => guess && (n.toLowerCase() === guess || guess.includes(n.toLowerCase()))) || '';
   if (ui.trainer) {
-    body.append(h('div', { class: 'card' }, h('div', { class: 'badge' }, 'CHEAT'),
+    body.append(h('div', { class: 'card' }, badge('', 'cheat'),
       h('div', { class: 'grow' }, h('div', { class: 'sub' }, '지금 게임'), h('div', { class: 'name' }, ui.trainer))));
     trainerItems(body, ui.trainer);
   } else {
@@ -1312,11 +1396,8 @@ $('closeBtn').onclick = () => { if (isOn(tclOk('debug breaked', '0'))) tcl('debu
 $('scrim').onclick = $('closeBtn').onclick;
 $('backBtn').onclick = closePage;
 $('homeBtn').onclick = goHome;
-$('shotBtn').onclick = () => {
-  const r = run('screenshot -prefix ' + q(gameBase() + '_'));
-  if (r.ok) status('스크린샷 저장: ' + baseName(r.result), false,
-    bridge.share ? [['공유', () => { if (!bridge.share(r.result.trim(), 'image/png')) status('공유할 수 없습니다', true); }]] : []);
-};
+$('backBtn').append(omniIcon('back')); $('homeBtn').append(omniIcon('library')); $('closeBtn').append(omniIcon('close'));
+$('body').addEventListener('scroll', fade, { passive: true });
 
 // ---------- browser preview (no openMSX) ----------
 function mockBridge() {
@@ -1380,3 +1461,12 @@ function mockBridge() {
 if (bridge.setAutoSave) bridge.setAutoSave(pref('autosave', 'on') === 'on');
 if (bridge.setPauseOnMenu && pref('pauseOnMenu', 'on') === 'off') bridge.setPauseOnMenu(false);
 if (!window.MSX) { document.body.style.background = '#2b3a55'; window.onMenuOpen(); }
+
+// Design v1: a switch row is one touch target. A tap anywhere on the row
+// (not on another control in it) flips its switch.
+document.addEventListener('click', (e) => {
+  const row = e.target.closest && e.target.closest('.row');
+  if (!row || e.target.closest('button, input, a, select, textarea, .switch')) return;
+  const sws = row.querySelectorAll('.switch');
+  if (sws.length === 1 && !sws[0].disabled) sws[0].click();
+});

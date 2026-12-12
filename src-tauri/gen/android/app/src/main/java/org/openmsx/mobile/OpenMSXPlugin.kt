@@ -21,6 +21,11 @@ class PerfArgs {
 }
 
 @InvokeArg
+class UrlArgs {
+    var url: String? = null
+}
+
+@InvokeArg
 class ThumbArgs {
     var name: String? = null
 }
@@ -30,6 +35,19 @@ class SystemBarsArgs {
     var hide: Boolean? = null
     var cutout: Boolean? = null
     var launcher: Boolean? = null
+}
+
+@InvokeArg
+class OutsideArgs {
+    var path: String? = null
+    var action: String? = null
+}
+
+@InvokeArg
+class ReceivedArgs {
+    var mode: String? = null
+    var keep: Array<String>? = null
+    var kinds: Array<String>? = null
 }
 
 @InvokeArg
@@ -84,6 +102,8 @@ class OpenMSXPlugin(private val activity: Activity) : Plugin(activity) {
                 args.commands?.let { putExtra("commands", it) }
                 args.exts?.let { putExtra("exts", it) }
                 putExtra("resume", args.resume)
+                // A file left outside: hand our read access on to the game.
+                Received.grantInto(activity, this, listOfNotNull(args.cart, args.disk, args.tape))
                 // A new emulator run each time: SDL keeps global state per process.
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
             }
@@ -227,6 +247,9 @@ class OpenMSXPlugin(private val activity: Activity) : Plugin(activity) {
                 o.put("size", m.size)
                 items.put(o)
             }
+            // Files left outside (links only), marked missing when unreachable.
+            val refs = Received.listRefs(activity)
+            for (i in 0 until refs.length()) items.put(refs.getJSONObject(i))
             invoke.resolve(JSObject().put("items", items))
         }
     }
@@ -291,6 +314,63 @@ class OpenMSXPlugin(private val activity: Activity) : Plugin(activity) {
         invoke.resolve(JSObject().put("hide", s.hide).put("cutout", s.cutout).put("launcher", s.launcher))
     }
 
+    /**
+     * For 정보·도움말: Android/device, GPU (a throwaway EGL ES3 context), the
+     * last game's openMSX version/machine/extensions (lastsession.txt, written
+     * by the game screen) and the end of its messages without paths/file names.
+     */
+    @Command
+    fun diagnostics(invoke: Invoke) {
+        val o = JSObject()
+        o.put("android", android.os.Build.VERSION.RELEASE + " (API " + android.os.Build.VERSION.SDK_INT + ")")
+        o.put("device", android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL)
+        o.put("abi", android.os.Build.SUPPORTED_ABIS.firstOrNull() ?: "?")
+        o.put("gl", glInfo())
+        val dir = File(activity.filesDir, "ui")
+        val session = File(dir, "lastsession.txt")
+        o.put("session", if (session.exists()) session.readText() else "")
+        val log = File(dir, "openmsx-log.txt")
+        if (log.exists()) {
+            val lines = log.readLines().filter { it.isNotBlank() }.takeLast(12)
+            o.put("log", lines.joinToString("\n") { scrub(it) })
+        }
+        invoke.resolve(o)
+    }
+
+    private fun scrub(s: String): String = s
+        .replace(Regex("(/[^\\s\"':]+)+"), "<경로>")
+        .replace(Regex("[^\\s\"'/]+\\.(rom|ri|mx1|mx2|dsk|di1|di2|dmk|xsa|cas|wav|zip|oms|omr|txt)", RegexOption.IGNORE_CASE), "<파일>")
+
+    private fun glInfo(): String {
+        try {
+            val d = android.opengl.EGL14.eglGetDisplay(android.opengl.EGL14.EGL_DEFAULT_DISPLAY)
+            val v = IntArray(2)
+            if (!android.opengl.EGL14.eglInitialize(d, v, 0, v, 1)) return "?"
+            val attrs = intArrayOf(android.opengl.EGL14.EGL_RENDERABLE_TYPE, 0x40 /* EGL_OPENGL_ES3_BIT */, android.opengl.EGL14.EGL_SURFACE_TYPE, android.opengl.EGL14.EGL_PBUFFER_BIT, android.opengl.EGL14.EGL_NONE)
+            val cfgs = arrayOfNulls<android.opengl.EGLConfig>(1); val n = IntArray(1)
+            android.opengl.EGL14.eglChooseConfig(d, attrs, 0, cfgs, 0, 1, n, 0)
+            if (n[0] == 0) { android.opengl.EGL14.eglTerminate(d); return "no ES3 config" }
+            val ctx = android.opengl.EGL14.eglCreateContext(d, cfgs[0], android.opengl.EGL14.EGL_NO_CONTEXT, intArrayOf(android.opengl.EGL14.EGL_CONTEXT_CLIENT_VERSION, 3, android.opengl.EGL14.EGL_NONE), 0)
+            val surf = android.opengl.EGL14.eglCreatePbufferSurface(d, cfgs[0], intArrayOf(android.opengl.EGL14.EGL_WIDTH, 1, android.opengl.EGL14.EGL_HEIGHT, 1, android.opengl.EGL14.EGL_NONE), 0)
+            android.opengl.EGL14.eglMakeCurrent(d, surf, surf, ctx)
+            val r = (android.opengl.GLES20.glGetString(android.opengl.GLES20.GL_RENDERER) ?: "?") + " · " + (android.opengl.GLES20.glGetString(android.opengl.GLES20.GL_VERSION) ?: "?")
+            android.opengl.EGL14.eglMakeCurrent(d, android.opengl.EGL14.EGL_NO_SURFACE, android.opengl.EGL14.EGL_NO_SURFACE, android.opengl.EGL14.EGL_NO_CONTEXT)
+            android.opengl.EGL14.eglDestroySurface(d, surf); android.opengl.EGL14.eglDestroyContext(d, ctx); android.opengl.EGL14.eglTerminate(d)
+            return r
+        } catch (e: Throwable) { return "?" }
+    }
+
+    /** Opens one of the app's own links (openMSX.org, the OmniMSX repository) in the browser. */
+    @Command
+    fun openUrl(invoke: Invoke) {
+        val url = invoke.parseArgs(UrlArgs::class.java).url ?: ""
+        val ok = url == "https://openmsx.org/" || url.startsWith("https://github.com/muhanpong/omnimsx")
+        if (ok) activity.runOnUiThread {
+            activity.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+        invoke.resolve(JSObject().put("ok", ok))
+    }
+
     /** The picture of a game's last auto save (<game>_auto.png), as a data URL. */
     @Command
     fun autoThumb(invoke: Invoke) {
@@ -312,11 +392,60 @@ class OpenMSXPlugin(private val activity: Activity) : Plugin(activity) {
         val o = JSObject()
         if (p != null && p.isNotEmpty()) {
             o.put("path", p[0].first); o.put("kind", p[0].second)
+            o.put("ask", MainActivity.pendingAsk)
             val arr = org.json.JSONArray()
             for ((r, k) in p) arr.put(org.json.JSONObject().put("path", r).put("kind", k))
             o.put("list", arr)
         }
         invoke.resolve(o)
+    }
+
+    /**
+     * Received files: what to do with files from other apps (mode
+     * "ask" | "keep" | "once"; null reads it), and keep = paths of played-once
+     * files (home/received/...) to move into the library now. Returns
+     * {mode, paths: [new path relative to the user folder, in order]}.
+     */
+    @Command
+    fun receivedFiles(invoke: Invoke) {
+        val args = invoke.parseArgs(ReceivedArgs::class.java)
+        bg(invoke) {
+            args.mode?.let { Received.setMode(activity, it) }
+            val out = JSArray()
+            val keep = args.keep
+            if (keep != null && keep.isNotEmpty()) {
+                val home = File(activity.filesDir, "home")
+                for (i in keep.indices) out.put(Received.keep(activity, home, keep[i], args.kinds?.getOrNull(i) ?: OpenMSXActivity.kindOf(keep[i])))
+                if (OmniStorage.hasAccess(activity)) OmniStorage.syncUp(activity, File(home, "share/software"), "share/software")
+            }
+            invoke.resolve(JSObject().put("mode", Received.mode(activity)).put("paths", out))
+        }
+    }
+
+    /** An outside file whose original went away: pick it again (repoint) or drop it from the list (forget). */
+    @Command
+    fun outsideFile(invoke: Invoke) {
+        val args = invoke.parseArgs(OutsideArgs::class.java)
+        val path = args.path ?: run { invoke.reject("no path"); return }
+        if (!Received.isRef(path)) { invoke.reject("not an outside file"); return }
+        val id = Received.refId(path)
+        if (args.action == "forget") { Received.forget(activity, id); invoke.resolve(JSObject().put("done", true)); return }
+        pendingRepick = id
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply { addCategory(Intent.CATEGORY_OPENABLE); type = "*/*" }
+        startActivityForResult(invoke, intent, "outsidePicked")
+    }
+    private var pendingRepick: String? = null
+
+    @ActivityCallback
+    fun outsidePicked(invoke: Invoke, result: ActivityResult) {
+        val uri = result.data?.data
+        val id = pendingRepick
+        pendingRepick = null
+        if (result.resultCode != Activity.RESULT_OK || uri == null || id == null) { invoke.resolve(JSObject().put("done", false)); return }
+        bg(invoke) {
+            Received.repoint(activity, id, uri)
+            invoke.resolve(JSObject().put("done", true))
+        }
     }
 
     /** Pick system ROM files (zip too) and copy them into share/systemroms. */

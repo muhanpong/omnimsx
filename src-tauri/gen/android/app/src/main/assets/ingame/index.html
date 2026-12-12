@@ -4,34 +4,31 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>openMSX 인게임 메뉴</title>
+<link rel="stylesheet" href="tokens.css">
 <link rel="stylesheet" href="ingame.css">
 </head>
 <body>
 <div class="scrim" id="scrim"></div>
 <aside class="panel" id="panel" role="dialog" aria-label="게임 메뉴">
-  <header class="phead">
-    <button class="icon" id="backBtn" aria-label="뒤로" hidden>
-      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
-    </button>
-    <div class="grow">
-      <div class="ptitle" id="title">openMSX</div>
-      <div class="sub" id="subtitle"></div>
-    </div>
-    <button class="homebtn" id="homeBtn" aria-label="라이브러리로 나가기">
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 11 12 4l9 7"/><path d="M5 10v10h14V10"/></svg>
-      <span>라이브러리</span>
-    </button>
-    <button class="icon" id="shotBtn" aria-label="스크린샷">
-      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="6" width="18" height="14" rx="2"/><circle cx="12" cy="13" r="4"/><path d="M8 6l2-3h4l2 3"/></svg>
-    </button>
-    <button class="icon" id="closeBtn" aria-label="닫기">
-      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
-    </button>
-  </header>
-  <div class="status" id="status" role="status" hidden></div>
+  <!-- Design v1 D: tabs on the edge (portrait: bottom bar, landscape: left
+       rail), a fixed thumb row above them, header = title + library + close. -->
   <nav class="tabs" id="tabs" role="tablist"></nav>
-  <section class="body" id="body"></section>
+  <div class="main">
+    <header class="phead">
+      <button class="icon" id="backBtn" aria-label="뒤로" hidden></button>
+      <div class="grow">
+        <div class="ptitle" id="title">openMSX</div>
+        <div class="sub" id="subtitle"></div>
+      </div>
+      <button class="icon" id="homeBtn" aria-label="라이브러리로 나가기"></button>
+      <button class="icon" id="closeBtn" aria-label="닫기"></button>
+    </header>
+    <div class="status" id="status" role="status" hidden></div>
+    <section class="body" id="body"></section>
+    <div class="thumbs" id="thumbs"></div>
+  </div>
 </aside>
+<script src="icons.js"></script>
 <script src="hold.js"></script>
 <script src="ingame.js"></script>
 </body>

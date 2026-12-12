@@ -87,10 +87,15 @@ public class OpenMSXActivity extends SDLActivity {
             for (String d : OmniStorage.DIRS) new File(home, d).mkdirs();
             Os.setenv("OPENMSX_SYSTEM_DATA", share.getAbsolutePath(), true);
             Os.setenv("OPENMSX_HOME", home.getAbsolutePath(), true);
+            // The app has its own menu: leave out openMSX's ImGui menu bar (fork 87fc86c).
+            Os.setenv("OPENMSX_HIDE_MENU_BAR", "1", true);
+            // ... and its other windows and on-screen notes (ImGuiIni).
+            ImGuiIni.apply(home);
         } catch (IOException | ErrnoException e) {
             Log.e(TAG, "Could not prepare openMSX data", e);
         }
         control.prepare();
+        captureStderr();
         // The launcher process already uses WebView; each process needs its own data dir.
         if (Build.VERSION.SDK_INT >= 28) {
             try { WebView.setDataDirectorySuffix("game"); } catch (IllegalStateException ignored) { }
@@ -114,6 +119,7 @@ public class OpenMSXActivity extends SDLActivity {
         bars = SystemBars.read(this);
         SystemBars.apply(this, bars.hide);
         applyOrientation();
+        recordSession();
         perf = new PerfMonitor(this, control, gameBase(), this::setMenuDot);
         perf.start();
         // Opened from another app: a save state (swaps in its machine) or a replay.
@@ -245,9 +251,44 @@ public class OpenMSXActivity extends SDLActivity {
         menuButton.removeCallbacks(resetPill);
         menuButton.postDelayed(resetPill, 1500);
     }
-    private final Runnable resetPill = () -> { if (menuButton != null) menuButton.setText("\u2630 메뉴"); };
+    private final Runnable resetPill = () -> { if (menuButton != null) menuButton.setText("메뉴"); };
 
     /** Back to the launcher (the library); the game is auto-saved in onPause. */
+    // ---------- diagnostics for 정보·도움말 (the launcher reads these) ----------
+    /** openMSX writes its messages to stderr; keep this run's in filesDir/ui/openmsx-log.txt. */
+    private static java.io.FileOutputStream stderrFile;
+    private void captureStderr() {
+        try {
+            File f = new File(getFilesDir(), "ui/openmsx-log.txt");
+            f.getParentFile().mkdirs();
+            stderrFile = new java.io.FileOutputStream(f, false); // kept open: closing it would close fd 2's file
+            Os.dup2(stderrFile.getFD(), 2);
+        } catch (Exception e) { Log.w(TAG, "stderr", e); }
+    }
+    /** filesDir/ui/lastsession.txt: openMSX version, machine, extensions, once openMSX answers. */
+    private void recordSession() {
+        new Thread(() -> {
+            for (int i = 0; i < 30; i++) {
+                try { Thread.sleep(1000); } catch (InterruptedException e) { return; }
+                OpenMSXControl.Reply v = control.command("openmsx_info version");
+                if (!v.ok) continue;
+                OpenMSXControl.Reply m = control.command("machine_info config_name");
+                OpenMSXControl.Reply x = control.command("list_extensions");
+                OpenMSXControl.Reply vs = control.command("set videosource");
+                String t = "openMSX: " + v.text.trim() + "\nMachine: " + (m.ok ? m.text.trim() : "?")
+                        + "\nExtensions: " + (x.ok && !x.text.trim().isEmpty() ? x.text.trim() : "-")
+                        + "\nVideo source: " + (vs.ok ? vs.text.trim() : "?")
+                        + "\nStarted: " + new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US).format(new java.util.Date()) + "\n";
+                try {
+                    File f = new File(getFilesDir(), "ui/lastsession.txt");
+                    f.getParentFile().mkdirs();
+                    java.nio.file.Files.write(f.toPath(), t.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                } catch (Exception ignored) { }
+                return;
+            }
+        }, "omnimsx-session").start();
+    }
+
     // ---------- auto save: two in turn, on leaving and every 2 minutes ----------
     /** <game>_auto becomes <game>_auto_prev, then a fresh <game>_auto is saved. */
     String autoSaveTcl() {
@@ -270,6 +311,15 @@ public class OpenMSXActivity extends SDLActivity {
         super.onNewIntent(i); // keep getIntent(): it names this run's game
         String incoming = i.getStringExtra("incoming");
         if (incoming == null || menuView == null) return;
+        // Links to outside files: open them here, so openMSX gets a path.
+        try {
+            org.json.JSONArray a = new org.json.JSONArray(incoming);
+            for (int n = 0; n < a.length(); n++) {
+                org.json.JSONObject o = a.getJSONObject(n);
+                if (Received.isRef(o.optString("path"))) { String r = Received.openForGame(this, o.optString("path")); if (r != null) o.put("path", r); }
+            }
+            incoming = a.toString();
+        } catch (Exception e) { Log.w(TAG, "incoming", e); }
         if (!menuOpen) setMenuOpen(true);
         final String js = "window.onIncoming && onIncoming(" + org.json.JSONObject.quote(incoming) + ")";
         pauseIo.execute(() -> runOnUiThread(() -> menuView.evaluateJavascript(js, null)));
@@ -277,8 +327,9 @@ public class OpenMSXActivity extends SDLActivity {
 
     /** Leave this game for another one: save, then the library starts it. */
     void switchTo(String rel, String kind) {
-        leaveTo(new android.content.Intent(this, MainActivity.class).putExtra("openRel", rel).putExtra("openKind", kind)
-                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP));
+        leaveTo(Received.grantInto(this, new android.content.Intent(this, MainActivity.class).putExtra("openRel", rel).putExtra("openKind", kind)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                java.util.Collections.singletonList(rel)));
     }
 
     private boolean leaving;
@@ -306,17 +357,26 @@ public class OpenMSXActivity extends SDLActivity {
         t.start();
     }
 
-    private TextView pill(String text, String desc) {
+    /** Round 44dp edge button: design icon (res/drawable/ic_omni_*) + a word. */
+    private TextView pill(String text, String desc, int icon) {
         TextView b = new TextView(this);
         b.setText(text);
-        b.setTextColor(0xFFFFB020);
+        b.setTextColor(0xFFE8EAF0);
         b.setTextSize(14);
         b.setGravity(Gravity.CENTER);
-        b.setPadding(dp(12), 0, dp(12), 0);
+        b.setPadding(dp(12), 0, dp(14), 0);
+        android.graphics.drawable.Drawable d = getDrawable(icon);
+        if (d != null) {
+            d = d.mutate();
+            d.setTint(0xFFE8EAF0);
+            d.setBounds(0, 0, dp(20), dp(20));
+            b.setCompoundDrawablesRelative(d, null, null, null);
+            b.setCompoundDrawablePadding(dp(6));
+        }
         GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(dp(20));
-        bg.setColor(0xA0000000);
-        bg.setStroke(dp(1), 0x60FFB020);
+        bg.setCornerRadius(dp(22));
+        bg.setColor(0xA0101217);
+        bg.setStroke(dp(1), 0x403A3F4D);
         b.setBackground(bg);
         b.setContentDescription(desc);
         return b;
@@ -342,19 +402,19 @@ public class OpenMSXActivity extends SDLActivity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         // Edge buttons with words, so a first-time player finds them:
-        // [⟳ 회전] [☰ 메뉴] at the top right, over the picture's corner.
-        menuButton = pill("\u2630 메뉴", "메뉴");
+        // [회전] [메뉴] (with their icons) at the top right, over the picture's corner.
+        menuButton = pill("메뉴", "메뉴", R.drawable.ic_omni_panel);
         menuButton.setId(View.generateViewId());
         menuButton.setOnClickListener(v -> toggleMenu()); // TalkBack; touches go through HoldMenu
-        RelativeLayout.LayoutParams lp = new RelativeLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40));
+        RelativeLayout.LayoutParams lp = new RelativeLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44));
         lp.addRule(RelativeLayout.ALIGN_PARENT_TOP);
         lp.addRule(RelativeLayout.ALIGN_PARENT_RIGHT);
         lp.setMargins(0, dp(12), dp(12), 0);
         mLayout.addView(menuButton, lp);
 
-        rotateButton = pill("\u27F3 회전", "화면 회전");
+        rotateButton = pill("회전", "화면 회전", R.drawable.ic_omni_rotate);
         rotateButton.setOnClickListener(v -> rotate());
-        RelativeLayout.LayoutParams rl = new RelativeLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40));
+        RelativeLayout.LayoutParams rl = new RelativeLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44));
         rl.addRule(RelativeLayout.ALIGN_PARENT_TOP);
         rl.addRule(RelativeLayout.LEFT_OF, menuButton.getId());
         rl.setMargins(0, dp(12), dp(8), 0);
@@ -410,6 +470,7 @@ public class OpenMSXActivity extends SDLActivity {
         } else {
             menuView.evaluateJavascript("window.onMenuClose && onMenuClose()", null);
             pauseIo.execute(this::resumeAfterMenu);
+            if (controls != null) controls.refreshPort();
             if (mSurface != null) mSurface.requestFocus();
         }
     }
@@ -481,13 +542,40 @@ public class OpenMSXActivity extends SDLActivity {
         /** 받은 파일: start it as a new game (after saving this one). */
         @JavascriptInterface
         public void switchTo(String rel, String kind) { runOnUiThread(() -> OpenMSXActivity.this.switchTo(rel, kind)); }
+        /**
+         * Received files played once (home/received/): mode "keep" moves them
+         * into the library (share/software/roms, ...), "once" leaves them;
+         * remember saves the mode for next time. rels/kinds are JSON arrays;
+         * returns the JSON array of paths (relative to the user folder) to use.
+         */
+        @JavascriptInterface
+        public String keepReceived(String rels, String kinds, String mode, boolean remember) {
+            org.json.JSONArray out = new org.json.JSONArray();
+            try {
+                org.json.JSONArray r = new org.json.JSONArray(rels), k = new org.json.JSONArray(kinds);
+                if (remember) Received.setMode(OpenMSXActivity.this, mode);
+                File home = new File(getFilesDir(), "home");
+                for (int i = 0; i < r.length(); i++) {
+                    String rel = r.getString(i);
+                    out.put("keep".equals(mode) ? Received.keep(OpenMSXActivity.this, home, rel, k.optString(i, kindOf(rel))) : rel);
+                }
+                if ("keep".equals(mode) && OmniStorage.hasAccess(OpenMSXActivity.this)) {
+                    new Thread(() -> OmniStorage.syncUp(OpenMSXActivity.this, new File(home, "share/software"), "share/software"), "omnimsx-keep").start();
+                }
+            } catch (Exception e) { Log.w(TAG, "keep received", e); }
+            return out.toString();
+        }
+        /** Absolute path of a path relative to the user folder (mirror). */
+        @JavascriptInterface
+        public String homePath(String rel) { return new File(new File(getFilesDir(), "home"), rel).getAbsolutePath(); }
         /** First 4 kB of a received text file, for the preview. */
         @JavascriptInterface
         public String readText(String path) {
             File f = new File(path);
             File home = new File(getFilesDir(), "home");
             try {
-                if (!f.getCanonicalPath().startsWith(home.getCanonicalPath() + "/")) return "";
+                boolean link = f.getAbsolutePath().startsWith(new File(getCacheDir(), "refs").getAbsolutePath() + "/");
+                if (!link && !f.getCanonicalPath().startsWith(home.getCanonicalPath() + "/")) return "";
                 byte[] b = new byte[4096];
                 int n;
                 try (java.io.FileInputStream in = new java.io.FileInputStream(f)) { n = Math.max(0, in.read(b)); }
@@ -562,6 +650,9 @@ public class OpenMSXActivity extends SDLActivity {
         /** On-screen controls: "pad" | "keys" | "hidden". */
         @JavascriptInterface
         public String controls() { return controls != null ? controls.mode() : GameControls.HIDDEN; }
+        /** The input tab plugged or unplugged something: the pad follows port 1 (JoyMega layout). */
+        @JavascriptInterface
+        public void portsChanged() { if (controls != null) controls.refreshPort(); }
         @JavascriptInterface
         public void setControls(String m) { runOnUiThread(() -> { if (controls != null) controls.setMode(m); }); }
 
@@ -608,6 +699,12 @@ public class OpenMSXActivity extends SDLActivity {
     /** A launcher path: relative ones are inside the user folder mirror. */
     private String resolve(String p) {
         if (p == null || p.isEmpty()) return null;
+        // A file left outside the library: openMSX reads the original via a link.
+        if (Received.isRef(p)) {
+            String r = Received.openForGame(this, p);
+            if (r == null) Log.w(TAG, "outside file not reachable: " + p);
+            return r;
+        }
         return p.startsWith("/") ? p : new File(home(), p).getAbsolutePath();
     }
 

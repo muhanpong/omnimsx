@@ -1,0 +1,170 @@
+{
+ "cart": {
+  "label": "ROM 카트리지",
+  "replaces": "목록 썸네일 \"ROM\" 글자, 필터 칩"
+ },
+ "floppy": {
+  "label": "디스크",
+  "replaces": "썸네일 \"DSK\", 미디어 탭 드라이브"
+ },
+ "tape": {
+  "label": "테이프",
+  "replaces": "썸네일 \"CAS\", 테이프 재생기"
+ },
+ "chip": {
+  "label": "시스템 ROM · 기종",
+  "replaces": "BIOS 가져오기, 기종 줄, C-BIOS로 켜기"
+ },
+ "folder-in": {
+  "label": "파일 열기",
+  "replaces": "라이브러리 \"파일 열기\""
+ },
+ "library": {
+  "label": "라이브러리",
+  "replaces": "게임 메뉴의 집 아이콘 대체"
+ },
+ "search": {
+  "label": "검색",
+  "replaces": "검색 칸"
+ },
+ "gear": {
+  "label": "설정 (앱 전체)",
+  "replaces": "라이브러리 오른쪽 위"
+ },
+ "more": {
+  "label": "더 (게임별 설정)",
+  "replaces": "목록 줄 끝 슬라이더 아이콘 대체"
+ },
+ "game": {
+  "label": "게임 탭",
+  "replaces": ""
+ },
+ "media": {
+  "label": "미디어 탭 · 넣기",
+  "replaces": ""
+ },
+ "monitor": {
+  "label": "화면 탭",
+  "replaces": ""
+ },
+ "sound": {
+  "label": "소리 탭",
+  "replaces": ""
+ },
+ "mute": {
+  "label": "음소거",
+  "replaces": ""
+ },
+ "gamepad": {
+  "label": "입력 탭",
+  "replaces": ""
+ },
+ "keyboard": {
+  "label": "화면 키보드",
+  "replaces": ""
+ },
+ "speed": {
+  "label": "속도 탭",
+  "replaces": ""
+ },
+ "ext": {
+  "label": "확장 탭",
+  "replaces": ""
+ },
+ "cheat": {
+  "label": "치트 탭",
+  "replaces": ""
+ },
+ "tools": {
+  "label": "고급 탭",
+  "replaces": ""
+ },
+ "play": {
+  "label": "계속하기 · 시작",
+  "replaces": "▶ 글자 대체"
+ },
+ "pause": {
+  "label": "일시정지",
+  "replaces": "⏸ 글자 대체"
+ },
+ "rewind": {
+  "label": "되감기",
+  "replaces": "⏪ 글자 대체"
+ },
+ "ff": {
+  "label": "빨리감기",
+  "replaces": ""
+ },
+ "reset": {
+  "label": "리셋",
+  "replaces": ""
+ },
+ "power": {
+  "label": "전원 껐다 켜기",
+  "replaces": ""
+ },
+ "save": {
+  "label": "저장",
+  "replaces": ""
+ },
+ "load": {
+  "label": "불러오기",
+  "replaces": ""
+ },
+ "camera": {
+  "label": "스크린샷",
+  "replaces": ""
+ },
+ "share": {
+  "label": "공유",
+  "replaces": ""
+ },
+ "eject": {
+  "label": "꺼내기",
+  "replaces": ""
+ },
+ "trash": {
+  "label": "지우기",
+  "replaces": ""
+ },
+ "exit": {
+  "label": "게임 종료",
+  "replaces": ""
+ },
+ "panel": {
+  "label": "게임 메뉴 열기",
+  "replaces": "게임 화면 \"☰ 메뉴\" 대체: 오른쪽 가장자리 패널 모양"
+ },
+ "rotate": {
+  "label": "화면 회전",
+  "replaces": "게임 화면 ⟳ 대체: 폰 + 도는 화살표"
+ },
+ "back": {
+  "label": "뒤로",
+  "replaces": ""
+ },
+ "chev": {
+  "label": "들어가기",
+  "replaces": "줄 끝 › 글자 대체"
+ },
+ "close": {
+  "label": "닫기",
+  "replaces": "✕ 글자 대체"
+ },
+ "plus": {
+  "label": "추가",
+  "replaces": "+ 글자 대체"
+ },
+ "check": {
+  "label": "완료 · 켜짐",
+  "replaces": "✓ 글자 대체"
+ },
+ "warn": {
+  "label": "주의",
+  "replaces": "이유 줄 · 경고"
+ },
+ "info": {
+  "label": "도움말",
+  "replaces": ""
+ }
+}

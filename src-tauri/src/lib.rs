@@ -39,6 +39,12 @@ pub struct RomEntry {
     pub path: String,
     pub kind: String,
     pub size: u64,
+    /// Android: a file left outside the library (only a link is kept).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub outside: bool,
+    /// ... whose original can no longer be opened.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub missing: bool,
 }
 
 #[derive(Deserialize)]
@@ -112,6 +118,8 @@ fn add_media(dir: &std::path::Path, depth: u32, out: &mut Vec<RomEntry>) {
             path: entry.path().to_string_lossy().into_owned(),
             kind: kind.into(),
             size: meta.len(),
+            outside: false,
+            missing: false,
         });
     }
 }
@@ -268,6 +276,40 @@ async fn open_file(app: tauri::AppHandle) -> Result<ImportResult, String> {
     }
 }
 
+/// Device, GPU and last openMSX session details for 정보·도움말.
+#[tauri::command]
+async fn diagnostics(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "android")]
+    {
+        native(&app)
+            .0
+            .run_mobile_plugin("diagnostics", serde_json::json!({}))
+            .map_err(|e| e.to_string())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = &app;
+        Ok(serde_json::json!({}))
+    }
+}
+
+/// Opens one of the app's own links in the browser (allow-listed natively).
+#[tauri::command]
+async fn open_url(app: tauri::AppHandle, url: String) -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "android")]
+    {
+        native(&app)
+            .0
+            .run_mobile_plugin("openUrl", serde_json::json!({ "url": url }))
+            .map_err(|e| e.to_string())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (&app, url);
+        Ok(serde_json::json!({ "ok": false }))
+    }
+}
+
 /// The picture of a game's last auto save, as a data URL ({} if none).
 #[tauri::command]
 async fn auto_thumb(app: tauri::AppHandle, name: String) -> Result<serde_json::Value, String> {
@@ -321,6 +363,41 @@ async fn system_bars(
     {
         let _ = &app;
         Ok(serde_json::json!({ "hide": hide.unwrap_or(true), "cutout": cutout.unwrap_or(false), "launcher": launcher.unwrap_or(false) }))
+    }
+}
+
+/// An outside file whose original is gone: action "repick" (pick it again) or "forget".
+#[tauri::command]
+async fn outside_file(app: tauri::AppHandle, path: String, action: String) -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "android")]
+    {
+        native(&app)
+            .0
+            .run_mobile_plugin("outsideFile", serde_json::json!({ "path": path, "action": action }))
+            .map_err(|e| e.to_string())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (&app, &path, &action);
+        Ok(serde_json::json!({ "done": false }))
+    }
+}
+
+/// Files opened from other apps: mode ask | keep | once (None reads it);
+/// keep = played-once paths to move into the library now.
+#[tauri::command]
+async fn received_files(app: tauri::AppHandle, mode: Option<String>, keep: Option<Vec<String>>, kinds: Option<Vec<String>>) -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "android")]
+    {
+        native(&app)
+            .0
+            .run_mobile_plugin("receivedFiles", serde_json::json!({ "mode": mode, "keep": keep, "kinds": kinds }))
+            .map_err(|e| e.to_string())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (&app, &keep, &kinds);
+        Ok(serde_json::json!({ "mode": mode.unwrap_or_else(|| "ask".into()), "paths": [] }))
     }
 }
 
@@ -433,9 +510,13 @@ pub fn run() {
             import_bios_folder,
             open_file,
             orientation,
+            received_files,
+            outside_file,
             system_bars,
             pending_open,
-            auto_thumb
+            auto_thumb,
+            diagnostics,
+            open_url
         ])
         .run(tauri::generate_context!())
         .expect("error while building tauri application");

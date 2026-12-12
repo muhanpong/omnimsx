@@ -141,12 +141,18 @@ const Pages = (() => {
   const navRow = (text, sub, onclick) => h('button', { class: 'row rowbtn', onclick }, text, h('span', { class: 'sub' }, (sub ? sub + ' ' : '') + '›'));
 
   // ---------- game page ----------
+  // Design v1 C: title = the game's name (file name in the head card); first
+  // screen = machine, style, usable extensions; the rest under 더 보기.
   function openGame(entry) {
-    push(entry.name, (body) => {
+    const title = window.titleOf ? titleOf(entry.name) : entry.name;
+    push(title, (body) => {
       const p = profileFor(entry);
       const def = state.machine;
-      body.append(h('div', { class: 'gamehead' }, h('div', { class: 'thumb big ' + entry.kind }, entry.kind),
-        h('div', { class: 'grow' }, h('div', { class: 'title' }, entry.name), h('div', { class: 'sub' }, machineLabel(p.machine || def) + (p.machine ? '' : ' (기본 기종)')))));
+      const th = window.mediaThumb ? mediaThumb(entry.kind, 'big') : h('div', { class: 'thumb big ' + entry.kind }, entry.kind);
+      body.append(h('div', { class: 'gamehead' }, th,
+        h('div', { class: 'grow' }, h('div', { class: 'title' }, title),
+          h('div', { class: 'sub' }, entry.disks && entry.disks.length > 1 ? entry.disks.map((d) => d.name).join(', ') : entry.name),
+          h('div', { class: 'sub' }, machineLabel(p.machine || def) + (p.machine ? '' : ' (기본 기종)')))));
 
       body.append(label('기종'));
       const opts = [['', '기본 (' + machineLabel(def) + ')']];
@@ -157,21 +163,31 @@ const Pages = (() => {
           p.machine = id === def ? null : id; saveProfile(entry, p); noteRecent(id);
         })));
 
+      // No 기본값 chip: nothing selected = the app default; tap again to clear.
+      body.append(label('화면 스타일'),
+        chips([['pixel', '선명'], ['crt', 'CRT'], ['tv', 'TV'], ['smooth', '부드럽게']], p.video || '', (v) => { p.video = p.video === v ? '' : v; saveProfile(entry, p); redraw(); }));
+
       extSection(body, entry, p);
 
-      body.append(label('화면 스타일'),
-        chips([['', '기본값'], ['pixel', '픽셀'], ['crt', 'CRT'], ['tv', 'TV'], ['smooth', '부드럽게']], p.video || '', (v) => { p.video = v; saveProfile(entry, p); redraw(); }));
+      const more = [p.reverse ? '되감기 ' + (p.reverse === 'on' ? '켬' : '끔') : '', p.clock ? 'CPU ' + (CLOCK.find(([v]) => v === p.clock) || ['', p.clock])[1] : ''].filter(Boolean).join(' · ');
+      body.append(navRow('더 보기', more || '되감기 · 절전 · CPU 클럭', () => openGameMore(entry, title)));
+      if (Object.keys(p).length) {
+        body.append(h('div', { class: 'stack' }, h('button', { class: 'ghost wide', onclick: () => { saveProfile(entry, {}); redraw(); } }, '이 게임 설정 지우기')));
+      }
+    }, (foot) => {
+      foot.append(h('button', { class: 'primary', onclick: () => { Nav.home(); launch(entry); } }, '▶ 시작'));
+    });
+  }
+
+  function openGameMore(entry, title) {
+    push(title + ' · 더 보기', (body) => {
+      const p = profileFor(entry);
       body.append(label('되감기 기록'),
         chips([['', '기본값'], ['on', '켬'], ['off', '끔']], p.reverse || '', (v) => { p.reverse = v; saveProfile(entry, p); redraw(); }));
       powerSection(body, entry, p);
       body.append(label('CPU 클럭'),
         chips(CLOCK, p.clock || '', (v) => { p.clock = v; saveProfile(entry, p); redraw(); }),
         hint('기본 3.58MHz보다 빠르게 하면 느린 게임이 부드러워지지만, 음악 속도나 타이밍이 틀어지는 게임도 있습니다.'));
-      if (Object.keys(p).length) {
-        body.append(h('div', { class: 'stack' }, h('button', { class: 'ghost wide', onclick: () => { saveProfile(entry, {}); redraw(); } }, '이 게임 설정 지우기')));
-      }
-    }, (foot) => {
-      foot.append(h('button', { class: 'primary', onclick: () => { Nav.home(); launch(entry); } }, '▶ 시작'));
     });
   }
 
@@ -241,6 +257,7 @@ const Pages = (() => {
     return ids;
   }
 
+  let showNeedRom = false;
   function extSection(body, entry, p) {
     const box = h('div');
     body.append(label('확장기기'), box);
@@ -262,6 +279,7 @@ const Pages = (() => {
       box.append(hint(ad ? '이 기종엔 디스크 드라이브가 없어서, 실행할 때 ' + extLabel(ad) + '를 자동으로 넣습니다.'
         : '디스크 게임인데 이 기종엔 디스크 드라이브가 없고, 쓸 수 있는 외장 드라이브 ROM도 없습니다. 드라이브가 있는 기종을 고르거나 시스템 ROM을 가져오세요.'));
     }
+    const needRom = [];
     for (const u of USES) {
       const built = u.has && (m.has || []).includes(u.has);
       const onId = ids.find((id) => u.ids.includes(id));
@@ -270,7 +288,7 @@ const Pages = (() => {
       let sub, cls = '', act;
       if (built) { sub = '기종에 내장'; cls = 'ok'; act = null; }
       else if (onId) { sub = extLabel(extById(onId)) + (extById(onId).slot ? ' · 슬롯 1' : ' · 슬롯 안 씀'); act = () => setExt(entry, p, ids.filter((x) => x !== onId)); }
-      else if (!usable.length) { sub = 'ROM 필요 ›'; cls = 'bad'; act = () => openUse(u, entry, p); }
+      else if (!usable.length) { needRom.push(u); continue; }
       else if (usable[0].slot && sl.free < 1) { sub = '빈 슬롯 없음'; cls = 'bad'; act = null; }
       else { sub = (u.key === 'disk' && ad ? '자동으로 넣음 · ' : '') + extLabel(usable[0]); act = () => setExt(entry, p, ids.concat(usable[0].id)); }
       const sw = h('span', { class: 'switch' + (onId || built ? ' on' : '') + (act ? '' : ' off'), role: 'switch', 'aria-checked': onId || built ? 'true' : 'false' });
@@ -278,6 +296,15 @@ const Pages = (() => {
         h('span', { class: 'grow' }, h('span', { class: 'name' }, u.name), h('span', { class: 'sub ' + cls }, sub)), sw));
       if (onId && usable.length > 1) {
         box.append(chips(usable.map((e) => [e.id, extLabel(e)]), onId, (v) => setExt(entry, p, ids.map((x) => (x === onId ? v : x)))));
+      }
+    }
+    // Uses whose ROMs are missing: one folded row, opened in place.
+    if (needRom.length) {
+      box.append(h('button', { class: 'row rowbtn', 'aria-expanded': String(!!showNeedRom), onclick: () => { showNeedRom = !showNeedRom; redraw(); } },
+        'ROM이 없어 못 쓰는 확장 ' + needRom.length + '개', h('span', { class: 'sub' }, showNeedRom ? '접기' : '보기 ›')));
+      if (showNeedRom) for (const u of needRom) {
+        box.append(h('button', { class: 'row rowbtn ext', onclick: () => openUse(u, entry, p) },
+          h('span', { class: 'grow' }, h('span', { class: 'name' }, u.name), h('span', { class: 'sub bad' }, 'ROM 필요 ›'))));
       }
     }
     // extensions chosen from the full list that are not one of the uses
@@ -482,38 +509,60 @@ const Pages = (() => {
   // ---------- info & help ----------
   const FAQ = [
     ['검은 화면이거나 "BIOS 없음"이 떠요', '실기 기종은 시스템 ROM이 있어야 켜집니다. 설정 › BIOS·ROM 상태에서 가져오거나, 게임의 기종을 C-BIOS로 바꾸세요.', ['BIOS·ROM 상태', () => el('toRomStatus').onclick()]],
-    ['게임이 안 돌거나 화면이 깨져요', '게임마다 맞는 세대가 있습니다(MSX2 게임은 MSX1에서 안 돎). 라이브러리에서 게임 옆 조절(슬라이더) 버튼을 눌러 기종을 바꿔 보세요. 디스크 게임은 디스크 드라이브가 있는 기종이 필요합니다.', null],
-    ['방금 받은 게임을 하고 싶어요', '라이브러리 맨 위 "파일 열기"를 눌러 Downloads 등에서 파일을 고르면 OmniMSX 폴더로 복사한 뒤 바로 실행합니다. zip도 됩니다.', null],
+    ['게임이 안 돌거나 화면이 깨져요', '게임마다 맞는 세대가 있습니다(MSX2 게임은 MSX1에서 안 돎). 라이브러리에서 게임 옆 ⋮ 버튼을 눌러 기종을 바꿔 보세요. 디스크 게임은 디스크 드라이브가 있는 기종이 필요합니다. 카트리지 게임이 깨지면 게임 메뉴 › 미디어에서 카트리지를 길게 눌러 매퍼를 바꿔 보세요.', ['기본 기종 바꾸기', () => el('toDefaultMachine').onclick()]],
+    ['방금 받은 게임을 하고 싶어요', '라이브러리 맨 위 "파일 열기"를 눌러 Downloads 등에서 파일을 고르면 OmniMSX 폴더로 복사한 뒤 바로 실행합니다. zip도 됩니다. 다른 앱에서 "OmniMSX로 실행"이나 공유를 골라도 됩니다.', ['파일 열기', () => openFile()]],
     ['조이패드와 키보드는 어디 있나요', '게임 화면을 세로로 들면 아래에, 가로면 양옆에 화면 조이패드가 있습니다. 윗줄에 F1~F5·STOP·ESC·RET, "⌨ 키보드"를 누르면 MSX 키보드 전체가 나옵니다. 키보드 맨 위 "▼ 키보드 닫기"나 휴대폰 뒤로 버튼으로 넣습니다. 숨기거나 바꾸려면 ☰ 메뉴 › 입력.', null],
-    ['라이브러리로 돌아가려면', '게임 화면 오른쪽 위 "☰ 메뉴"를 누른 뒤 위쪽의 "라이브러리" 버튼을 누르세요. 나가기 전에 자동 저장되고, 다음에 "이어하기"로 이어집니다.', null],
-    ['길게 누르기', '버튼을 잠깐 누르고 있으면 관련 버튼이 바로 옆에 나옵니다. 손을 떼지 말고 그쪽으로 밀어서 떼면 실행되고, 다른 곳에서 떼면 취소됩니다. 게임 목록에서는 시작·이어하기·다른 기종에서 시작, 게임 화면의 ☰는 빠른 저장·불러오기·되감기, F1~F5는 F6~F10, STOP은 CTRL+STOP입니다.', null],
-    ['화면을 세로·가로로 바꾸려면', '게임 화면 오른쪽 위 "⟳ 회전"을 누르면 바로 바뀝니다. 휴대폰을 돌리는 대로 따라가게 하려면 설정 › 게임 화면에서 "자동"을 고르세요.', null],
-    ['디스크 2번을 넣으라고 해요', '게임 중 ☰ › 미디어 맨 위 "디스크 세트" 칩을 누르면 바로 바뀝니다. 파일 이름이 game-1.dsk, game-2.dsk처럼 이어져 있어야 묶입니다.', null],
+    ['라이브러리로 돌아가려면', '게임 화면 오른쪽 위 "메뉴"를 누른 뒤 위쪽의 "라이브러리" 버튼을 누르세요. 나가기 전에 자동 저장되고, 다음에 "이어하기"로 이어집니다.', null],
+    ['길게 누르기', '버튼을 잠깐 누르고 있으면 관련 버튼이 바로 옆에 나옵니다. 손을 떼지 말고 그쪽으로 밀어서 떼면 실행되고, 다른 곳에서 떼면 취소됩니다. 게임 목록에서는 시작·이어하기·다른 기종에서 시작, 게임 화면의 메뉴 버튼은 빠른 저장·불러오기·되감기, F1~F5는 F6~F10, STOP은 CTRL+STOP입니다.', null],
+    ['화면을 세로·가로로 바꾸려면', '게임 화면 오른쪽 위 "회전"을 누르면 바로 바뀝니다. 휴대폰을 돌리는 대로 따라가게 하려면 설정 › 게임 화면에서 "자동"을 고르세요.', ['설정 › 게임 화면', () => { el('toSettings').onclick(); requestAnimationFrame(() => el('orientation').scrollIntoView({ block: 'center' })); }]],
+    ['디스크 2번을 넣으라고 해요', '게임 메뉴 › 미디어 맨 위 "디스크 세트" 칩을 누르면 바로 바뀝니다. 파일 이름이 game-1.dsk, game-2.dsk처럼 이어져 있어야 묶입니다.', null],
     ['저장은 어떻게 하나요', '게임 메뉴 › 게임 탭의 빠른 저장을 쓰세요. 앱을 벗어나거나 메뉴를 열 때도 자동 저장되고, 라이브러리의 "이어하기"로 이어집니다.', null],
   ];
+  // Each row opens its notice (offline copies in dist/licenses/).
   const LICENSES = [
-    ['OmniMSX', 'GPL-2.0 (openMSX를 포함하므로 앱 전체가 GPL-2.0)'],
-    ['openMSX', 'GPL-2.0 · openmsx.org'],
-    ['C-BIOS', 'BSD 계열 · cbios.sourceforge.net'],
-    ['SDL3', 'zlib'],
-    ['Dear ImGui', 'MIT'],
-    ['Tauri', 'MIT / Apache-2.0'],
-    ['zlib, libpng, FreeType, Ogg/Vorbis/Theora, Tcl', '각 프로젝트 라이선스 (zlib, BSD 계열, FTL)'],
+    ['OmniMSX', 'GPL-2.0 · openMSX를 포함하므로 앱 전체가 GPL. 소스: github.com/muhanpong/omnimsx', 'GPL-2.0.txt'],
+    ['openMSX', 'GPL-2.0 · openmsx.org · 소스: github.com/openMSX/openMSX', 'GPL-2.0.txt'],
+    ['C-BIOS', 'BSD 2조항 · cbios.github.io', 'cbios.txt'],
+    ['SDL3', 'zlib', 'SDL3-zlib.txt'],
+    ['Dear ImGui', 'MIT', 'imgui-MIT.txt'],
+    ['Tauri', 'MIT / Apache-2.0', 'tauri-MIT.txt', 'Apache-2.0.txt'],
+    ['zlib', 'zlib', 'zlib.txt'],
+    ['libpng', 'libpng 라이선스', 'libpng.txt'],
+    ['FreeType', 'FTL', 'freetype-FTL.txt'],
+    ['Ogg · Vorbis · Theora', 'BSD 3조항', 'ogg-BSD.txt', 'vorbis-BSD.txt', 'theora-BSD.txt'],
+    ['Tcl', 'Tcl 라이선스 (BSD 계열)', 'tcl.txt'],
   ];
+  const LINKS = [['openMSX.org', 'https://openmsx.org/'], ['OmniMSX GitHub', 'https://github.com/muhanpong/omnimsx'], ['문제 신고', 'https://github.com/muhanpong/omnimsx/issues']];
+  function openLicense(row) {
+    const [name, line, ...files] = row;
+    push(name + ' 라이선스', (body) => {
+      body.append(h('p', { class: 'hint' }, line));
+      for (const f of files) {
+        const pre = h('pre', { class: 'diag license' }, '읽는 중…');
+        body.append(pre);
+        fetch('licenses/' + f).then((r) => r.text()).then((t) => { pre.textContent = t; }).catch(() => { pre.textContent = '고지문을 읽지 못했습니다.'; });
+      }
+    });
+  }
   async function diagnostics() {
     let ver = '';
     try { ver = await window.__TAURI__.app.getVersion(); } catch (e) { ver = '?'; }
     await Promise.all([ready, loadRoms()]);
+    let d = {};
+    if (invoke) { try { d = await invoke('diagnostics'); } catch (e) { d = {}; } }
     const real = machines.filter((m) => m.roms.length);
+    const prof = state.last && state.last.entry ? profileFor(state.last.entry) : {};
     return [
       'OmniMSX ' + ver,
-      'openMSX core: fork + GLES 3.0',
-      'Device: ' + navigator.userAgent.replace(/\s*\(KHTML.*$/, ''),
+      'Android: ' + (d.android || '?') + ' · ' + (d.device || '?') + ' · ' + (d.abi || '?'),
+      'GPU: ' + (d.gl || '?'),
+      (d.session || 'openMSX: (아직 게임을 실행하지 않음)\n').trim(),
+      'Profile extensions: ' + (((prof && prof.ext) || []).join(', ') || '-'),
       'Default machine: ' + state.machine,
-      'Last game machine: ' + ((state.last && state.last.machine) || '-'),
       'System ROMs: ' + romCount + ' files, ' + real.filter((m) => status(m).usable).length + '/' + real.length + ' machines usable',
       'System ROM sha1: ' + (romSet ? [...romSet].slice(0, 40).join(' ') : '-'),
-      'Last error: ' + (localStorage.getItem('lastError') || '-'),
+      'Last launch error: ' + (localStorage.getItem('lastError') || '-').replace(/(\/[^\s"':]+)+/g, '<경로>'),
+      'Last openMSX messages:', d.log || '-',
     ].join('\n');
   }
   // Several MSX files out of one zip ("open with"/share): pick one. Disks of
@@ -521,9 +570,51 @@ const Pages = (() => {
   // game menu's 미디어 tab as "디스크 2, 3" chips.
   const setStem = (n) => n.replace(/\.[^.]*$/, '').toLowerCase()
     .replace(/[\s_-]*[\[(]?\s*(disk|disc|side|d)?\s*[\s_-]*([0-9]+|[a-d])\s*(of\s*[0-9]+)?[\])]?$/i, '').trim();
-  function openReceived(list) {
-    push('받은 파일 ' + list.length + '개', (body) => {
-      body.append(h('p', { class: 'hint' }, 'zip 안의 파일을 라이브러리에 풀어 두었습니다. 시작할 것을 고르세요.'));
+  // ⓘ: a row whose explanation opens right under it (no tooltip, no popover).
+  function infoRow(title, text) {
+    const box = h('div');
+    const more = h('p', { class: 'answer' }, text); more.hidden = true;
+    const b = h('button', { class: 'info', 'aria-label': title + ' 설명', 'aria-expanded': 'false', onclick: () => { more.hidden = !more.hidden; b.setAttribute('aria-expanded', String(!more.hidden)); } }, 'ⓘ');
+    box.append(h('div', { class: 'row' }, h('span', { class: 'sub' }, title), b), more);
+    return box;
+  }
+  // Files from another app, not in the library yet (only a link is kept):
+  // keep them in the library (share/software/roms, disks, tapes; the
+  // recommended choice) or play them from where they are. Ticking "앞으로
+  // 항상 라이브러리에 보관" stops the question (설정 › 다른 앱에서 연 파일).
+  function askKeep(list, done) {
+    let always = false;
+    const decide = async (keep) => {
+      let out = list;
+      try {
+        if (keep && always) await invoke('received_files', { mode: 'keep' });
+        if (keep) {
+          const r = await invoke('received_files', { keep: list.map((e) => e.path), kinds: list.map((e) => e.kind) });
+          out = list.map((e, i) => ({ ...e, path: (r.paths && r.paths[i]) || e.path }));
+        }
+      } catch (e) { /* play it from where it is */ }
+      done(out, keep);
+    };
+    push('받은 파일', (body) => {
+      body.append(hint('다른 앱에서 연 파일입니다. 라이브러리에 보관하면 원본이 지워져도 계속 할 수 있습니다.'));
+      for (const e of list.slice(0, 6)) {
+        body.append(h('div', { class: 'row' }, h('div', { class: 'thumb ' + e.kind }, e.kind), h('div', { class: 'grow' }, h('div', { class: 'name' }, e.name))));
+      }
+      if (list.length > 6) body.append(hint('외 ' + (list.length - 6) + '개'));
+      const one = list.length === 1;
+      const box = h('input', { type: 'checkbox', id: 'alwaysKeep' });
+      box.onchange = () => { always = box.checked; };
+      body.append(h('div', { class: 'stack' },
+        h('button', { class: 'primary', onclick: () => decide(true) }, one ? '라이브러리에 보관하고 시작 (추천)' : '라이브러리에 보관 (추천)'),
+        h('label', { class: 'row check', for: 'alwaysKeep' }, box, h('span', { class: 'grow' }, '앞으로 항상 라이브러리에 보관 (묻지 않기)')),
+        h('button', { class: 'ghost wide', onclick: () => decide(false) }, one ? '보관하지 않고 시작' : '보관하지 않고 쓰기')),
+        hint('보관하면 OmniMSX/share/software 아래 roms·disks·tapes 폴더에 종류별로 복사됩니다. 보관하지 않으면 복사하지 않고 원래 파일을 가리키는 링크만 남겨 라이브러리에 "바깥 파일"로 보여 줍니다. 원본이 지워지면 다시 고르거나 목록에서 뺄 수 있습니다.'));
+    });
+  }
+
+  function openReceived(list, kept, replace) {
+    (replace ? replaceTop : push)('받은 파일 ' + list.length + '개', (body) => {
+      body.append(h('p', { class: 'hint' }, kept === false ? '원래 파일을 그대로 씁니다. 시작할 것을 고르세요.' : 'zip 안의 파일을 라이브러리에 풀어 두었습니다. 시작할 것을 고르세요.'));
       const sets = new Map();
       for (const e of list) {
         const k = e.kind === 'DSK' ? 'DSK:' + setStem(e.name) : e.path;
@@ -553,17 +644,17 @@ const Pages = (() => {
           if (act) body.append(h('div', { class: 'seg' }, h('button', { onclick: act[1] }, act[0])));
         }
       });
-      body.append(label('버전'));
+      body.append(label('진단 정보'));
       const pre = h('pre', { class: 'diag' }, '읽는 중…');
       const copy = h('button', { class: 'ghost wide', onclick: async () => {
         try { await navigator.clipboard.writeText(pre.textContent); copy.textContent = '복사했습니다'; }
         catch (e) { copy.textContent = '복사하지 못했습니다. 위 글을 길게 눌러 복사하세요'; }
       } }, '진단 정보 복사');
-      body.append(hint('문제를 알릴 때 붙여 넣을 정보입니다. 파일 경로와 이름은 넣지 않고, 시스템 ROM은 sha1만 넣습니다.'), pre, h('div', { class: 'stack' }, copy));
+      body.append(infoRow('문제를 알릴 때 붙여 넣을 정보', '파일 경로와 이름은 넣지 않고, 시스템 ROM은 sha1만 넣습니다. 마지막으로 실행한 게임의 openMSX 버전·기종·확장과 마지막 메시지가 들어갑니다.'), pre, h('div', { class: 'stack' }, copy));
       diagnostics().then((t) => { pre.textContent = t; });
       body.append(label('라이선스'));
-      for (const [n, l] of LICENSES) body.append(h('div', { class: 'row' }, n, h('span', { class: 'sub' }, l)));
-      body.append(hint('openMSX 소스: github.com/openMSX/openMSX'));
+      for (const row of LICENSES) body.append(h('button', { class: 'row rowbtn', onclick: () => openLicense(row) }, row[0], h('span', { class: 'sub' }, row[1].split(' · ')[0] + ' ›')));
+      body.append(label('링크'), h('div', { class: 'seg' }, ...LINKS.map(([t, u]) => h('button', { onclick: () => { if (invoke) invoke('open_url', { url: u }).catch(() => {}); } }, t))));
     });
   }
   el('toHelp').onclick = openHelp;
@@ -586,6 +677,6 @@ const Pages = (() => {
     function afterImportRedraw() { for (const b of seg.children) b.className = b.textContent === machineLabel(state.machine) ? 'on' : ''; }
   }
 
-  return { openReceived, machineLabel, recentMachines: () => recent(), profileFor, profileCommands, profileExts, openGame, renderSettings, noteRecent, beforeImport, afterImport, usableReal, redraw };
+  return { openReceived, askKeep, replaceTop, machineLabel, recentMachines: () => recent(), profileFor, profileCommands, profileExts, openGame, renderSettings, noteRecent, beforeImport, afterImport, usableReal, redraw };
 })();
 window.Pages = Pages;

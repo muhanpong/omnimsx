@@ -19,6 +19,7 @@ class MainActivity : TauriActivity() {
   /** A file from "open with"/share, waiting for the library page to start it. */
   private fun takeOpen(i: Intent?) {
     if (i == null) return
+    if (i.hasExtra("openList") || i.hasExtra("openRel")) pendingAsk = i.getBooleanExtra("askKeep", false)
     val list = i.getStringArrayExtra("openList")
     if (list != null) {
       val kinds = i.getStringArrayExtra("openKinds") ?: arrayOf()
@@ -34,6 +35,8 @@ class MainActivity : TauriActivity() {
   companion object {
     /** Files from "open with"/share for the library page: one starts, several are listed. */
     @JvmStatic @Volatile var pendingOpen: List<Pair<String, String>>? = null
+    /** Those files are played once (home/received/) and no choice is saved: ask whether to keep them. */
+    @JvmStatic @Volatile var pendingAsk: Boolean = false
   }
 
   // Library screen: hide the Android bars only if the player asked for it

@@ -4,12 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>OmniMSX</title>
+<link rel="stylesheet" href="tokens.css">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <main id="library" class="screen">
   <header class="top">
-    <div class="brand"><span class="logo">MSX</span><h1>라이브러리</h1></div>
+    <div class="brand"><span class="logo" id="logo" aria-label="OmniMSX"></span><h1>라이브러리</h1></div>
     <button class="icon" id="toSettings" aria-label="설정">
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linejoin="round" d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
     </button>
@@ -21,15 +22,15 @@
   <div class="chips" id="chips"></div>
 
   <section class="resume" id="resume" hidden>
-    <div class="thumb big">MSX</div>
-    <div class="grow">
-      <div class="sub">이어하기</div>
-      <div class="title" id="resumeName"></div>
-      <div class="sub" id="resumeMeta"></div>
+    <div class="thumb big" id="resumeShot"></div>
+    <div class="resumerow">
+      <div class="grow">
+        <div class="cap1">이어하기</div>
+        <div class="title" id="resumeName"></div>
+        <div class="sub" id="resumeMeta"></div>
+      </div>
+      <button class="play" id="resumeBtn" aria-label="이어하기"></button>
     </div>
-    <button class="play" id="resumeBtn" aria-label="이어하기">
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4v16l13-8z"/></svg>
-    </button>
   </section>
 
   <section class="storage" id="storage" hidden>
@@ -47,20 +48,16 @@
     </div>
   </section>
 
-  <button class="openfile" id="openFileBtn">
-    <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 11v5M9.5 13.5 12 16l2.5-2.5"/></svg>
-    <span class="grow"><span class="title" id="openFileTitle">파일 열기</span><span class="sub">다운로드한 ROM·디스크·테이프·zip을 골라 바로 실행</span></span>
-    <span class="chev">›</span>
-  </button>
 
   <div class="sectionhead"><h2>내 소프트웨어</h2><span class="sub" id="count"></span></div>
+  <div class="pullhint" id="pullHint" hidden>놓으면 새로 고칩니다</div>
   <ul class="list" id="list"></ul>
   <p class="hint" id="hint"></p>
 
   <div class="toast" id="toast" role="status" hidden></div>
   <footer class="bottom">
-    <button class="primary" id="bootBtn">C-BIOS로 부팅</button>
-    <button class="ghost" id="refreshBtn">새로고침</button>
+    <button class="ghost wide2" id="openFileBtn"><span id="openFileTitle">파일 열기</span></button>
+    <button class="primary" id="bootBtn">C-BIOS로 켜기</button>
   </footer>
 </main>
 
@@ -77,19 +74,22 @@
   <button class="row rowbtn" id="toDefaultMachine">기본 기종<span class="sub" id="defaultMachineName">›</span></button>
   <div class="seg" id="recentMachines"></div>
   <button class="row rowbtn" id="toRomStatus">BIOS·ROM 상태<span class="sub" id="romStatusLine">›</span></button>
-  <h2 class="label">게임 기본값 <span class="sub">· 실행할 때 openMSX에 적용, 게임 중에는 ☰ 메뉴에서 바꿈</span></h2>
+  <h2 class="label">게임 기본값 <span class="sub">· 실행할 때 openMSX에 적용, 게임 중에는 게임 메뉴에서 바꿈</span></h2>
   <div class="seg" id="videoPreset"></div>
   <div class="row">음량<span class="rowctl"><input type="range" id="volume" min="0" max="100" step="5"><span class="sub" id="volumeVal"></span></span></div>
   <div class="row">되감기 기록<button class="switch" id="reverse" role="switch" aria-label="되감기 기록"></button></div>
-  <p class="hint">되감기 기록을 켜면 게임 메뉴의 "5초 되감기"를 바로 쓸 수 있습니다. 메모리와 배터리를 조금 더 씁니다.</p>
-  <h2 class="label">게임 화면 <span class="sub">· 게임 중에는 화면 오른쪽 위 ⟳ 회전 버튼</span></h2>
+  <p class="hint" data-info>되감기 기록을 켜면 게임 메뉴의 "5초 되감기"를 바로 쓸 수 있습니다. 메모리와 배터리를 조금 더 씁니다.</p>
+  <h2 class="label">게임 화면 <span class="sub">· 게임 중에는 화면 오른쪽 위 회전 버튼</span></h2>
   <div class="row">화면 방향</div>
   <div class="seg" id="orientation"></div>
-  <p class="hint">세로로 들면 위에 게임 화면, 아래에 화면 조이패드와 키보드가 나옵니다. 가로에서는 조이패드가 양옆에 붙습니다.</p>
+  <p class="hint" data-info>세로로 들면 위에 게임 화면, 아래에 화면 조이패드와 키보드가 나옵니다. 가로에서는 조이패드가 양옆에 붙습니다.</p>
   <div class="row">상태 표시줄·내비게이션 바 숨기기<button class="switch" id="barsHide" role="switch" aria-label="게임 중 상태 표시줄과 내비게이션 바 숨기기"></button></div>
   <div class="row">노치 영역까지 화면 쓰기<button class="switch" id="barsCutout" role="switch" aria-label="노치 영역까지 화면 쓰기"></button></div>
   <div class="row">라이브러리에서도 숨기기<button class="switch" id="barsLauncher" role="switch" aria-label="라이브러리 화면에서도 바 숨기기"></button></div>
-  <p class="hint">숨겨도 화면 위나 아래 가장자리에서 쓸어 넘기면 잠깐 나타납니다. 노치 영역을 쓰지 않으면 게임 화면과 버튼이 노치를 피해 놓입니다.</p>
+  <p class="hint" data-info>숨겨도 화면 위나 아래 가장자리에서 쓸어 넘기면 잠깐 나타납니다. 노치 영역을 쓰지 않으면 게임 화면과 버튼이 노치를 피해 놓입니다.</p>
+  <h2 class="label">다른 앱에서 연 파일 <span class="sub">· 열기·공유로 받은 ROM·디스크·테이프</span></h2>
+  <div class="seg" id="openWith"></div>
+  <p class="hint" data-info>보관하면 OmniMSX/share/software 아래 roms·disks·tapes 폴더에 종류별로 들어가 라이브러리에 나옵니다. 이번만 쓰면 앱 안에만 잠깐 두고 며칠 뒤 지웁니다. 라이브러리에 같은 파일이 있으면 언제나 그 파일을 씁니다.</p>
   <h2 class="label">정보</h2>
   <button class="row rowbtn" id="toHelp">정보·도움말<span class="sub">›</span></button>
   <div class="row">사용자 폴더<span class="sub" id="romFolder">-</span></div>
@@ -130,6 +130,7 @@
   <div id="pageFoot" class="pagefoot" hidden></div>
 </main>
 
+<script src="icons.js"></script>
 <script src="hold.js"></script>
 <script src="app.js"></script>
 <script src="pages.js"></script>
