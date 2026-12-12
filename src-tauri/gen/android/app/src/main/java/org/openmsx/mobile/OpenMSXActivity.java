@@ -78,6 +78,9 @@ public class OpenMSXActivity extends SDLActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        // openMSX's stdout/stderr: logcat (openMSX-out) and this run's
+        // filesDir/ui/openmsx-log.txt, which Help > Diagnostics shows.
+        NativeLog.start(new File(getFilesDir(), "ui/openmsx-log.txt"));
         File share = new File(getFilesDir(), "share");
         control = new OpenMSXControl(share);
         File home = new File(getFilesDir(), "home");
@@ -94,7 +97,6 @@ public class OpenMSXActivity extends SDLActivity {
             Log.e(TAG, "Could not prepare openMSX data", e);
         }
         control.prepare();
-        captureStderr();
         // The launcher process already uses WebView; each process needs its own data dir.
         if (Build.VERSION.SDK_INT >= 28) {
             try { WebView.setDataDirectorySuffix("game"); } catch (IllegalStateException ignored) { }
@@ -254,16 +256,6 @@ public class OpenMSXActivity extends SDLActivity {
 
     /** Back to the launcher (the library); the game is auto-saved in onPause. */
     // ---------- diagnostics for 정보·도움말 (the launcher reads these) ----------
-    /** openMSX writes its messages to stderr; keep this run's in filesDir/ui/openmsx-log.txt. */
-    private static java.io.FileOutputStream stderrFile;
-    private void captureStderr() {
-        try {
-            File f = new File(getFilesDir(), "ui/openmsx-log.txt");
-            f.getParentFile().mkdirs();
-            stderrFile = new java.io.FileOutputStream(f, false); // kept open: closing it would close fd 2's file
-            Os.dup2(stderrFile.getFD(), 2);
-        } catch (Exception e) { Log.w(TAG, "stderr", e); }
-    }
     /** filesDir/ui/lastsession.txt: openMSX version, machine, extensions, once openMSX answers. */
     private void recordSession() {
         new Thread(() -> {

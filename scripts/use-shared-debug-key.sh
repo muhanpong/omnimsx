@@ -8,7 +8,7 @@
 #
 # Default source: $OMNIMSX_DEBUG_KEYSTORE, else the project copy in
 # /mnt/project-files/prototype/signing/omnimsx-debug.keystore. In CI, put the
-# file base64-encoded in the secret OMNIMSX_DEBUG_KEYSTORE_B64 and decode it
+# file base64-encoded in the secret OMNIMSX_DEBUG_KEYSTORE and decode it
 # to a file first. Standard debug passwords: android / androiddebugkey.
 # The key is not kept in this (public) repository.
 set -euo pipefail
