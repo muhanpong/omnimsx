@@ -35,6 +35,20 @@ out=$(adb shell am start -W -n "$PKG/org.openmsx.mobile.OpenMSXActivity" --es ma
 echo "$out"
 echo "$out" | grep -iE 'error|exception|denial|Status' | head -3 | while IFS= read -r l; do note "am start: $l" notice; done
 sleep 40 # first start extracts share.zip; ARM code runs translated
+
+# On this x86_64 emulator libopenmsx.so (arm64) runs translated, with a libc
+# of its own: the OPENMSX_SYSTEM_DATA/OPENMSX_HOME that OpenMSXActivity sets
+# from Java don't reach it (real arm64 phones are fine). openMSX then falls
+# back to its default user folder, so put the extracted share/ there and
+# start again.
+if ! alive "$PKG:game"; then
+  EXT=/sdcard/Android/data/$PKG/files/openMSX
+  if adb shell "mkdir -p $EXT && cp -r /data/data/$PKG/files/share $EXT/" ; then
+    note "emulator: share/ copied to openMSX's default user folder, game started again" notice
+    adb shell am start -W -n "$PKG/org.openmsx.mobile.OpenMSXActivity" --es machine C-BIOS_MSX2+ > /dev/null
+    sleep 40
+  fi
+fi
 shot game
 if alive "$PKG:game"; then note "game process running" notice; else note "game process NOT running" error; fail=1; game_dead=1; fi
 
