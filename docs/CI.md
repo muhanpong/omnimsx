@@ -16,7 +16,7 @@ and by hand (Actions → Android → Run workflow).
 
 - openMSX outputs are cached by fork commit + NDK version + build script, so
   the long openMSX build only runs when the fork moves.
-- 3rd party tarballs, Rust (`rust-cache`), npm and Gradle are cached too.
+- 3rd party tarballs, Rust (`rust-cache`), npm and Gradle (setup-java) are cached too.
 - To build another fork branch or commit: Run workflow → `openmsx_ref`.
 
 ## Notes

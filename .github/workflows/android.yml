@@ -123,6 +123,11 @@ jobs:
         with:
           distribution: temurin
           java-version: ${{ env.JAVA_VERSION }}
+          # Gradle caches (setup-gradle failed on this runner).
+          cache: gradle
+          cache-dependency-path: |
+            src-tauri/gen/android/**/*.gradle*
+            src-tauri/gen/android/gradle/wrapper/gradle-wrapper.properties
 
       - id: node
         uses: actions/setup-node@v5
@@ -141,9 +146,6 @@ jobs:
           workspaces: src-tauri
           key: android-aarch64
 
-      - id: gradle
-        uses: gradle/actions/setup-gradle@v5
-
       - id: npm
         run: npm ci 2>&1 | tee "$RUNNER_TEMP/logs/npm.log"
 
@@ -159,7 +161,7 @@ jobs:
           OUTCOMES: >-
             java=${{ steps.java.outcome }} node=${{ steps.node.outcome }}
             rust=${{ steps.rust.outcome }} rust-cache=${{ steps.rustcache.outcome }}
-            gradle=${{ steps.gradle.outcome }} npm=${{ steps.npm.outcome }}
+            npm=${{ steps.npm.outcome }}
             apk=${{ steps.apkbuild.outcome }}
         run: |
           echo "::error title=step outcomes::$OUTCOMES"
