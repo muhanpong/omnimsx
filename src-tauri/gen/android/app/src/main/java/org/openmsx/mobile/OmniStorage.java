@@ -21,6 +21,11 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.io.RandomAccessFile;
+import java.nio.channels.FileLock;
+import java.util.concurrent.locks.ReentrantLock;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
@@ -144,29 +149,34 @@ public final class OmniStorage {
             Entry e = child(children(r, tree, id), seg);
             if (e != null && e.isDir()) { id = e.id; continue; }
             if (!create) return null;
-            try {
-                Uri made = DocumentsContract.createDocument(r,
-                        DocumentsContract.buildDocumentUriUsingTree(tree, id), Document.MIME_TYPE_DIR, seg);
-                if (made == null) return null;
-                id = DocumentsContract.getDocumentId(made);
-            } catch (Exception ex) {
-                Log.w(TAG, "creating " + rel, ex);
-                return null;
-            }
+            String made = makeDir(r, tree, id, seg);
+            if (made == null) { Log.w(TAG, "creating " + rel + " failed"); return null; }
+            id = made;
         }
         return id;
     }
 
     /** Creates the openMSX folder layout; returns whether the folder is usable. */
-    public static boolean ensureFolders(Context c) {
+    private static boolean ensureFoldersLocked(Context c) {
         if (!hasAccess(c)) return false;
         ContentResolver r = c.getContentResolver();
         Uri t = tree(c);
-        for (String d : DIRS) if (dirId(r, t, d, true) == null) return false;
+        String root = DocumentsContract.getTreeDocumentId(t);
+        List<String> keep = new ArrayList<>();
+        cleanDuplicates(r, t, root, "", keep);
+        int v = marker(r, t, root);
+        if (v != LAYOUT) Log.w(TAG, "folder layout " + v + ", app layout " + LAYOUT);
+        for (String d : DIRS) {
+            String id = dirId(r, t, d, true);
+            if (id == null) return false;
+            if (d.equals("share")) cleanDuplicates(r, t, id, "share", keep);
+            marker(r, t, id);
+        }
+        synchronized (leftover) { leftover.clear(); leftover.addAll(keep); }
         return true;
     }
 
-    public static boolean isEmpty(Context c, String rel) {
+    private static boolean isEmptyLocked(Context c, String rel) {
         if (!hasAccess(c)) return true;
         String id = dirId(c.getContentResolver(), tree(c), rel, false);
         if (id == null) return true;
@@ -176,10 +186,179 @@ public final class OmniStorage {
         return true;
     }
 
+
+    // ---- folder safety ---------------------------------------------------
+    //
+    // Several threads (launcher commands) and two processes (launcher and
+    // game screen) work on the folder. Without a lock two of them can both
+    // see "persistent" missing and both create it; the provider then names
+    // the second one "persistent (1)". All public folder operations hold a
+    // lock that covers threads (ReentrantLock) and processes (file lock).
+
+    private static final ReentrantLock JVM_LOCK = new ReentrantLock();
+
+    static final class Held implements AutoCloseable {
+        private RandomAccessFile file;
+        private FileLock lock;
+        @Override public void close() {
+            try { if (lock != null) lock.release(); } catch (IOException ignored) { }
+            try { if (file != null) file.close(); } catch (IOException ignored) { }
+            JVM_LOCK.unlock();
+        }
+    }
+
+    static Held hold(Context c) {
+        JVM_LOCK.lock();
+        Held h = new Held();
+        if (JVM_LOCK.getHoldCount() == 1) {
+            try {
+                h.file = new RandomAccessFile(new File(c.getFilesDir(), ".omnimsx-folder.lock"), "rw");
+                h.lock = h.file.getChannel().lock();
+            } catch (IOException e) {
+                Log.w(TAG, "folder lock", e);
+            }
+        }
+        return h;
+    }
+
+    /** Marker in each folder of the layout: "OmniMSX layout <n>". */
+    private static final String MARKER = ".omnimsx";
+    private static final int LAYOUT = 1;
+    private static final Pattern DUPLICATE = Pattern.compile("^(.+) \\((\\d+)\\)$");
+
+    /**
+     * Creates folder 'name' in 'parentId' unless it is there already. If the
+     * provider still gave the new folder another name ("name (1)": someone
+     * created it in between), the new, empty folder is removed again and
+     * the existing one used.
+     */
+    private static String makeDir(ContentResolver r, Uri tree, String parentId, String name) {
+        Entry e = child(children(r, tree, parentId), name);
+        if (e != null && e.isDir()) return e.id;
+        try {
+            Uri made = DocumentsContract.createDocument(r,
+                    DocumentsContract.buildDocumentUriUsingTree(tree, parentId), Document.MIME_TYPE_DIR, name);
+            if (made == null) return null;
+            String got = displayName(r, made);
+            if (got == null || got.equals(name)) return DocumentsContract.getDocumentId(made);
+            DocumentsContract.deleteDocument(r, made);   // just made by us, empty
+            e = child(children(r, tree, parentId), name);
+            return e != null && e.isDir() ? e.id : null;
+        } catch (Exception ex) {
+            Log.w(TAG, "mkdir " + name, ex);
+            return null;
+        }
+    }
+
+    private static String displayName(ContentResolver r, Uri doc) {
+        try (Cursor cur = r.query(doc, new String[] { Document.COLUMN_DISPLAY_NAME }, null, null, null)) {
+            if (cur != null && cur.moveToFirst()) return cur.getString(0);
+        } catch (Exception ignored) { }
+        return null;
+    }
+
+    /** Writes the marker into folder 'id' if missing; returns its layout version. */
+    private static int marker(ContentResolver r, Uri tree, String id) {
+        Entry m = child(children(r, tree, id), MARKER);
+        if (m != null) {
+            try (InputStream in = r.openInputStream(DocumentsContract.buildDocumentUriUsingTree(tree, m.id))) {
+                byte[] b = readLimited(in, 256);
+                String txt = b != null ? new String(b).trim() : "";
+                int sp = txt.lastIndexOf(' ');
+                return sp >= 0 ? Integer.parseInt(txt.substring(sp + 1)) : 0;
+            } catch (Exception ex) {
+                return 0;
+            }
+        }
+        try {
+            Uri u = DocumentsContract.createDocument(r, DocumentsContract.buildDocumentUriUsingTree(tree, id),
+                    "application/octet-stream", MARKER);
+            if (u != null) try (OutputStream os = r.openOutputStream(u, "wt")) {
+                os.write(("OmniMSX layout " + LAYOUT + "\n").getBytes());
+            }
+        } catch (Exception ex) {
+            Log.w(TAG, "marker", ex);
+        }
+        return LAYOUT;
+    }
+
+    /** No files in the folder tree other than dot files (markers etc.). */
+    private static boolean emptyTree(ContentResolver r, Uri tree, String id, int depth) {
+        for (Entry e : children(r, tree, id)) {
+            if (e.isDir()) { if (depth > 4 || !emptyTree(r, tree, e.id, depth + 1)) return false; }
+            else if (!e.name.startsWith(".")) return false;
+        }
+        return true;
+    }
+
+    /** Duplicate folders left by earlier versions that still hold files. */
+    private static final List<String> leftover = new ArrayList<>();
+
+    /** "persistent (1)" etc. that could not be removed because they hold files. */
+    public static List<String> leftoverDuplicates() {
+        synchronized (leftover) { return new ArrayList<>(leftover); }
+    }
+
+    /**
+     * Earlier versions could create "persistent (1)" style copies. Empty
+     * ones (only dot files inside) are removed; ones with files are kept
+     * and reported, so nothing the user made is deleted.
+     */
+    private static void cleanDuplicates(ContentResolver r, Uri tree, String parentId, String parentRel, List<String> keep) {
+        List<Entry> kids = children(r, tree, parentId);
+        for (Entry e : kids) {
+            if (!e.isDir()) continue;
+            Matcher m = DUPLICATE.matcher(e.name);
+            if (!m.matches()) continue;
+            Entry orig = child(kids, m.group(1));
+            if (orig == null || !orig.isDir() || !isLayoutName(parentRel, m.group(1))) continue;
+            String rel = parentRel.isEmpty() ? e.name : parentRel + "/" + e.name;
+            if (emptyTree(r, tree, e.id, 0)) {
+                try {
+                    DocumentsContract.deleteDocument(r, DocumentsContract.buildDocumentUriUsingTree(tree, e.id));
+                    Log.i(TAG, "removed empty duplicate " + rel);
+                } catch (Exception ex) {
+                    Log.w(TAG, "remove " + rel, ex);
+                    keep.add(rel);
+                }
+            } else {
+                keep.add(rel);
+            }
+        }
+    }
+
+    private static boolean isLayoutName(String parentRel, String name) {
+        String rel = parentRel.isEmpty() ? name : parentRel + "/" + name;
+        for (String d : DIRS) if (d.equals(rel)) return true;
+        return false;
+    }
+
+    public static boolean ensureFolders(Context c) {
+        try (Held h = hold(c)) { return ensureFoldersLocked(c); }
+    }
+    public static boolean isEmpty(Context c, String rel) {
+        try (Held h = hold(c)) { return isEmptyLocked(c, rel); }
+    }
+    public static void syncDown(Context c, String rel, File local) {
+        try (Held h = hold(c)) { syncDownLocked(c, rel, local); }
+    }
+    public static void syncUp(Context c, File local, String rel) {
+        try (Held h = hold(c)) { syncUpLocked(c, local, rel); }
+    }
+    public static List<Media> listSoftware(Context c) {
+        try (Held h = hold(c)) { return listSoftwareLocked(c); }
+    }
+    public static int importFiles(Context c, List<Uri> sources, String rel) {
+        try (Held h = hold(c)) { return importFilesLocked(c, sources, rel); }
+    }
+    public static int importTree(Context c, Uri srcTree, String rel) {
+        try (Held h = hold(c)) { return importTreeLocked(c, srcTree, rel); }
+    }
+
     // ---- mirror ----------------------------------------------------------
 
     /** Copies new or changed files of folder 'rel' (recursively) into 'local'. */
-    public static void syncDown(Context c, String rel, File local) {
+    private static void syncDownLocked(Context c, String rel, File local) {
         if (!hasAccess(c)) return;
         ContentResolver r = c.getContentResolver();
         String id = dirId(r, tree(c), rel, false);
@@ -204,7 +383,7 @@ public final class OmniStorage {
     }
 
     /** Writes files of 'local' that are new or changed back to folder 'rel'. */
-    public static void syncUp(Context c, File local, String rel) {
+    private static void syncUpLocked(Context c, File local, String rel) {
         if (!hasAccess(c) || !local.isDirectory()) return;
         ContentResolver r = c.getContentResolver();
         String id = dirId(r, tree(c), rel, true);
@@ -219,13 +398,7 @@ public final class OmniStorage {
             Entry e = child(kids, f.getName());
             if (f.isDirectory()) {
                 String sub = e != null && e.isDir() ? e.id : null;
-                if (sub == null) {
-                    try {
-                        Uri made = DocumentsContract.createDocument(r,
-                                DocumentsContract.buildDocumentUriUsingTree(tree, id), Document.MIME_TYPE_DIR, f.getName());
-                        sub = made != null ? DocumentsContract.getDocumentId(made) : null;
-                    } catch (Exception ex) { Log.w(TAG, "mkdir " + f, ex); }
-                }
+                if (sub == null) sub = makeDir(r, tree, id, f.getName());
                 if (sub != null) syncUp(r, tree, f, sub);
                 continue;
             }
@@ -253,7 +426,7 @@ public final class OmniStorage {
     }
 
     /** ROM / disk / tape files below share/software (3 levels deep). */
-    public static List<Media> listSoftware(Context c) {
+    private static List<Media> listSoftwareLocked(Context c) {
         List<Media> out = new ArrayList<>();
         if (!hasAccess(c)) return out;
         ContentResolver r = c.getContentResolver();
@@ -285,7 +458,7 @@ public final class OmniStorage {
      * TODO: match against the sha1 index of the ROM import design and keep
      * only known system ROMs.
      */
-    public static int importFiles(Context c, List<Uri> sources, String rel) {
+    private static int importFilesLocked(Context c, List<Uri> sources, String rel) {
         if (!hasAccess(c)) return 0;
         ContentResolver r = c.getContentResolver();
         Uri t = tree(c);
@@ -298,7 +471,7 @@ public final class OmniStorage {
     }
 
     /** Same for every file of a picked folder (and its sub folders). */
-    public static int importTree(Context c, Uri srcTree, String rel) {
+    private static int importTreeLocked(Context c, Uri srcTree, String rel) {
         if (!hasAccess(c)) return 0;
         ContentResolver r = c.getContentResolver();
         Uri t = tree(c);
@@ -319,7 +492,7 @@ public final class OmniStorage {
         for (Entry e : children(r, srcTree, srcId)) {
             if (e.isDir()) {
                 if (depth < 4) n += importTree(r, srcTree, e.id, t, dst, have, depth + 1);
-            } else {
+            } else if (!e.name.startsWith(".")) {
                 n += importOne(r, t, dst, have, DocumentsContract.buildDocumentUriUsingTree(srcTree, e.id), e.name);
             }
         }

@@ -83,6 +83,7 @@ class OpenMSXPlugin(private val activity: Activity) : Plugin(activity) {
             ret.put("granted", granted)
             ret.put("root", OmniStorage.displayPath(activity))
             ret.put("needsBios", granted && OmniStorage.isEmpty(activity, "share/systemroms"))
+            ret.put("duplicates", JSArray(OmniStorage.leftoverDuplicates()))
             invoke.resolve(ret)
         }
     }
@@ -112,6 +113,7 @@ class OpenMSXPlugin(private val activity: Activity) : Plugin(activity) {
             ret.put("granted", granted)
             ret.put("root", OmniStorage.displayPath(activity))
             ret.put("needsBios", granted && OmniStorage.isEmpty(activity, "share/systemroms"))
+            ret.put("duplicates", JSArray(OmniStorage.leftoverDuplicates()))
             invoke.resolve(ret)
         }
     }

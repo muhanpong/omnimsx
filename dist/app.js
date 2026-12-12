@@ -142,6 +142,10 @@ function show(id) {
 function applyStatus(st) {
   state.storage = st;
   $('storage').hidden = st.granted;
+  const d = st.duplicates || [];
+  $('dupes').hidden = !d.length;
+  $('dupesText').textContent = d.length ? '예전 버전이 만든 중복 폴더에 파일이 있어 지우지 않았습니다: ' + d.join(', ') +
+    '. 필요한 파일을 원래 폴더로 옮긴 뒤 이 폴더를 지워 주세요. 빈 중복 폴더는 앱이 자동으로 정리했습니다.' : '';
   $('romFolder').textContent = st.granted ? (st.root || 'Documents/OmniMSX') : '연결 안 됨';
   $('biosState').textContent = st.needsBios ? '비어 있음 ›' : '›';
   if (st.granted && st.needsBios && !localStorage.getItem('biosSkipped') && current === 'library') openBios();

@@ -146,6 +146,9 @@ pub struct StorageStatus {
     /// share/systemroms is empty: offer to import system ROMs.
     #[serde(default)]
     pub needs_bios: bool,
+    /// "persistent (1)" style copies left by older versions that hold files.
+    #[serde(default)]
+    pub duplicates: Vec<String>,
 }
 
 #[cfg(not(target_os = "android"))]
@@ -154,7 +157,7 @@ fn desktop_status(app: &tauri::AppHandle) -> Result<StorageStatus, String> {
     let needs_bios = std::fs::read_dir(root.join("share/systemroms"))
         .map(|mut d| d.next().is_none())
         .unwrap_or(true);
-    Ok(StorageStatus { granted: true, root: root.to_string_lossy().into_owned(), needs_bios })
+    Ok(StorageStatus { granted: true, root: root.to_string_lossy().into_owned(), needs_bios, duplicates: Vec::new() })
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
