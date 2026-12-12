@@ -1365,7 +1365,7 @@ function pickExtension(filter) {
       list.textContent = '';
       const f = search.value.trim().toLowerCase();
       const hit = all.filter((id) => inChip(id, me.filter) && (!f || (id + ' ' + extName(id) + ' ' + ((extMeta(id) || {}).type || '')).toLowerCase().includes(f)));
-      const sorted = me.filter === 'rec' ? rec.filter((id) => hit.includes(id))
+      const sorted = me.filter === 'rec' ? rec.filter((id) => hit.includes(id)).sort((a, b) => ok(b) - ok(a))
         : hit.slice().sort((a, b) => (ok(b) - ok(a)) || extName(a).localeCompare(extName(b)));
       if (!sorted.length) list.append(note('맞는 기기가 없습니다.'));
       for (const e of sorted) {
