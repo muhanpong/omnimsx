@@ -68,6 +68,7 @@ public class OpenMSXActivity extends SDLActivity {
     private TextView menuButton;
     private TextView rotateButton;
     private GameControls controls;
+    private HoldMenu holdMenu;
     private View menuDot;
     private boolean menuOpen;
     private boolean resumed;
@@ -96,6 +97,10 @@ public class OpenMSXActivity extends SDLActivity {
         if (mLayout != null) {
             controls = new GameControls(this, mLayout, control);
             addMenuViews();
+            holdMenu = HoldMenu.install(mLayout);
+            controls.setHoldMenu(holdMenu);
+            holdMenu.attach(menuButton, this::menuHoldItems, this::toggleMenu);
+            holdMenu.attach(rotateButton, this::rotateHoldItems, this::rotate);
             mLayout.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
                 if (controls != null) v.post(() -> controls.layout(r - l, b - t, false));
             });
@@ -167,6 +172,51 @@ public class OpenMSXActivity extends SDLActivity {
         setOrientationMode(portraitNow ? "landscape" : "portrait");
     }
 
+    // ---------- press-and-hold shortcuts (HoldMenu) ----------
+    /** ☰ held: the things players reach for most, without opening the menu. */
+    private java.util.List<HoldMenu.Item> menuHoldItems() {
+        java.util.List<HoldMenu.Item> l = new java.util.ArrayList<>();
+        String g = gameBase();
+        l.add(new HoldMenu.Item("\u2302 라이브러리", this::goHome));
+        l.add(new HoldMenu.Item("빠른 저장", () -> background("savestate " + tclWord(g + "_quick"), "저장됨")));
+        l.add(new HoldMenu.Item("빠른 불러오기", () -> background(
+                "catch {savestate " + tclWord(g + "_undo") + "}; loadstate " + tclWord(g + "_quick"), "불러옴")));
+        l.add(new HoldMenu.Item("\u21BA 5초 되감기", () -> background("reverse goback 5", "되감음")));
+        if (controls != null) {
+            String m = controls.mode();
+            if (!GameControls.KEYS.equals(m)) l.add(new HoldMenu.Item("\u2328 키보드", () -> controls.setMode(GameControls.KEYS)));
+            if (!GameControls.PAD.equals(m)) l.add(new HoldMenu.Item("\uD83C\uDFAE 조이패드", () -> controls.setMode(GameControls.PAD)));
+            if (!GameControls.HIDDEN.equals(m)) l.add(new HoldMenu.Item("조작 숨기기", () -> controls.setMode(GameControls.HIDDEN)));
+        }
+        return l;
+    }
+
+    /** ⟳ held: pick the orientation directly (자동 = follow the sensor). */
+    private java.util.List<HoldMenu.Item> rotateHoldItems() {
+        java.util.List<HoldMenu.Item> l = new java.util.ArrayList<>();
+        l.add(new HoldMenu.Item("가로 고정", () -> setOrientationMode("landscape")));
+        l.add(new HoldMenu.Item("세로 고정", () -> setOrientationMode("portrait")));
+        l.add(new HoldMenu.Item("자동 회전", () -> setOrientationMode("auto")));
+        return l;
+    }
+
+    private static String tclWord(String s) { return "{" + s.replace("{", "").replace("}", "") + "}"; }
+
+    /** Runs a command off the UI thread; the ☰ pill briefly says how it went. */
+    private void background(String tcl, String done) {
+        new Thread(() -> {
+            OpenMSXControl.Reply r = control.command(tcl);
+            runOnUiThread(() -> flashPill(r.ok ? done : "실패"));
+        }, "omnimsx-hold").start();
+    }
+    private void flashPill(String msg) {
+        if (menuButton == null) return;
+        menuButton.setText(msg);
+        menuButton.removeCallbacks(resetPill);
+        menuButton.postDelayed(resetPill, 1500);
+    }
+    private final Runnable resetPill = () -> { if (menuButton != null) menuButton.setText("\u2630 메뉴"); };
+
     /** Back to the launcher (the library); the game is auto-saved in onPause. */
     private void goHome() {
         startActivity(new android.content.Intent(this, MainActivity.class)
@@ -213,7 +263,7 @@ public class OpenMSXActivity extends SDLActivity {
         // [⟳ 회전] [☰ 메뉴] at the top right, over the picture's corner.
         menuButton = pill("\u2630 메뉴", "메뉴");
         menuButton.setId(View.generateViewId());
-        menuButton.setOnClickListener(v -> toggleMenu());
+        menuButton.setOnClickListener(v -> toggleMenu()); // TalkBack; touches go through HoldMenu
         RelativeLayout.LayoutParams lp = new RelativeLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40));
         lp.addRule(RelativeLayout.ALIGN_PARENT_TOP);
         lp.addRule(RelativeLayout.ALIGN_PARENT_RIGHT);

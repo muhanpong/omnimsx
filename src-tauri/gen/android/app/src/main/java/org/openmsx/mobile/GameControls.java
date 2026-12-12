@@ -20,6 +20,7 @@ import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -46,6 +47,7 @@ final class GameControls {
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private final Panel bottom, left, right;
     private String mode;
+    private HoldMenu hold;
     private int lastW, lastH;
 
     GameControls(Activity act, ViewGroup root, OpenMSXControl control) {
@@ -73,6 +75,41 @@ final class GameControls {
         } catch (Exception ignored) { }
         return PAD;
     }
+    void setHoldMenu(HoldMenu h) { hold = h; }
+
+    // ---------- press-and-hold alternates ----------
+    /** A short tap of several matrix keys: all down, a beat, all up (reverse). */
+    private void combo(int[][] keys) {
+        io.execute(() -> {
+            for (int[] k : keys) control.command("keymatrixdown " + k[0] + " " + (1 << k[1]));
+            try { Thread.sleep(90); } catch (InterruptedException ignored) { }
+            for (int i = keys.length - 1; i >= 0; i--) control.command("keymatrixup " + keys[i][0] + " " + (1 << keys[i][1]));
+        });
+    }
+    /** Related keys offered when a key is held; null = plain key (no hold). */
+    private List<HoldMenu.Item> altsFor(Btn b) {
+        List<HoldMenu.Item> l = new ArrayList<>();
+        if (b.type == Btn.MATRIX && b.label.matches("F[1-5]")) {
+            int n = b.label.charAt(1) - '0';
+            l.add(new HoldMenu.Item("F" + (n + 5) + "  (SHIFT+F" + n + ")", () -> combo(new int[][] { {6, 0}, {b.row, b.bit} })));
+            l.add(new HoldMenu.Item(b.label, () -> combo(new int[][] { {b.row, b.bit} })));
+        } else if (b.type == Btn.MATRIX && "STOP".equals(b.label)) {
+            l.add(new HoldMenu.Item("CTRL+STOP  (중단)", () -> combo(new int[][] { {6, 1}, {7, 4} })));
+            l.add(new HoldMenu.Item("STOP", () -> combo(new int[][] { {7, 4} })));
+        } else if (b.type == Btn.MATRIX && "RET".equals(b.label)) {
+            l.add(new HoldMenu.Item("SPACE", () -> combo(new int[][] { {8, 0} })));
+            l.add(new HoldMenu.Item("ESC", () -> combo(new int[][] { {7, 2} })));
+            l.add(new HoldMenu.Item("RET", () -> combo(new int[][] { {7, 7} })));
+        } else if (b.type == Btn.ACTION && b.label.startsWith("\u2328")) {
+            l.add(new HoldMenu.Item("\u2328 키보드", () -> setMode(KEYS)));
+            l.add(new HoldMenu.Item("조작 숨기기", () -> setMode(HIDDEN)));
+        } else if (b.type == Btn.ACTION && b.label.startsWith("\uD83C\uDFAE")) {
+            l.add(new HoldMenu.Item("\uD83C\uDFAE 조이패드", () -> setMode(PAD)));
+            l.add(new HoldMenu.Item("조작 숨기기", () -> setMode(HIDDEN)));
+        } else return null;
+        return l;
+    }
+
     String mode() { return mode; }
     void setMode(String m) {
         if (!PAD.equals(m) && !KEYS.equals(m) && !HIDDEN.equals(m)) return;
@@ -268,6 +305,7 @@ final class GameControls {
         int row, bit, keycode; boolean round; Runnable action;
         boolean sticky, latched;
         int pointer = -1;
+        boolean pending, holding; Runnable holdTimer; // press-and-hold state
         int dirs; // DPAD: bit0 up, bit1 down, bit2 left, bit3 right
         Btn(RectF r, String label, int type) { this.r = r; this.label = label; this.type = type; }
         static Btn matrix(RectF r, String l, int row, int bit) { Btn b = new Btn(r, l, MATRIX); b.row = row; b.bit = bit; return b; }
@@ -298,8 +336,9 @@ final class GameControls {
 
         void releaseAll() {
             for (Btn b : btns) {
-                if (b.pointer >= 0 || b.latched) press(b, false);
-                b.pointer = -1; b.latched = false;
+                if (b.pending) { removeCallbacks(b.holdTimer); if (b.holding && hold != null) hold.cancel(); }
+                else if (b.pointer >= 0 || b.latched) press(b, false);
+                b.pointer = -1; b.latched = false; b.pending = false; b.holding = false;
             }
             invalidate();
         }
@@ -331,6 +370,9 @@ final class GameControls {
             return map[sector];
         }
 
+        /** After a deferred tap (sent on lift), let sticky modifiers go once it is through. */
+        private void releaseLatchedLater() { io.execute(() -> post(this::releaseLatched)); }
+
         /** Sticky modifiers (SHIFT, CTRL, GRAPH, CODE) are let go after the next key. */
         private void releaseLatched() {
             for (Btn b : btns) if (b.latched) { b.latched = false; press(b, false); }
@@ -349,6 +391,25 @@ final class GameControls {
                         if (b.pointer >= 0 || !b.hit(x, y)) continue;
                         if (b.sticky && b.latched) { b.latched = false; press(b, false); invalidate(); return true; }
                         b.pointer = id;
+                        if (hold != null && altsFor(b) != null) {
+                            // Hold-capable key: the key is sent on lift (tap) or
+                            // replaced by a choice from the related keys (hold).
+                            b.pending = true; b.holding = false;
+                            b.holdTimer = () -> {
+                                if (!b.pending || b.pointer < 0) return;
+                                b.holding = true;
+                                int[] loc = new int[2];
+                                getLocationOnScreen(loc);
+                                android.graphics.Rect r = new android.graphics.Rect();
+                                b.r.roundOut(r);
+                                r.offset(loc[0], loc[1]);
+                                hold.show(r, altsFor(b));
+                            };
+                            postDelayed(b.holdTimer, HoldMenu.HOLD_MS);
+                            performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                            invalidate();
+                            return true;
+                        }
                         if (b.type == Btn.DPAD) setDirs(b, dirsAt(b, x, y));
                         else { press(b, true); performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP); }
                         invalidate();
@@ -358,6 +419,15 @@ final class GameControls {
                 }
                 case MotionEvent.ACTION_MOVE:
                     for (Btn b : btns) {
+                        if (b.holding && b.pointer >= 0) {
+                            int pi = e.findPointerIndex(b.pointer);
+                            if (pi >= 0) {
+                                int[] loc = new int[2];
+                                getLocationOnScreen(loc);
+                                hold.track(loc[0] + e.getX(pi), loc[1] + e.getY(pi));
+                            }
+                            continue;
+                        }
                         if (b.type != Btn.DPAD || b.pointer < 0) continue;
                         int pi = e.findPointerIndex(b.pointer);
                         if (pi >= 0) { setDirs(b, dirsAt(b, e.getX(pi), e.getY(pi))); invalidate(); }
@@ -371,6 +441,16 @@ final class GameControls {
                         if (b.pointer != id && a != MotionEvent.ACTION_CANCEL) continue;
                         if (b.pointer < 0) continue;
                         b.pointer = -1;
+                        if (b.pending) {
+                            b.pending = false;
+                            removeCallbacks(b.holdTimer);
+                            if (b.holding) { b.holding = false; if (a == MotionEvent.ACTION_CANCEL) hold.cancel(); else hold.release(); }
+                            else if (a != MotionEvent.ACTION_CANCEL) {
+                                if (b.type == Btn.MATRIX) { combo(new int[][] { {b.row, b.bit} }); releaseLatchedLater(); }
+                                else post(b.action);
+                            }
+                            continue;
+                        }
                         if (b.sticky && a != MotionEvent.ACTION_CANCEL) { b.latched = true; continue; }
                         press(b, false);
                         if (b.type == Btn.MATRIX && !b.sticky) releaseLatched();

@@ -50,10 +50,11 @@ function machineName(id) {
   return (MACHINES.find((m) => m.id === id) || { name: id }).name;
 }
 
-async function launch(entry, resume) {
+async function launch(entry, resume, machineOnce) {
   // Per-game profile (pages.js): machine and settings override the defaults.
+  // machineOnce (press-and-hold "X로 시작") is for this start only.
   const prof = window.Pages ? Pages.profileFor(entry) : null;
-  const machine = (prof && prof.machine) || state.machine;
+  const machine = machineOnce || (prof && prof.machine) || state.machine;
   const commands = startupCommands().concat(window.Pages ? Pages.profileCommands(prof) : []);
   const exts = window.Pages ? await Pages.profileExts(prof, entry, machine) : [];
   const args = { machine, cart: null, disk: null, commands, exts, resume: !!resume };
@@ -103,9 +104,22 @@ function renderList() {
     more.className = 'more'; more.setAttribute('aria-label', r.name + ' 게임 설정');
     more.innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></svg>';
     more.onclick = () => Pages.openGame(r);
+    if (window.holdable) holdable(b, () => gameHoldItems(r));
     li.className = 'itemrow';
     li.append(b, more); ul.appendChild(li);
   }
+}
+
+// Hold a game: start it, pick up where it was left, try it on another recent
+// machine (this time only), or open its settings. Slide onto one and lift.
+function gameHoldItems(r) {
+  const pm = (window.Pages ? Pages.profileFor(r).machine : null) || state.machine;
+  const l = [{ label: '▶ 시작 · ' + machineName(pm), run: () => launch(r) }];
+  if (state.last && state.last.entry && state.last.entry.path === r.path) l.push({ label: '이어하기', run: () => launch(r, true) });
+  const recent = window.Pages ? Pages.recentMachines().filter((m) => m !== pm).slice(0, 2) : [];
+  for (const m of recent) l.push({ label: machineName(m) + '에서 시작', run: () => launch(r, false, m) });
+  if (window.Pages) l.push({ label: '게임 설정', run: () => Pages.openGame(r) });
+  return l;
 }
 
 function renderBoot() { $('bootBtn').textContent = machineName(state.machine) + '로 부팅'; }

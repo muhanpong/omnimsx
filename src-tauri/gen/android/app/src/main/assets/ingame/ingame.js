@@ -278,12 +278,82 @@ function render() {
   const list = tabs();
   if (!list.find((t) => t[0] === ui.tab)) ui.tab = 'game';
   for (const [id, text] of list) {
-    nav.append(h('button', { class: 'tab' + (ui.tab === id ? ' on' : ''), role: 'tab',
-      'aria-selected': ui.tab === id ? 'true' : 'false', onclick: () => { ui.tab = id; ui.stack = []; ui.armed = null; render(); } }, text));
+    const tb = h('button', { class: 'tab' + (ui.tab === id ? ' on' : ''), role: 'tab',
+      'aria-selected': ui.tab === id ? 'true' : 'false', onclick: () => { ui.tab = id; ui.stack = []; ui.armed = null; render(); } }, text);
+    if (window.holdable) holdable(tb, () => tabHold(id));
+    nav.append(tb);
   }
   if (ui.undo) body.append(undoBanner());
   list.find((t) => t[0] === ui.tab)[2](body);
   restore();
+}
+
+// ---------- press and hold (hold.js) ----------
+// Holding a tab offers that tab's most-used actions and pages; slide onto one
+// and lift. Pages open inside the tab, so ← lands on the tab's first screen.
+function inTab(tab, fn) { return () => { ui.tab = tab; ui.stack = []; ui.armed = null; render(); fn(); }; }
+const item = (label, run, danger) => ({ label, run, danger });
+function quickItems() {
+  const st = readStates(), quick = gameBase() + '_quick';
+  return [
+    item('빠른 저장', () => { run('savestate ' + q(quick), '빠른 저장 완료'); render(); }),
+    st[quick] ? item('빠른 불러오기 · ' + ago(st[quick]), () => { loadState(quick, '빠른 저장'); closeMenu(); }) : null,
+  ];
+}
+function saveItems() {
+  const st = readStates(), g = gameBase();
+  const l = [item('빠른 저장', () => { run('savestate ' + q(g + '_quick'), '빠른 저장 완료'); render(); })];
+  const nums = Object.keys(st).filter((n) => /^\d+$/.test(n.slice(g.length + 1)) && n.startsWith(g + '_')).sort();
+  for (const n of nums.slice(0, 3)) l.push(item(stateLabel(n) + '에 덮어쓰기', () => { run('savestate ' + q(n), stateLabel(n) + '에 저장했습니다'); render(); }));
+  let k = 1; while (st[g + '_' + k]) k++;
+  l.push(item('+ 새로 저장 (' + k + ')', () => { run('savestate ' + q(g + '_' + k), '저장 ' + k + ' 만들었습니다'); render(); }));
+  return l;
+}
+function loadItems() {
+  const st = readStates(), g = gameBase();
+  return Object.keys(st).filter((n) => n.startsWith(g + '_') && n !== g + '_undo').sort((a, b) => st[b] - st[a]).slice(0, 5)
+    .map((n) => item(stateLabel(n) + ' · ' + ago(st[n]), () => { loadState(n, stateLabel(n)); closeMenu(); }));
+}
+function diskSetItems() {
+  const slots = tclList(tclOk('mobileui::media')).map(tclList);
+  const disk = slots.find(([sl, p]) => sl === 'diska' && p);
+  if (!disk) return [];
+  const stem = setStem(baseName(disk[1]));
+  const set = mediaFiles('DSK').filter((f) => setStem(f.name) === stem);
+  return set.length > 1 ? set.map((f, i) => f.path === disk[1] ? null
+    : item('디스크 ' + (i + 1) + ' 넣기', () => { insertMedia('diska', 'DSK', f); render(); })) : [];
+}
+function tabHold(id) {
+  switch (id) {
+    case 'game': return [...quickItems(), item('5초 되감기', () => { if (run('reverse goback 5').ok) { status('5초 되감았습니다'); closeMenu(); } }),
+      item('라이브러리로 나가기', goHome)];
+    case 'media': {
+      const slots = tclList(tclOk('mobileui::media')).map(tclList).filter(([sl]) => sl !== 'hda' && MEDIA_LABEL[sl]);
+      return [...diskSetItems(), ...slots.slice(0, 4).map(([sl, path]) => {
+        const [lab, kind] = MEDIA_LABEL[sl];
+        return item(lab + (path ? ' 바꾸기' : ' 넣기'), inTab('media', () => openDevice(sl, kind, lab)));
+      })];
+    }
+    case 'video': return [item('세부 설정', inTab('video', openVideoDetail)), item('호환성 · 성능', inTab('video', openCompat)),
+      bridge.setOrientation ? item('가로로 고정', () => { bridge.setOrientation('landscape'); status('가로로 고정했습니다'); }) : null,
+      bridge.setOrientation ? item('세로로 고정', () => { bridge.setOrientation('portrait'); status('세로로 고정했습니다'); }) : null];
+    case 'sound': {
+      const m = isOn(tclOk('set mute', 'off'));
+      return [item(m ? '소리 켜기' : '음소거', () => { run('set mute ' + (m ? 'off' : 'on'), m ? '소리를 켰습니다' : '음소거했습니다'); render(); }),
+        item('음원 칩', inTab('sound', openChips))];
+    }
+    case 'input': return [
+      bridge.setControls ? item('화면 조이패드', () => { bridge.setControls('pad'); closeMenu(); }) : null,
+      bridge.setControls ? item('MSX 키보드', () => { bridge.setControls('keys'); closeMenu(); }) : null,
+      item('1P 장치', inTab('input', () => openPort('joyporta'))), item('조작 안내', inTab('input', openHelp))];
+    case 'speed': {
+      const ff = isOn(tclOk('set fastforward', 'off'));
+      return [item(ff ? '빨리감기 끄기' : '빨리감기 켜기', () => { run('set fastforward ' + (ff ? 'off' : 'on')); if (!ff) closeMenu(); else render(); }),
+        item('느린 기기용', inTab('speed', openSlow))];
+    }
+    case 'ext': return [item('확장 기기 더 꽂기', inTab('ext', () => pickExtension())), item('음원 확장 꽂기', inTab('ext', () => pickExtension('sound')))];
+    default: return [];
+  }
 }
 
 // ---------- page stack ----------
@@ -511,10 +581,10 @@ function renderSaves(body) {
   const quick = g + '_quick', auto = g + '_auto';
   if (st[auto]) body.append(h('div', { class: 'sub autoline' }, '마지막 자동 저장 · ' + ago(st[auto])));
   body.append(h('div', { class: 'bigrow' },
-    h('button', { class: 'big', onclick: () => { run('savestate ' + q(quick), '빠른 저장 완료'); render(); } },
-      svg('save'), '빠른 저장', h('span', { class: 'sub' }, st[quick] ? ago(st[quick]) : '비어 있음')),
-    h('button', { class: 'big', disabled: !st[quick], onclick: () => { loadState(quick, '빠른 저장'); closeMenu(); } },
-      svg('load'), '빠른 불러오기', h('span', { class: 'sub' }, st[quick] ? ago(st[quick]) : ''))));
+    holdable(h('button', { class: 'big', onclick: () => { run('savestate ' + q(quick), '빠른 저장 완료'); render(); } },
+      svg('save'), '빠른 저장', h('span', { class: 'sub' }, st[quick] ? ago(st[quick]) : '비어 있음')), saveItems),
+    holdable(h('button', { class: 'big', disabled: !st[quick], onclick: () => { loadState(quick, '빠른 저장'); closeMenu(); } },
+      svg('load'), '빠른 불러오기', h('span', { class: 'sub' }, st[quick] ? ago(st[quick]) : '')), loadItems)));
   body.append(h('button', { class: 'btn wide', onclick: () => {
     let n = 1; while (st[g + '_' + n]) n++;
     run('savestate ' + q(g + '_' + n), '저장 ' + n + ' 만들었습니다'); render();
@@ -635,8 +705,9 @@ function renderMedia(body) {
     }
     body.append(h('div', { class: 'card' },
       h('div', { class: 'badge ' + kind }, kind === 'ROM' ? 'CART' : kind),
-      h('button', { class: 'grow plain', onclick: () => { if (slot !== 'hda') openDevice(slot, kind, lab); } },
-        h('div', { class: 'sub' }, lab + ' · 눌러서 바꾸기'), h('div', { class: 'name' }, baseName(path))),
+      holdable(h('button', { class: 'grow plain', onclick: () => { if (slot !== 'hda') openDevice(slot, kind, lab); } },
+        h('div', { class: 'sub' }, lab + ' · 눌러서 바꾸기' + (slot === 'diska' ? ' · 길게 눌러 디스크 세트' : '')), h('div', { class: 'name' }, baseName(path))),
+        () => slot === 'diska' ? diskSetItems() : []),
       btns));
   }
   // Empty devices: one chip row.
@@ -913,7 +984,7 @@ function openHelp() {
   openPage('조작 안내', (body) => {
     body.append(
       block('화면 조이패드', note('세로는 게임 화면 아래, 가로는 양옆에 있습니다. 방향과 A·B는 MSX 조이스틱(1P)과 키보드(방향키, A=스페이스, B=M)에 함께 들어가서 어느 쪽 게임이든 움직입니다.')),
-      block('F1~F5, STOP, ESC, RET', note('조이패드 윗줄에 있습니다. 시작할 때 F1이나 F5를 누르라는 게임이 많습니다.')),
+      block('F1~F5, STOP, ESC, RET', note('조이패드 윗줄에 있습니다. 시작할 때 F1이나 F5를 누르라는 게임이 많습니다. 길게 누르고 옆으로 밀면 F6~F10, CTRL+STOP을 고를 수 있습니다.')),
       block('MSX 키보드', note('조이패드의 "⌨ 키보드"를 누르면 전체 자판이 나옵니다. SHIFT·CTRL·GRAPH·CODE는 한 번 누르면 다음 키까지 눌린 채로 있습니다. "🎮 패드"로 돌아갑니다.')),
       block('라이브러리로', note('메뉴 맨 위 "라이브러리" 버튼. 나가기 전에 자동 저장되고 라이브러리의 "이어하기"로 이어집니다.')),
       block('디스크 여러 장', note('미디어 탭 맨 위 "디스크 세트" 칩으로 한 번에 바꿉니다.')),

@@ -485,6 +485,7 @@ const Pages = (() => {
     ['방금 받은 게임을 하고 싶어요', '라이브러리 맨 위 "파일 열기"를 눌러 Downloads 등에서 파일을 고르면 OmniMSX 폴더로 복사한 뒤 바로 실행합니다. zip도 됩니다.', null],
     ['조이패드와 키보드는 어디 있나요', '게임 화면을 세로로 들면 아래에, 가로면 양옆에 화면 조이패드가 있습니다. 윗줄에 F1~F5·STOP·ESC·RET, "⌨ 키보드"를 누르면 MSX 키보드 전체가 나옵니다. 숨기거나 바꾸려면 ☰ 메뉴 › 입력.', null],
     ['라이브러리로 돌아가려면', '게임 화면 오른쪽 위 "☰ 메뉴"를 누른 뒤 위쪽의 "라이브러리" 버튼을 누르세요. 나가기 전에 자동 저장되고, 다음에 "이어하기"로 이어집니다.', null],
+    ['길게 누르기', '버튼을 잠깐 누르고 있으면 관련 버튼이 바로 옆에 나옵니다. 손을 떼지 말고 그쪽으로 밀어서 떼면 실행되고, 다른 곳에서 떼면 취소됩니다. 게임 목록에서는 시작·이어하기·다른 기종에서 시작, 게임 화면의 ☰는 빠른 저장·불러오기·되감기, F1~F5는 F6~F10, STOP은 CTRL+STOP입니다.', null],
     ['화면을 세로·가로로 바꾸려면', '게임 화면 오른쪽 위 "⟳ 회전"을 누르면 바로 바뀝니다. 휴대폰을 돌리는 대로 따라가게 하려면 설정 › 게임 화면에서 "자동"을 고르세요.', null],
     ['디스크 2번을 넣으라고 해요', '게임 중 ☰ › 미디어 맨 위 "디스크 세트" 칩을 누르면 바로 바뀝니다. 파일 이름이 game-1.dsk, game-2.dsk처럼 이어져 있어야 묶입니다.', null],
     ['저장은 어떻게 하나요', '게임 메뉴 › 게임 탭의 빠른 저장을 쓰세요. 앱을 벗어나거나 메뉴를 열 때도 자동 저장되고, 라이브러리의 "이어하기"로 이어집니다.', null],
@@ -559,6 +560,6 @@ const Pages = (() => {
     function afterImportRedraw() { for (const b of seg.children) b.className = b.textContent === machineLabel(state.machine) ? 'on' : ''; }
   }
 
-  return { machineLabel, profileFor, profileCommands, profileExts, openGame, renderSettings, noteRecent, beforeImport, afterImport, usableReal, redraw };
+  return { machineLabel, recentMachines: () => recent(), profileFor, profileCommands, profileExts, openGame, renderSettings, noteRecent, beforeImport, afterImport, usableReal, redraw };
 })();
 window.Pages = Pages;
