@@ -390,6 +390,8 @@ class OpenMSXPlugin(private val activity: Activity) : Plugin(activity) {
         val p = MainActivity.pendingOpen
         MainActivity.pendingOpen = null
         val o = JSObject()
+        MainActivity.pendingPick?.let { o.put("pick", JSObject().put("path", it.first).put("kind", it.second)) }
+        MainActivity.pendingPick = null
         if (p != null && p.isNotEmpty()) {
             o.put("path", p[0].first); o.put("kind", p[0].second)
             o.put("ask", MainActivity.pendingAsk)

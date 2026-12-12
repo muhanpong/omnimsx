@@ -450,7 +450,8 @@ const Pages = (() => {
     };
     search.oninput = () => { pick.q = search.value; drawList(); };
     body.append(h('label', { class: 'search' }, search),
-      pick.minSlots ? h('div', { class: 'seg' }, h('button', { class: 'on', onclick: () => { pick.minSlots = 0; redraw(); } }, '카트리지 슬롯 ' + pick.minSlots + '개 이상 ✕')) : null,
+      // (DOM append writes a null child as the text "null": spread instead)
+      ...(pick.minSlots ? [h('div', { class: 'seg' }, h('button', { class: 'on', onclick: () => { pick.minSlots = 0; redraw(); } }, '카트리지 슬롯 ' + pick.minSlots + '개 이상 ✕'))] : []),
       chips(GEN, pick.gen, (v) => { pick.gen = v; redraw(); }),
       chips(REGION, pick.region, (v) => { pick.region = v; redraw(); }),
       list);
@@ -462,7 +463,7 @@ const Pages = (() => {
       st = status(m);
       body.append(h('div', { class: 'row' }, '세대', h('span', { class: 'sub' }, m.type.replace('MSXturboR', 'MSX turbo R'))),
         h('div', { class: 'row' }, '지역', h('span', { class: 'sub' }, REGION_NAME[regionOf(m.region)] + (m.region ? ' (' + m.region + ')' : ''))),
-        m.year ? h('div', { class: 'row' }, '출시', h('span', { class: 'sub' }, m.year)) : null,
+        ...(m.year ? [h('div', { class: 'row' }, '출시', h('span', { class: 'sub' }, m.year))] : []),
         h('div', { class: 'row' }, 'openMSX 이름', h('span', { class: 'sub' }, m.id)));
       if (!m.roms.length) body.append(hint('C-BIOS는 openMSX에 들어 있는 무료 BIOS입니다. ROM 없이 바로 켜지지만 BASIC과 디스크 BIOS는 없습니다.'));
       else {
@@ -688,6 +689,6 @@ const Pages = (() => {
     function afterImportRedraw() { for (const b of seg.children) b.className = b.textContent === machineLabel(state.machine) ? 'on' : ''; }
   }
 
-  return { openReceived, askKeep, replaceTop, machineLabel, recentMachines: () => recent(), profileFor, profileCommands, profileExts, openGame, renderSettings, noteRecent, beforeImport, afterImport, usableReal, redraw };
+  return { openReceived, askKeep, replaceTop, openPicker, saveProfile, machineLabel, recentMachines: () => recent(), profileFor, profileCommands, profileExts, openGame, renderSettings, noteRecent, beforeImport, afterImport, usableReal, redraw };
 })();
 window.Pages = Pages;
