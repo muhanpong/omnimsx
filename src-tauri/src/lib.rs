@@ -17,6 +17,9 @@ pub struct LaunchArgs {
     pub machine: String,
     pub cart: Option<String>,
     pub disk: Option<String>,
+    /// Tape image (openMSX `-cassetteplayer`), started automatically.
+    #[serde(default)]
+    pub tape: Option<String>,
     /// Tcl commands run at start-up (openMSX `-command`), e.g. settings
     /// chosen in the launcher. Applied before the machine powers on.
     #[serde(default)]

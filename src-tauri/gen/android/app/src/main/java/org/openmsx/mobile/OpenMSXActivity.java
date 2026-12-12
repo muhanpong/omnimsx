@@ -661,6 +661,7 @@ public class OpenMSXActivity extends SDLActivity {
     String gameBase() {
         String f = getIntent().getStringExtra("cart");
         if (f == null || f.isEmpty()) f = getIntent().getStringExtra("disk");
+        if (f == null || f.isEmpty()) f = getIntent().getStringExtra("tape");
         if (f == null || f.isEmpty()) f = getIntent().getStringExtra("machine");
         return baseOf(f);
     }
@@ -803,6 +804,12 @@ public class OpenMSXActivity extends SDLActivity {
         }
         String disk = workCopy(resolve(getIntent().getStringExtra("disk")));
         if (disk != null) { args.add("-diska"); args.add(disk); }
+        String tape = resolve(getIntent().getStringExtra("tape"));
+        if (tape != null) {
+            // Loads by itself (openMSX types RUN"CAS:"/BLOAD/CLOAD for it).
+            args.add("-command"); args.add("catch {set autoruncassettes on}");
+            args.add("-cassetteplayer"); args.add(tape);
+        }
         String[] commands = getIntent().getStringArrayExtra("commands");
         if (commands != null) for (String c : commands) { args.add("-command"); args.add(c); }
         return args.toArray(new String[0]);

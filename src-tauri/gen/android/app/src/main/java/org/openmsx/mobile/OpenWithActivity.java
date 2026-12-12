@@ -130,7 +130,7 @@ public class OpenWithActivity extends Activity {
                     .putExtra("openList", rels.toArray(new String[0])).putExtra("openKinds", kinds.toArray(new String[0]))
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         }
-        if ("ROM".equals(kind) || "DSK".equals(kind) || "TXT".equals(kind)) {
+        if ("ROM".equals(kind) || "DSK".equals(kind) || "CAS".equals(kind) || "TXT".equals(kind)) {
             // Start it from the library, the same way a tap there does: default
             // machine, the game's own settings, and a disk drive added when the
             // machine has none (a DSK on plain C-BIOS used to fail). A text file
@@ -144,7 +144,6 @@ public class OpenWithActivity extends Activity {
         String stem = name.contains(".") ? name.substring(0, name.lastIndexOf('.')) : name;
         if ("OMS".equals(kind)) game.putExtra("loadstate", stem);       // swaps in the saved machine
         else if ("OMR".equals(kind)) game.putExtra("replay", stem);
-        else game.putExtra("commands", new String[] { "cassetteplayer insert {" + local.getAbsolutePath() + "}" });
         game.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
         return game;
     }

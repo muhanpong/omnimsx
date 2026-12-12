@@ -42,6 +42,7 @@ class LaunchArgs {
     lateinit var machine: String
     var cart: String? = null
     var disk: String? = null
+    var tape: String? = null
     var commands: Array<String>? = null
     var exts: Array<String>? = null
     var resume: Boolean = false
@@ -79,6 +80,7 @@ class OpenMSXPlugin(private val activity: Activity) : Plugin(activity) {
                 putExtra("machine", args.machine)
                 args.cart?.let { putExtra("cart", it) }
                 args.disk?.let { putExtra("disk", it) }
+                args.tape?.let { putExtra("tape", it) }
                 args.commands?.let { putExtra("commands", it) }
                 args.exts?.let { putExtra("exts", it) }
                 putExtra("resume", args.resume)

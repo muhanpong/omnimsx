@@ -61,6 +61,17 @@ async function launch(entry, resume, machineOnce) {
   if (window.Pages) Pages.noteRecent(machine);
   if (entry && entry.kind === 'ROM') args.cart = entry.path;
   if (entry && entry.kind === 'DSK') args.disk = entry.path;
+  if (entry && entry.kind === 'CAS') {
+    // C-BIOS has no BASIC, so tapes need a real machine: the first one the
+    // system ROMs allow, else the BIOS import page.
+    if (/^C-BIOS/i.test(args.machine) && window.Pages) {
+      const real = await Pages.usableReal();
+      if (!real.length) { openBios(); $('biosLead').textContent = '테이프 게임은 BASIC이 있는 실기 BIOS가 필요합니다. 가진 MSX 시스템 ROM을 가져오면 ' + entry.name + '을(를) 시작할 수 있습니다.'; return; }
+      args.machine = real[0].id;
+      args.exts = await Pages.profileExts(prof, entry, args.machine);
+    }
+    args.tape = entry.path;
+  }
   state.last = { name: entry ? entry.name : 'C-BIOS 부팅', entry: entry || null, machine };
   localStorage.setItem('last', JSON.stringify(state.last));
   renderResume();
