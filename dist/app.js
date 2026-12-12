@@ -162,7 +162,7 @@ async function importBios(cmd) {
     if (res.cancelled) { r.hidden = true; return; }
     r.textContent = res.count
       ? `${res.count}개 파일을 share/systemroms에 넣었습니다.`
-      : '가져올 파일을 찾지 못했습니다. ROM 파일이나 zip을 골라 주세요 (4MB 이하).';
+      : '가져올 파일을 찾지 못했습니다. ROM 파일이나 zip을 골라 주세요 (16MB 이하).';
     if (res.count) localStorage.removeItem('biosSkipped');
     const st = await invoke('storage_status'); state.storage = st;
     $('biosState').textContent = st.needsBios ? '비어 있음 ›' : '›';

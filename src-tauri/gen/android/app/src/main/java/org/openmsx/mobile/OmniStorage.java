@@ -18,7 +18,9 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
@@ -54,8 +56,8 @@ public final class OmniStorage {
     /** Written back when it stops (share/software: changed disk images). */
     public static final String[] UP = { "persistent", "savestates", "screenshots", "replays", "share/software" };
 
-    /** Largest file a system ROM import takes (bigger ones are no BIOS). */
-    private static final long MAX_ROM = 4L << 20;
+    /** Largest file a system ROM import takes (Carnivore2 firmware is 8 MB). */
+    private static final long MAX_ROM = 16L << 20;
 
     private OmniStorage() {}
 
@@ -289,8 +291,9 @@ public final class OmniStorage {
         Uri t = tree(c);
         String dst = dirId(r, t, rel, true);
         if (dst == null) return 0;
+        Map<String, String> have = names(r, t, dst);
         int n = 0;
-        for (Uri src : sources) n += importOne(r, t, dst, src, nameOf(r, src));
+        for (Uri src : sources) n += importOne(r, t, dst, have, src, nameOf(r, src));
         return n;
     }
 
@@ -301,22 +304,29 @@ public final class OmniStorage {
         Uri t = tree(c);
         String dst = dirId(r, t, rel, true);
         if (dst == null) return 0;
-        return importTree(r, srcTree, DocumentsContract.getTreeDocumentId(srcTree), t, dst, 0);
+        return importTree(r, srcTree, DocumentsContract.getTreeDocumentId(srcTree), t, dst, names(r, t, dst), 0);
     }
 
-    private static int importTree(ContentResolver r, Uri srcTree, String srcId, Uri t, String dst, int depth) {
+    /** File name -> document id of folder 'dst', listed once per import. */
+    private static Map<String, String> names(ContentResolver r, Uri t, String dst) {
+        Map<String, String> m = new HashMap<>();
+        for (Entry e : children(r, t, dst)) if (!e.isDir()) m.put(e.name, e.id);
+        return m;
+    }
+
+    private static int importTree(ContentResolver r, Uri srcTree, String srcId, Uri t, String dst, Map<String, String> have, int depth) {
         int n = 0;
         for (Entry e : children(r, srcTree, srcId)) {
             if (e.isDir()) {
-                if (depth < 4) n += importTree(r, srcTree, e.id, t, dst, depth + 1);
+                if (depth < 4) n += importTree(r, srcTree, e.id, t, dst, have, depth + 1);
             } else {
-                n += importOne(r, t, dst, DocumentsContract.buildDocumentUriUsingTree(srcTree, e.id), e.name);
+                n += importOne(r, t, dst, have, DocumentsContract.buildDocumentUriUsingTree(srcTree, e.id), e.name);
             }
         }
         return n;
     }
 
-    private static int importOne(ContentResolver r, Uri t, String dst, Uri src, String name) {
+    private static int importOne(ContentResolver r, Uri t, String dst, Map<String, String> have, Uri src, String name) {
         if (name == null) name = "rom.bin";
         try (InputStream in = r.openInputStream(src)) {
             if (in == null) return 0;
@@ -327,12 +337,12 @@ public final class OmniStorage {
                         if (ze.isDirectory()) continue;
                         String base = ze.getName().substring(ze.getName().lastIndexOf('/') + 1);
                         if (base.isEmpty() || base.startsWith(".")) continue;
-                        if (writeNew(r, t, dst, base, zip)) n++;
+                        if (writeNew(r, t, dst, have, base, zip)) n++;
                     }
                 }
                 return n;
             }
-            return writeNew(r, t, dst, name, in) ? 1 : 0;
+            return writeNew(r, t, dst, have, name, in) ? 1 : 0;
         } catch (Exception ex) {
             Log.w(TAG, "import " + name, ex);
             return 0;
@@ -340,14 +350,15 @@ public final class OmniStorage {
     }
 
     /** Writes 'in' as a new file (an existing name is replaced); skips big files. */
-    private static boolean writeNew(ContentResolver r, Uri t, String dst, String name, InputStream in) throws IOException {
+    private static boolean writeNew(ContentResolver r, Uri t, String dst, Map<String, String> have, String name, InputStream in) throws IOException {
         byte[] data = readLimited(in, MAX_ROM);
         if (data == null || data.length == 0) return false;
-        Entry old = child(children(r, t, dst), name);
-        Uri out = old != null ? DocumentsContract.buildDocumentUriUsingTree(t, old.id)
+        String oldId = have.get(name);
+        Uri out = oldId != null ? DocumentsContract.buildDocumentUriUsingTree(t, oldId)
                 : DocumentsContract.createDocument(r, DocumentsContract.buildDocumentUriUsingTree(t, dst),
                         "application/octet-stream", name);
         if (out == null) return false;
+        if (oldId == null) have.put(name, DocumentsContract.getDocumentId(out));
         try (OutputStream os = r.openOutputStream(out, "wt")) {
             os.write(data);
         }
