@@ -277,17 +277,6 @@ async function openPending() {
   if (!invoke) return;
   let p = null;
   try { p = await invoke('pending_open'); } catch (e) { return; }
-  if (p && p.pick && invoke) {
-    // 기종 바꾸기 from the game menu: pick, remember it for this game, start.
-    if (!window.Pages && document.readyState !== 'complete') await new Promise((r) => window.addEventListener('load', r, { once: true }));
-    const e = p.pick.path ? (state.roms.find((r) => r.path === p.pick.path) || { name: p.pick.path.split('/').pop(), path: p.pick.path, kind: p.pick.kind || 'ROM', size: 0 }) : null;
-    const prof = Pages.profileFor(e);
-    Pages.openPicker('기종 바꾸기' + (e ? ' · ' + titleOf(e.name) : ''), prof.machine || state.machine, (id) => {
-      const np = Pages.profileFor(e); np.machine = id === state.machine ? null : id; Pages.saveProfile(e, np); Pages.noteRecent(id);
-      launch(e);
-    });
-    return;
-  }
   if (!p || !p.path) return;
   // pages.js loads after this file: wait for it before asking or listing.
   if (!window.Pages && document.readyState !== 'complete') await new Promise((r) => window.addEventListener('load', r, { once: true }));

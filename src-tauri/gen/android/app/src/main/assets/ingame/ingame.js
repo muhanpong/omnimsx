@@ -633,11 +633,6 @@ function renderGame(body) {
     if (v === 'reset') { backupThen(() => run('reset')); status('리셋했습니다'); closeMenu(); }
     else { backupThen(() => { tcl('set power off'); tcl('set power on'); }); status('전원을 껐다 켰습니다'); closeMenu(); }
   }, 'wide'));
-  if (bridge.switchMachine) {
-    body.append(navRow('기종 바꾸기', tclOk('machine_info config_name', '') + ' · 저장 후 새 기종으로 다시 시작', () => {
-      status('저장하고 기종 고르기로 갑니다…'); bridge.switchMachine();
-    }));
-  }
   if (s.firmwareswitch !== undefined) {
     body.append(h('div', { class: 'row' }, h('div', { class: 'grow' }, '펌웨어 스위치', h('div', { class: 'sub' }, '전원을 껐다 켜면 적용')),
       toggle(isOn(s.firmwareswitch), (v) => run('set firmwareswitch ' + (v ? 'on' : 'off')))));
