@@ -39,6 +39,12 @@ pub struct RomEntry {
     pub path: String,
     pub kind: String,
     pub size: u64,
+    /// Android: a file left outside the library (only a link is kept).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub outside: bool,
+    /// ... whose original can no longer be opened.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub missing: bool,
 }
 
 #[derive(Deserialize)]
@@ -112,6 +118,8 @@ fn add_media(dir: &std::path::Path, depth: u32, out: &mut Vec<RomEntry>) {
             path: entry.path().to_string_lossy().into_owned(),
             kind: kind.into(),
             size: meta.len(),
+            outside: false,
+            missing: false,
         });
     }
 }
@@ -358,6 +366,23 @@ async fn system_bars(
     }
 }
 
+/// An outside file whose original is gone: action "repick" (pick it again) or "forget".
+#[tauri::command]
+async fn outside_file(app: tauri::AppHandle, path: String, action: String) -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "android")]
+    {
+        native(&app)
+            .0
+            .run_mobile_plugin("outsideFile", serde_json::json!({ "path": path, "action": action }))
+            .map_err(|e| e.to_string())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (&app, &path, &action);
+        Ok(serde_json::json!({ "done": false }))
+    }
+}
+
 /// Files opened from other apps: mode ask | keep | once (None reads it);
 /// keep = played-once paths to move into the library now.
 #[tauri::command]
@@ -486,6 +511,7 @@ pub fn run() {
             open_file,
             orientation,
             received_files,
+            outside_file,
             system_bars,
             pending_open,
             auto_thumb,

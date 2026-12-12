@@ -170,8 +170,10 @@ function renderList() {
     const pm = window.Pages ? Pages.profileFor(r).machine : null;
     s.textContent = [machineName(pm || state.machine), r.disks && r.disks.length > 1 ? '디스크 ' + r.disks.length + '장' : '', agoText(r.played)]
       .filter(Boolean).join(' · ');
+    if (r.outside) s.textContent = r.missing ? '원본을 찾을 수 없음 · 눌러서 다시 고르기' : '바깥 파일 · ' + s.textContent;
+    if (r.missing) s.classList.add('bad');
     g.append(n, s); b.append(th, g);
-    b.onclick = () => launch(r);
+    b.onclick = () => (r.missing ? repickOutside(r) : launch(r));
     const more = document.createElement('button');
     more.className = 'more'; more.setAttribute('aria-label', r.title + ' 게임 설정');
     more.append(omniIcon('more'));
@@ -180,6 +182,12 @@ function renderList() {
     li.className = 'itemrow';
     li.append(b, more); ul.appendChild(li);
   }
+}
+
+// An outside file (link only) whose original is gone: pick it again.
+async function repickOutside(r) {
+  try { const res = await invoke('outside_file', { path: r.path, action: 'repick' }); if (res && res.done) await refresh(); }
+  catch (e) { toast('다시 고르지 못했습니다: ' + e); }
 }
 
 // First run / empty library: what this is and the two ways to start.
@@ -216,6 +224,10 @@ function gameHoldItems(r) {
   const recent = window.Pages ? Pages.recentMachines().filter((m) => m !== pm).slice(0, 2) : [];
   for (const m of recent) l.push({ label: machineName(m) + '에서 시작', run: () => launch(r, false, m) });
   if (window.Pages) l.push({ label: '게임 설정', run: () => Pages.openGame(r) });
+  if (r.outside) {
+    l.push({ label: '라이브러리에 보관', run: async () => { try { await invoke('received_files', { keep: [r.path], kinds: [r.kind] }); await refresh(); } catch (e) { toast('보관하지 못했습니다: ' + e); } } });
+    l.push({ label: '목록에서 빼기', run: async () => { try { await invoke('outside_file', { path: r.path, action: 'forget' }); await refresh(); } catch (e) { /* ignore */ } } });
+  }
   return l;
 }
 
@@ -454,7 +466,7 @@ async function renderBars(change) {
   }
 }
 
-const OPEN_WITH = [['ask', '매번 묻기'], ['keep', '라이브러리에 보관'], ['once', '이번만 쓰기']];
+const OPEN_WITH = [['ask', '매번 묻기'], ['keep', '라이브러리에 보관'], ['once', '바깥에 두기 (링크만)']];
 async function renderOpenWith() {
   const box = $('openWith'); box.textContent = '';
   let cur = 'ask';

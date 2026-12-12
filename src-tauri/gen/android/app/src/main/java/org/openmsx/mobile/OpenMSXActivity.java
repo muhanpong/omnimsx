@@ -308,6 +308,15 @@ public class OpenMSXActivity extends SDLActivity {
         super.onNewIntent(i); // keep getIntent(): it names this run's game
         String incoming = i.getStringExtra("incoming");
         if (incoming == null || menuView == null) return;
+        // Links to outside files: open them here, so openMSX gets a path.
+        try {
+            org.json.JSONArray a = new org.json.JSONArray(incoming);
+            for (int n = 0; n < a.length(); n++) {
+                org.json.JSONObject o = a.getJSONObject(n);
+                if (Received.isRef(o.optString("path"))) { String r = Received.openForGame(this, o.optString("path")); if (r != null) o.put("path", r); }
+            }
+            incoming = a.toString();
+        } catch (Exception e) { Log.w(TAG, "incoming", e); }
         if (!menuOpen) setMenuOpen(true);
         final String js = "window.onIncoming && onIncoming(" + org.json.JSONObject.quote(incoming) + ")";
         pauseIo.execute(() -> runOnUiThread(() -> menuView.evaluateJavascript(js, null)));
@@ -315,8 +324,9 @@ public class OpenMSXActivity extends SDLActivity {
 
     /** Leave this game for another one: save, then the library starts it. */
     void switchTo(String rel, String kind) {
-        leaveTo(new android.content.Intent(this, MainActivity.class).putExtra("openRel", rel).putExtra("openKind", kind)
-                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP));
+        leaveTo(Received.grantInto(this, new android.content.Intent(this, MainActivity.class).putExtra("openRel", rel).putExtra("openKind", kind)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                java.util.Collections.singletonList(rel)));
     }
 
     private boolean leaving;
@@ -544,7 +554,7 @@ public class OpenMSXActivity extends SDLActivity {
                 File home = new File(getFilesDir(), "home");
                 for (int i = 0; i < r.length(); i++) {
                     String rel = r.getString(i);
-                    out.put("keep".equals(mode) ? Received.keep(home, rel, k.optString(i, kindOf(rel))) : rel);
+                    out.put("keep".equals(mode) ? Received.keep(OpenMSXActivity.this, home, rel, k.optString(i, kindOf(rel))) : rel);
                 }
                 if ("keep".equals(mode) && OmniStorage.hasAccess(OpenMSXActivity.this)) {
                     new Thread(() -> OmniStorage.syncUp(OpenMSXActivity.this, new File(home, "share/software"), "share/software"), "omnimsx-keep").start();
@@ -552,13 +562,17 @@ public class OpenMSXActivity extends SDLActivity {
             } catch (Exception e) { Log.w(TAG, "keep received", e); }
             return out.toString();
         }
+        /** Absolute path of a path relative to the user folder (mirror). */
+        @JavascriptInterface
+        public String homePath(String rel) { return new File(new File(getFilesDir(), "home"), rel).getAbsolutePath(); }
         /** First 4 kB of a received text file, for the preview. */
         @JavascriptInterface
         public String readText(String path) {
             File f = new File(path);
             File home = new File(getFilesDir(), "home");
             try {
-                if (!f.getCanonicalPath().startsWith(home.getCanonicalPath() + "/")) return "";
+                boolean link = f.getAbsolutePath().startsWith(new File(getCacheDir(), "refs").getAbsolutePath() + "/");
+                if (!link && !f.getCanonicalPath().startsWith(home.getCanonicalPath() + "/")) return "";
                 byte[] b = new byte[4096];
                 int n;
                 try (java.io.FileInputStream in = new java.io.FileInputStream(f)) { n = Math.max(0, in.read(b)); }
@@ -682,6 +696,12 @@ public class OpenMSXActivity extends SDLActivity {
     /** A launcher path: relative ones are inside the user folder mirror. */
     private String resolve(String p) {
         if (p == null || p.isEmpty()) return null;
+        // A file left outside the library: openMSX reads the original via a link.
+        if (Received.isRef(p)) {
+            String r = Received.openForGame(this, p);
+            if (r == null) Log.w(TAG, "outside file not reachable: " + p);
+            return r;
+        }
         return p.startsWith("/") ? p : new File(home(), p).getAbsolutePath();
     }
 

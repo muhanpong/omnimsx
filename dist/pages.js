@@ -578,15 +578,16 @@ const Pages = (() => {
     box.append(h('div', { class: 'row' }, h('span', { class: 'sub' }, title), b), more);
     return box;
   }
-  // Files from another app, played once so far (home/received/): keep them
-  // in the library (share/software/roms, disks, tapes) or just play them.
-  // Asked once; "다음부터 묻지 않기" saves the answer (설정 › 다른 앱에서 연 파일).
+  // Files from another app, not in the library yet (only a link is kept):
+  // keep them in the library (share/software/roms, disks, tapes; the
+  // recommended choice) or play them from where they are. Ticking "앞으로
+  // 항상 라이브러리에 보관" stops the question (설정 › 다른 앱에서 연 파일).
   function askKeep(list, done) {
-    let remember = true;
+    let always = false;
     const decide = async (keep) => {
       let out = list;
       try {
-        if (remember) await invoke('received_files', { mode: keep ? 'keep' : 'once' });
+        if (keep && always) await invoke('received_files', { mode: 'keep' });
         if (keep) {
           const r = await invoke('received_files', { keep: list.map((e) => e.path), kinds: list.map((e) => e.kind) });
           out = list.map((e, i) => ({ ...e, path: (r.paths && r.paths[i]) || e.path }));
@@ -595,25 +596,25 @@ const Pages = (() => {
       done(out, keep);
     };
     push('받은 파일', (body) => {
-      body.append(hint('다른 앱에서 연 파일입니다. 라이브러리에 보관할까요?'));
+      body.append(hint('다른 앱에서 연 파일입니다. 라이브러리에 보관하면 원본이 지워져도 계속 할 수 있습니다.'));
       for (const e of list.slice(0, 6)) {
         body.append(h('div', { class: 'row' }, h('div', { class: 'thumb ' + e.kind }, e.kind), h('div', { class: 'grow' }, h('div', { class: 'name' }, e.name))));
       }
       if (list.length > 6) body.append(hint('외 ' + (list.length - 6) + '개'));
-      const sw = h('button', { class: 'switch' + (remember ? ' on' : ''), role: 'switch', 'aria-checked': String(remember), 'aria-label': '다음부터 묻지 않기',
-        onclick: () => { remember = !remember; sw.className = 'switch' + (remember ? ' on' : ''); sw.setAttribute('aria-checked', String(remember)); } });
       const one = list.length === 1;
+      const box = h('input', { type: 'checkbox', id: 'alwaysKeep' });
+      box.onchange = () => { always = box.checked; };
       body.append(h('div', { class: 'stack' },
-        h('button', { class: 'primary', onclick: () => decide(true) }, one ? '라이브러리에 보관하고 시작' : '라이브러리에 보관'),
-        h('button', { class: 'ghost wide', onclick: () => decide(false) }, one ? '이번만 시작' : '이번만 쓰기')),
-        h('div', { class: 'row' }, '다음부터 묻지 않기', sw),
-        hint('보관하면 OmniMSX/share/software 아래 roms·disks·tapes 폴더에 종류별로 들어가 라이브러리에 나옵니다. 이번만 쓰면 앱 안에만 잠깐 두고 며칠 뒤 지웁니다. 설정 › 다른 앱에서 연 파일에서 바꿀 수 있습니다.'));
+        h('button', { class: 'primary', onclick: () => decide(true) }, one ? '라이브러리에 보관하고 시작 (추천)' : '라이브러리에 보관 (추천)'),
+        h('label', { class: 'row check', for: 'alwaysKeep' }, box, h('span', { class: 'grow' }, '앞으로 항상 라이브러리에 보관 (묻지 않기)')),
+        h('button', { class: 'ghost wide', onclick: () => decide(false) }, one ? '보관하지 않고 시작' : '보관하지 않고 쓰기')),
+        hint('보관하면 OmniMSX/share/software 아래 roms·disks·tapes 폴더에 종류별로 복사됩니다. 보관하지 않으면 복사하지 않고 원래 파일을 가리키는 링크만 남겨 라이브러리에 "바깥 파일"로 보여 줍니다. 원본이 지워지면 다시 고르거나 목록에서 뺄 수 있습니다.'));
     });
   }
 
   function openReceived(list, kept, replace) {
     (replace ? replaceTop : push)('받은 파일 ' + list.length + '개', (body) => {
-      body.append(h('p', { class: 'hint' }, kept === false ? '이번만 쓰는 파일입니다. 시작할 것을 고르세요.' : 'zip 안의 파일을 라이브러리에 풀어 두었습니다. 시작할 것을 고르세요.'));
+      body.append(h('p', { class: 'hint' }, kept === false ? '원래 파일을 그대로 씁니다. 시작할 것을 고르세요.' : 'zip 안의 파일을 라이브러리에 풀어 두었습니다. 시작할 것을 고르세요.'));
       const sets = new Map();
       for (const e of list) {
         const k = e.kind === 'DSK' ? 'DSK:' + setStem(e.name) : e.path;

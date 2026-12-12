@@ -856,27 +856,29 @@ window.onIncoming = (json) => {
     const slots = tclList(tclOk('mobileui::media')).map(tclList);
     const slot = (n) => slots.find(([sl]) => sl === n);
     const disk = slot('diska');
-    // Played once so far and no saved choice: keep them in the library?
+    // Not in the library yet (only a link to the original): keep them?
+    // Keeping is the recommended choice; the box makes it the rule.
     const asking = list.filter((f) => f.ask);
     if (asking.length && bridge.keepReceived) {
-      if (ui.keepRemember === undefined) ui.keepRemember = true;
       const decide = (mode) => {
         let paths = [];
-        try { paths = JSON.parse(bridge.keepReceived(JSON.stringify(asking.map((f) => f.rel)), JSON.stringify(asking.map((f) => f.kind)), mode, ui.keepRemember)); } catch (e) { paths = []; }
+        try { paths = JSON.parse(bridge.keepReceived(JSON.stringify(asking.map((f) => f.rel)), JSON.stringify(asking.map((f) => f.kind)), mode, mode === 'keep' && !!ui.keepAlways)); } catch (e) { paths = []; }
         asking.forEach((f, i) => {
           const nr = paths[i];
-          if (nr && nr !== f.rel) { f.path = f.path.slice(0, f.path.length - f.rel.length) + nr; f.rel = nr; }
+          if (nr && nr !== f.rel) { f.path = bridge.homePath ? bridge.homePath(nr) : f.path; f.rel = nr; }
           f.ask = false;
         });
-        status(mode === 'keep' ? '라이브러리에 보관했습니다' : '이번만 씁니다');
+        status(mode === 'keep' ? '라이브러리에 보관했습니다' : '원래 파일을 그대로 씁니다');
         render();
       };
       body.append(h('div', { class: 'card' }, h('div', { class: 'grow' }, h('div', { class: 'name' }, '라이브러리에 보관할까요?'),
-        h('div', { class: 'sub' }, '보관하면 OmniMSX/share/software 아래 roms·disks·tapes에 종류별로 들어갑니다.'))));
-      body.append(h('div', { class: 'seg' },
-        h('button', { class: 'btn', onclick: () => decide('keep') }, '라이브러리에 보관'),
-        h('button', { class: 'btn', onclick: () => decide('once') }, '이번만 쓰기')),
-        h('div', { class: 'row' }, '다음부터 묻지 않기', toggle(ui.keepRemember, (on) => { ui.keepRemember = on; })));
+        h('div', { class: 'sub' }, '보관하면 OmniMSX/share/software 아래 roms·disks·tapes에 복사됩니다. 보관하지 않으면 원래 파일을 가리키는 링크만 남깁니다.'))));
+      const box = h('input', { type: 'checkbox' });
+      box.checked = !!ui.keepAlways;
+      box.onchange = () => { ui.keepAlways = box.checked; };
+      body.append(h('button', { class: 'btn wide primary', onclick: () => decide('keep') }, '라이브러리에 보관 (추천)'),
+        h('label', { class: 'row check' }, box, h('span', { class: 'grow' }, '앞으로 항상 라이브러리에 보관 (묻지 않기)')),
+        h('button', { class: 'btn wide', onclick: () => decide('once') }, '보관하지 않고 쓰기'));
     }
     for (const f of list) {
       const card = h('div', { class: 'card' }, badge(f.kind === 'ROM' || f.kind === 'DSK' || f.kind === 'CAS' ? f.kind : 'EXT'),
