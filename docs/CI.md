@@ -32,7 +32,12 @@ and by hand (Actions → Android → Run workflow).
 ## Notes
 
 - No system ROMs are used in CI; only C-BIOS from openMSX's share/.
-- Each runner signs with its own debug key, so an APK from CI can't be
-  installed over one built elsewhere (uninstall first).
+- Signing: with the repo secret `OMNIMSX_DEBUG_KEYSTORE` (base64 of the
+  shared OmniMSX debug keystore) CI signs with the same key as local builds,
+  so its APKs install over them. Without it each runner uses a throwaway
+  debug key (uninstall first). Never commit the keystore.
+- CI APKs are smaller than local ones (~49 MB vs ~90 MB) with the same
+  contents: Gradle's incremental packaging leaves the old copy of a
+  replaced native library as dead space in a local APK; CI builds clean.
 - openMSX's own messages (stdout/stderr) go to logcat with the tag
   `openMSX-out` (`NativeLog.java`), on phones as well as in CI.

@@ -149,6 +149,18 @@ jobs:
       - id: npm
         run: npm ci 2>&1 | tee "$RUNNER_TEMP/logs/npm.log"
 
+      # Shared debug key (secret OMNIMSX_DEBUG_KEYSTORE = base64 of the
+      # keystore), so CI APKs install over hand-built ones. Without the
+      # secret the runner's own throwaway debug key is used.
+      - name: Use shared debug key
+        env:
+          KEYSTORE_B64: ${{ secrets.OMNIMSX_DEBUG_KEYSTORE }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then echo "::notice title=Signing::no OMNIMSX_DEBUG_KEYSTORE secret, runner debug key used"; exit 0; fi
+          mkdir -p ~/.android
+          echo "$KEYSTORE_B64" | base64 -d > ~/.android/debug.keystore
+          echo "::notice title=Signing::shared OmniMSX debug key"
+
       - name: Build APK
         id: apkbuild
         run: npx tauri android build --apk --target aarch64 --debug 2>&1 | tee "$RUNNER_TEMP/logs/apk.log"
