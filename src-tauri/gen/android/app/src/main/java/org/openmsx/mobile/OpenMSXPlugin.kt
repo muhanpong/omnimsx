@@ -21,6 +21,11 @@ class PerfArgs {
 }
 
 @InvokeArg
+class OrientationArgs {
+    var mode: String? = null
+}
+
+@InvokeArg
 class LaunchArgs {
     lateinit var machine: String
     var cart: String? = null
@@ -210,6 +215,49 @@ class OpenMSXPlugin(private val activity: Activity) : Plugin(activity) {
             }
             invoke.resolve(JSObject().put("items", items))
         }
+    }
+
+    /**
+     * "파일 열기": pick any file (Downloads, a drive, ...) and copy it into
+     * share/software (a zip is unpacked). The launcher then finds the new
+     * entry in the library and starts it.
+     */
+    @Command
+    fun openFile(invoke: Invoke) {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+        }
+        startActivityForResult(invoke, intent, "filePicked")
+    }
+
+    @ActivityCallback
+    fun filePicked(invoke: Invoke, result: ActivityResult) {
+        val uri = result.data?.data
+        if (result.resultCode != Activity.RESULT_OK || uri == null) {
+            invoke.resolve(JSObject().put("count", 0).put("cancelled", true))
+            return
+        }
+        bg(invoke) {
+            val n = OmniStorage.importFiles(activity, listOf(uri), "share/software")
+            invoke.resolve(JSObject().put("count", n))
+        }
+    }
+
+    /**
+     * Game screen rotation: "auto" | "landscape" | "portrait". Stored in a
+     * small file both processes read fresh (filesDir/ui/orientation).
+     */
+    @Command
+    fun orientation(invoke: Invoke) {
+        val args = invoke.parseArgs(OrientationArgs::class.java)
+        val f = File(activity.filesDir, "ui/orientation")
+        val mode = args.mode
+        if (mode == "auto" || mode == "landscape" || mode == "portrait") {
+            f.parentFile?.mkdirs(); f.writeText(mode)
+        }
+        val cur = if (f.exists()) f.readText().trim() else "auto"
+        invoke.resolve(JSObject().put("mode", cur))
     }
 
     /** Pick system ROM files (zip too) and copy them into share/systemroms. */

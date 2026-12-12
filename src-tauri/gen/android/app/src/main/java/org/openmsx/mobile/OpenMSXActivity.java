@@ -66,6 +66,8 @@ public class OpenMSXActivity extends SDLActivity {
     private OpenMSXControl control;
     private WebView menuView;
     private TextView menuButton;
+    private TextView rotateButton;
+    private GameControls controls;
     private View menuDot;
     private boolean menuOpen;
     private boolean resumed;
@@ -91,7 +93,14 @@ public class OpenMSXActivity extends SDLActivity {
             try { WebView.setDataDirectorySuffix("game"); } catch (IllegalStateException ignored) { }
         }
         super.onCreate(savedInstanceState);
-        if (mLayout != null) addMenuViews();
+        if (mLayout != null) {
+            controls = new GameControls(this, mLayout, control);
+            addMenuViews();
+            mLayout.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+                if (controls != null) v.post(() -> controls.layout(r - l, b - t, false));
+            });
+        }
+        applyOrientation();
         perf = new PerfMonitor(this, control, gameBase(), this::setMenuDot);
         perf.start();
         if (getIntent().getBooleanExtra("resume", false)) {
@@ -122,6 +131,65 @@ public class OpenMSXActivity extends SDLActivity {
         });
     }
 
+    // ---------- rotation: auto / landscape / portrait (filesDir/ui/orientation) ----------
+    private String orientationMode() {
+        try {
+            File f = new File(getFilesDir(), "ui/orientation");
+            if (f.exists()) {
+                String m = new String(java.nio.file.Files.readAllBytes(f.toPath()), java.nio.charset.StandardCharsets.UTF_8).trim();
+                if (m.equals("landscape") || m.equals("portrait")) return m;
+            }
+        } catch (Exception ignored) { }
+        return "auto";
+    }
+    private void setOrientationMode(String m) {
+        try {
+            File f = new File(getFilesDir(), "ui/orientation");
+            f.getParentFile().mkdirs();
+            java.nio.file.Files.write(f.toPath(), m.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        } catch (Exception ignored) { }
+        applyOrientation();
+    }
+    private void applyOrientation() {
+        String m = orientationMode();
+        setRequestedOrientation(m.equals("landscape") ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                : m.equals("portrait") ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_USER);
+    }
+    /** SDL would lock the screen to the window's shape (landscape); follow the app setting instead. */
+    @Override
+    public void setOrientationBis(int w, int h, boolean resizable, String hint) {
+        runOnUiThread(this::applyOrientation);
+    }
+    /** The 회전 button: switch to the other orientation and keep it. */
+    private void rotate() {
+        boolean portraitNow = getResources().getConfiguration().orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT;
+        setOrientationMode(portraitNow ? "landscape" : "portrait");
+    }
+
+    /** Back to the launcher (the library); the game is auto-saved in onPause. */
+    private void goHome() {
+        startActivity(new android.content.Intent(this, MainActivity.class)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT));
+        finish();
+    }
+
+    private TextView pill(String text, String desc) {
+        TextView b = new TextView(this);
+        b.setText(text);
+        b.setTextColor(0xFFFFB020);
+        b.setTextSize(14);
+        b.setGravity(Gravity.CENTER);
+        b.setPadding(dp(12), 0, dp(12), 0);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(20));
+        bg.setColor(0xA0000000);
+        bg.setStroke(dp(1), 0x60FFB020);
+        b.setBackground(bg);
+        b.setContentDescription(desc);
+        return b;
+    }
+
     private int dp(float v) {
         return Math.round(v * getResources().getDisplayMetrics().density);
     }
@@ -141,23 +209,24 @@ public class OpenMSXActivity extends SDLActivity {
         mLayout.addView(menuView, new RelativeLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        menuButton = new TextView(this);
-        menuButton.setText("\u2630");
-        menuButton.setTextColor(0xFFFFB020);
-        menuButton.setTextSize(20);
-        menuButton.setGravity(Gravity.CENTER);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setShape(GradientDrawable.OVAL);
-        bg.setColor(0x80000000);
-        bg.setStroke(dp(1), 0x60FFB020);
-        menuButton.setBackground(bg);
-        menuButton.setContentDescription("메뉴");
+        // Edge buttons with words, so a first-time player finds them:
+        // [⟳ 회전] [☰ 메뉴] at the top right, over the picture's corner.
+        menuButton = pill("\u2630 메뉴", "메뉴");
+        menuButton.setId(View.generateViewId());
         menuButton.setOnClickListener(v -> toggleMenu());
-        RelativeLayout.LayoutParams lp = new RelativeLayout.LayoutParams(dp(44), dp(44));
+        RelativeLayout.LayoutParams lp = new RelativeLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40));
         lp.addRule(RelativeLayout.ALIGN_PARENT_TOP);
         lp.addRule(RelativeLayout.ALIGN_PARENT_RIGHT);
         lp.setMargins(0, dp(12), dp(12), 0);
         mLayout.addView(menuButton, lp);
+
+        rotateButton = pill("\u27F3 회전", "화면 회전");
+        rotateButton.setOnClickListener(v -> rotate());
+        RelativeLayout.LayoutParams rl = new RelativeLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40));
+        rl.addRule(RelativeLayout.ALIGN_PARENT_TOP);
+        rl.addRule(RelativeLayout.LEFT_OF, menuButton.getId());
+        rl.setMargins(0, dp(12), dp(8), 0);
+        mLayout.addView(rotateButton, rl);
 
         // Quiet "this device is slow" hint (PerfMonitor): a dot on the menu
         // button, nothing over the game. The menu explains it when opened.
@@ -193,6 +262,7 @@ public class OpenMSXActivity extends SDLActivity {
         menuOpen = open;
         menuView.setVisibility(open ? View.VISIBLE : View.GONE);
         menuButton.setVisibility(open ? View.GONE : View.VISIBLE);
+        if (rotateButton != null) rotateButton.setVisibility(open ? View.GONE : View.VISIBLE);
         if (perf != null) {
             perf.setActive(!open && resumed);
             menuDot.setVisibility(!open && perf.showHint() ? View.VISIBLE : View.GONE);
@@ -237,7 +307,25 @@ public class OpenMSXActivity extends SDLActivity {
         public void close() { runOnUiThread(() -> setMenuOpen(false)); }
 
         @JavascriptInterface
-        public void quit() { runOnUiThread(OpenMSXActivity.this::finish); }
+        public void quit() { runOnUiThread(OpenMSXActivity.this::goHome); }
+
+        /** Back to the library (launcher). */
+        @JavascriptInterface
+        public void home() { runOnUiThread(OpenMSXActivity.this::goHome); }
+
+        /** Rotation: "auto" | "landscape" | "portrait". */
+        @JavascriptInterface
+        public String orientation() { return orientationMode(); }
+        @JavascriptInterface
+        public void setOrientation(String m) {
+            if (m.equals("auto") || m.equals("landscape") || m.equals("portrait")) runOnUiThread(() -> setOrientationMode(m));
+        }
+
+        /** On-screen controls: "pad" | "keys" | "hidden". */
+        @JavascriptInterface
+        public String controls() { return controls != null ? controls.mode() : GameControls.HIDDEN; }
+        @JavascriptInterface
+        public void setControls(String m) { runOnUiThread(() -> { if (controls != null) controls.setMode(m); }); }
 
         /** Launch info: machine, cart, disk as passed by the launcher. */
         @JavascriptInterface
@@ -255,7 +343,7 @@ public class OpenMSXActivity extends SDLActivity {
         @JavascriptInterface
         public String listMedia() {
             ArrayList<File> files = new ArrayList<>();
-            collectMedia(new File(home(), "share/software"), 0, files);
+            collectMedia(new File(OpenMSXActivity.this.home(), "share/software"), 0, files);
             files.sort((x, y) -> x.getName().compareToIgnoreCase(y.getName()));
             JSONArray a = new JSONArray();
             for (File f : files) {

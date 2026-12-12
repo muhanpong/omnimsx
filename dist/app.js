@@ -128,7 +128,7 @@ async function refresh() {
     } else {
       state.roms = await invoke('list_roms');
       $('hint').textContent = state.roms.length ? '' :
-        '아직 소프트웨어가 없습니다. 직접 가진 ROM·디스크·테이프 파일을 Documents/OmniMSX/share/software 폴더에 넣고 새로고침하세요.';
+        '아직 소프트웨어가 없습니다. 위의 "파일 열기"로 다운로드한 파일을 고르거나, Documents/OmniMSX/share/software 폴더에 넣고 새로고침하세요.';
     }
   } catch (e) { $('hint').textContent = '목록을 읽지 못했습니다: ' + e; }
   renderList();
@@ -216,6 +216,7 @@ async function importBios(cmd) {
 }
 
 function renderPrefs() {
+  renderOrientation();
   const box = $('videoPreset'); box.textContent = '';
   for (const [id, label] of VIDEO_PRESETS) {
     const b = document.createElement('button');
@@ -245,6 +246,41 @@ async function connectFolder() {
 $('storageBtn').onclick = connectFolder;
 $('relink').onclick = connectFolder;
 $('toBios').onclick = openBios;
+
+// 파일 열기: any file on the phone (Downloads, a drive...) is copied into
+// share/software (zip unpacked) and the new game starts right away.
+async function openFile() {
+  if (!invoke) { toast('Tauri 밖에서는 열 수 없습니다'); return; }
+  if (!(state.storage && state.storage.granted)) { toast('먼저 위의 "OmniMSX 폴더 연결"을 해 주세요'); return; }
+  const btn = $('openFileBtn'), title = $('openFileTitle');
+  const before = new Set(state.roms.map((r) => r.path));
+  btn.disabled = true; title.textContent = '가져오는 중…';
+  try {
+    const res = await invoke('open_file');
+    if (res.cancelled) return;
+    if (!res.count) { toast('열 수 있는 MSX 파일이 아닙니다 (ROM·DSK·CAS·zip, 16MB 이하)'); return; }
+    await refresh();
+    const fresh = state.roms.filter((r) => !before.has(r.path)).sort((a, b) => a.name.localeCompare(b.name));
+    if (fresh.length) launch(fresh[0]);
+    else toast('가져왔습니다. 같은 이름의 파일이 있어 바꿨습니다. 목록에서 고르세요.');
+  } catch (e) { toast('파일을 열지 못했습니다: ' + e); }
+  finally { btn.disabled = false; title.textContent = '파일 열기'; }
+}
+$('openFileBtn').onclick = openFile;
+
+// 화면 방향 (game screen): 자동 / 가로 / 세로, shared with the in-game menu.
+const ORIENT = [['auto', '자동'], ['landscape', '가로'], ['portrait', '세로']];
+async function renderOrientation() {
+  const box = $('orientation'); box.textContent = '';
+  let cur = 'auto';
+  if (invoke) { try { cur = (await invoke('orientation', { mode: null })).mode || 'auto'; } catch (e) { /* keep auto */ } }
+  for (const [v, l] of ORIENT) {
+    const b = document.createElement('button');
+    b.textContent = l; b.className = v === cur ? 'on' : '';
+    b.onclick = async () => { if (invoke) { try { await invoke('orientation', { mode: v }); } catch (e) { /* ignore */ } } renderOrientation(); };
+    box.appendChild(b);
+  }
+}
 $('biosBack').onclick = () => Nav.back();
 $('biosFolder').onclick = () => importBios('import_bios_folder');
 $('biosFiles').onclick = () => importBios('import_bios_files');

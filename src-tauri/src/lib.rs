@@ -251,6 +251,37 @@ async fn import_bios_files(app: tauri::AppHandle) -> Result<ImportResult, String
     }
 }
 
+/// "파일 열기": pick any file, copied into share/software (zip unpacked).
+#[tauri::command]
+async fn open_file(app: tauri::AppHandle) -> Result<ImportResult, String> {
+    #[cfg(target_os = "android")]
+    {
+        native(&app).0.run_mobile_plugin("openFile", ()).map_err(|e| e.to_string())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = &app;
+        Err("데스크톱에서는 share/software 폴더에 직접 넣어 주세요".into())
+    }
+}
+
+/// Game screen rotation (auto | landscape | portrait); None reads it.
+#[tauri::command]
+async fn orientation(app: tauri::AppHandle, mode: Option<String>) -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "android")]
+    {
+        native(&app)
+            .0
+            .run_mobile_plugin("orientation", serde_json::json!({ "mode": mode }))
+            .map_err(|e| e.to_string())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = &app;
+        Ok(serde_json::json!({ "mode": mode.unwrap_or_else(|| "auto".into()) }))
+    }
+}
+
 /// Pick a folder; its system ROM files are copied into share/systemroms.
 #[tauri::command]
 async fn import_bios_folder(app: tauri::AppHandle) -> Result<ImportResult, String> {
@@ -340,7 +371,9 @@ pub fn run() {
             storage_status,
             request_storage,
             import_bios_files,
-            import_bios_folder
+            import_bios_folder,
+            open_file,
+            orientation
         ])
         .run(tauri::generate_context!())
         .expect("error while building tauri application");

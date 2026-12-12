@@ -47,6 +47,12 @@
     </div>
   </section>
 
+  <button class="openfile" id="openFileBtn">
+    <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 11v5M9.5 13.5 12 16l2.5-2.5"/></svg>
+    <span class="grow"><span class="title" id="openFileTitle">파일 열기</span><span class="sub">다운로드한 ROM·디스크·테이프·zip을 골라 바로 실행</span></span>
+    <span class="chev">›</span>
+  </button>
+
   <div class="sectionhead"><h2>내 소프트웨어</h2><span class="sub" id="count"></span></div>
   <ul class="list" id="list"></ul>
   <p class="hint" id="hint"></p>
@@ -76,6 +82,10 @@
   <div class="row">음량<span class="rowctl"><input type="range" id="volume" min="0" max="100" step="5"><span class="sub" id="volumeVal"></span></span></div>
   <div class="row">되감기 기록<button class="switch" id="reverse" role="switch" aria-label="되감기 기록"></button></div>
   <p class="hint">되감기 기록을 켜면 게임 메뉴의 "5초 되감기"를 바로 쓸 수 있습니다. 메모리와 배터리를 조금 더 씁니다.</p>
+  <h2 class="label">게임 화면 <span class="sub">· 게임 중에는 화면 오른쪽 위 ⟳ 회전 버튼</span></h2>
+  <div class="row">화면 방향</div>
+  <div class="seg" id="orientation"></div>
+  <p class="hint">세로로 들면 위에 게임 화면, 아래에 화면 조이패드와 키보드가 나옵니다. 가로에서는 조이패드가 양옆에 붙습니다.</p>
   <h2 class="label">정보</h2>
   <button class="row rowbtn" id="toHelp">정보·도움말<span class="sub">›</span></button>
   <div class="row">사용자 폴더<span class="sub" id="romFolder">-</span></div>

@@ -203,6 +203,8 @@ function status(msg, bad, actions) {
 }
 
 function closeMenu() { ui.stack = []; bridge.close(); }
+// Back to the library; onPause saves <game>_auto first, so 이어하기 continues.
+function goHome() { if (bridge.home) bridge.home(); else bridge.quit(); }
 
 // Called by OpenMSXActivity when the menu opens/closes.
 window.onMenuOpen = () => {
@@ -259,6 +261,7 @@ function render() {
   const page = topPage();
   // Portrait 화면 tab: the panel takes the bottom 60% so the picture stays visible.
   $('panel').classList.toggle('half', !page && ui.tab === 'video');
+  $('homeBtn').hidden = !!page;
   if (page) {
     nav.hidden = true; $('backBtn').hidden = false;
     $('title').textContent = page.title;
@@ -474,9 +477,9 @@ function renderGame(body) {
       backupThen(() => { tcl('set power off'); tcl('set power on'); });
       status('전원을 껐다 켰습니다'); closeMenu();
     } }, svg('power'), '전원 껐다 켜기')),
-  chips([['reset', 'RESET'], ['quit', '게임 종료']], '', (v) => {
+  chips([['reset', 'RESET'], ['home', '라이브러리로 나가기']], '', (v) => {
     if (v === 'reset') { backupThen(() => run('reset')); status('리셋했습니다'); closeMenu(); }
-    else bridge.quit();
+    else goHome();
   }, 'wide'));
   if (s.firmwareswitch !== undefined) {
     body.append(h('div', { class: 'row' }, h('div', { class: 'grow' }, '펌웨어 스위치', h('div', { class: 'sub' }, '전원을 껐다 켜면 적용')),
@@ -690,8 +693,14 @@ const VIDEO_PRESETS = [
 ];
 const MONITORS = [['normal', '컬러'], ['monochrome_white', '흑백'], ['monochrome_green', '녹색'], ['monochrome_amber', '호박']];
 
+const ORIENT = [['auto', '자동'], ['landscape', '가로'], ['portrait', '세로']];
 function renderVideo(body) {
   const s = settingsMap(['scale_algorithm', 'scanline', 'blur', 'glow', 'brightness']);
+  if (bridge.orientation) {
+    const o = bridge.orientation();
+    body.append(block('화면 방향', chips(ORIENT, o, (v) => { bridge.setOrientation(v); status(v === 'auto' ? '휴대폰 방향을 따라 돌아갑니다' : (v === 'portrait' ? '세로' : '가로') + '로 고정했습니다'); render(); }),
+      note('게임 화면 오른쪽 위 ⟳ 회전 버튼으로도 바꿉니다. 세로에서는 아래에 조이패드와 키보드가 나옵니다.')));
+  }
   const preset = VIDEO_PRESETS.find(([, p]) => Object.entries(p).every(([k, v]) => Number(s[k]) === v || String(s[k]) === String(v)));
   body.append(block('스타일', chips(VIDEO_PRESETS.map(([l]) => [l, l]), preset ? preset[0] : '', (l) => {
     for (const [k, v] of Object.entries(VIDEO_PRESETS.find((p) => p[0] === l)[1])) tcl('set ' + k + ' ' + v);
@@ -820,7 +829,14 @@ function readConnectors() {
   return tclList(tclOk('mobileui::connectors')).map(tclList).map(([c, cls, cur, opts]) => ({ c, cls, cur, opts: tclList(opts || '').map(tclList) }));
 }
 
+const CONTROLS = [['pad', '조이패드'], ['keys', 'MSX 키보드'], ['hidden', '숨김']];
 function renderInput(body) {
+  if (bridge.controls) {
+    const m = bridge.controls();
+    body.append(block('화면 조작', chips(CONTROLS, m, (v) => { bridge.setControls(v); render(); }),
+      note(m === 'hidden' ? '화면 조작을 숨겼습니다. 블루투스 패드·키보드를 쓸 때 좋습니다.'
+        : '세로는 게임 화면 아래, 가로는 양옆(키보드는 아래)에 붙습니다. 조이패드의 ⌨, 키보드의 🎮로도 바꿉니다.')));
+  }
   const conns = readConnectors();
   const ports = conns.filter((x) => PORT_LABEL[x.c]);
   const cards = h('div', { class: 'portcards' });
@@ -896,8 +912,10 @@ function openOtherPorts(names) {
 function openHelp() {
   openPage('조작 안내', (body) => {
     body.append(
-      block('화면 조이패드', note('방향과 A·B 버튼은 MSX 조이스틱(1P)으로 들어갑니다. 키보드로만 움직이는 게임은 화면 키보드의 방향키와 스페이스를 쓰세요.')),
-      block('F1~F5, STOP, GRAPH', note('화면 키보드 윗줄에 있습니다. 시작할 때 F1이나 F5를 누르라는 게임이 많습니다.')),
+      block('화면 조이패드', note('세로는 게임 화면 아래, 가로는 양옆에 있습니다. 방향과 A·B는 MSX 조이스틱(1P)과 키보드(방향키, A=스페이스, B=M)에 함께 들어가서 어느 쪽 게임이든 움직입니다.')),
+      block('F1~F5, STOP, ESC, RET', note('조이패드 윗줄에 있습니다. 시작할 때 F1이나 F5를 누르라는 게임이 많습니다.')),
+      block('MSX 키보드', note('조이패드의 "⌨ 키보드"를 누르면 전체 자판이 나옵니다. SHIFT·CTRL·GRAPH·CODE는 한 번 누르면 다음 키까지 눌린 채로 있습니다. "🎮 패드"로 돌아갑니다.')),
+      block('라이브러리로', note('메뉴 맨 위 "라이브러리" 버튼. 나가기 전에 자동 저장되고 라이브러리의 "이어하기"로 이어집니다.')),
       block('디스크 여러 장', note('미디어 탭 맨 위 "디스크 세트" 칩으로 한 번에 바꿉니다.')),
       block('저장', note('게임 탭에서 빠른 저장·불러오기를 씁니다. 불러오기 전 상태는 자동으로 백업되어 되돌릴 수 있습니다.')));
   }, 'input.help');
@@ -1036,6 +1054,7 @@ function renderAnalysis(body) {
 $('closeBtn').onclick = () => { if (isOn(tclOk('debug breaked', '0'))) tcl('debug cont'); closeMenu(); };
 $('scrim').onclick = $('closeBtn').onclick;
 $('backBtn').onclick = closePage;
+$('homeBtn').onclick = goHome;
 $('shotBtn').onclick = () => {
   const r = run('screenshot -prefix ' + q(gameBase() + '_'));
   if (r.ok) status('스크린샷 저장: ' + baseName(r.result));
@@ -1080,6 +1099,11 @@ function mockBridge() {
     launchInfo() { return JSON.stringify({ machine: 'Panasonic_FS-A1GT', cart: 'share/software/roms/nemesis2.rom' }); },
     perfReport() { return JSON.stringify(/slow/.test(location.search) ? { game: 'nemesis2', slow: true, slowNow: true, ratio: 0.83, fps: 41, dismissed: false } : { slow: false }); },
     perfDismiss() {},
+    orientation() { return localStorage.getItem('mockOrient') || 'auto'; },
+    setOrientation(v) { localStorage.setItem('mockOrient', v); },
+    controls() { return localStorage.getItem('mockControls') || 'pad'; },
+    setControls(v) { localStorage.setItem('mockControls', v); },
+    home() { status('(미리보기) 라이브러리로'); },
     listMedia() { return JSON.stringify([
       { name: 'nemesis2.rom', path: '/x/roms/nemesis2.rom', kind: 'ROM' },
       { name: 'sorcerian-1.dsk', path: '/x/share/software/disks/sorcerian-1.dsk', kind: 'DSK' },

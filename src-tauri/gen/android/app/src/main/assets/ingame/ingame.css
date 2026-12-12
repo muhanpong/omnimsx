@@ -130,3 +130,7 @@ pre.mono { margin:0 0 8px; background:#0A0B0F; border:1px solid var(--line); bor
 .btn.small { min-height:32px; padding:4px 12px; font-size:13px; }
 .status.warn { background:#2B2418; color:#F1D9A8; }
 .status .acts .btn { flex:none; width:auto; white-space:nowrap; }
+
+/* 라이브러리 (back to the launcher), a labelled button in the header */
+.homebtn { display:flex; align-items:center; gap:6px; height:36px; padding:0 12px; border-radius:18px; border:1px solid #F2A93B66; background:transparent; color:#F2A93B; font:inherit; font-size:13px; white-space:nowrap; }
+.homebtn[hidden] { display:none; }

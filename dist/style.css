@@ -84,3 +84,11 @@ h2 { margin:0; font-size:15px; font-weight:600; }
 .row.ext[disabled] { opacity:.75; }
 .switch.off { opacity:.5; }
 .reason { margin:8px 20px; padding:10px 12px; border-radius:10px; background:#2B2418; color:#F1D9A8; font-size:13px; line-height:1.45; }
+
+/* 파일 열기: the first thing on the library screen */
+.openfile { margin: 12px 20px 0; padding:14px 16px; width:calc(100% - 40px); border-radius:16px; border:1px solid #F2A93B66; background:#2A2416; color:var(--text, #E8EAF0); display:flex; gap:14px; align-items:center; text-align:left; font:inherit; }
+.openfile svg { color:#F2A93B; flex:none; }
+.openfile .grow { display:flex; flex-direction:column; gap:3px; }
+.openfile .title { font-size:16px; font-weight:700; }
+.openfile .chev { color:#F2A93B; font-size:22px; }
+.openfile[disabled] { opacity:.6; }
