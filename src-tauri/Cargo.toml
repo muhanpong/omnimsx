@@ -1,6 +1,6 @@
 [package]
 name = "openmsx-mobile"
-version = "0.1.0"
+version = "0.19.4"
 description = "openMSX mobile launcher (Tauri)"
 authors = ["openMSX mobile contributors"]
 license = "GPL-2.0-only"

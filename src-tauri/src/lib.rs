@@ -401,6 +401,16 @@ async fn received_files(app: tauri::AppHandle, mode: Option<String>, keep: Optio
     }
 }
 
+/// App version (tauri.conf.json), git short sha and build date (build.rs).
+#[tauri::command]
+fn build_info(app: tauri::AppHandle) -> serde_json::Value {
+    serde_json::json!({
+        "version": app.package_info().version.to_string(),
+        "sha": env!("OMNIMSX_GIT_SHA"),
+        "date": env!("OMNIMSX_BUILD_DATE"),
+    })
+}
+
 /// Game screen rotation (auto | landscape | portrait); None reads it.
 #[tauri::command]
 async fn orientation(app: tauri::AppHandle, mode: Option<String>) -> Result<serde_json::Value, String> {
@@ -510,6 +520,7 @@ pub fn run() {
             import_bios_folder,
             open_file,
             orientation,
+            build_info,
             received_files,
             outside_file,
             system_bars,
