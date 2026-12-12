@@ -28,6 +28,10 @@ env:
   JAVA_VERSION: "21"
   NODE_VERSION: "22"
 
+defaults:
+  run:
+    shell: bash # -eo pipefail, so `| tee` keeps the exit code
+
 jobs:
   apk:
     runs-on: ubuntu-24.04
@@ -48,7 +52,8 @@ jobs:
 
       - name: Install NDK
         run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" > /dev/null
+          mkdir -p "$RUNNER_TEMP/logs"
+          yes 2>/dev/null | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" > "$RUNNER_TEMP/logs/ndk.log" 2>&1 || { tail -20 "$RUNNER_TEMP/logs/ndk.log"; exit 1; }
           echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
 
       # libopenmsx.so + share.zip only change with the fork commit or the
@@ -82,7 +87,7 @@ jobs:
 
       - name: Build openMSX for Android
         if: steps.cache-openmsx.outputs.cache-hit != 'true'
-        run: scripts/build-openmsx-android.sh "$GITHUB_WORKSPACE/openMSX"
+        run: scripts/build-openmsx-android.sh "$GITHUB_WORKSPACE/openMSX" 2>&1 | tee "$RUNNER_TEMP/logs/openmsx.log"
 
       - name: Show openMSX outputs
         run: ls -l src-tauri/gen/android/openmsx-libs/arm64-v8a src-tauri/gen/android/app/src/main/assets/share.zip
@@ -111,7 +116,17 @@ jobs:
       - run: npm ci
 
       - name: Build APK
-        run: npx tauri android build --apk --target aarch64 --debug
+        run: npx tauri android build --apk --target aarch64 --debug 2>&1 | tee "$RUNNER_TEMP/logs/apk.log"
+
+      # Job logs need a GitHub sign-in; annotations don't. Put the end of
+      # the failing log in one so a failure can be read from the PR checks.
+      - name: Report failure
+        if: failure()
+        run: |
+          for f in $(ls -t "$RUNNER_TEMP"/logs/*.log 2>/dev/null | head -1); do
+            msg=$({ grep -iE 'error|fail|denied|not found' "$f" | tail -15; echo '--- last lines:'; grep -v '^\s*$' "$f" | tail -25; } | cut -c1-300 | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g')
+            echo "::error title=$(basename "$f")::$msg"
+          done
 
       - name: Name artifact
         id: names
