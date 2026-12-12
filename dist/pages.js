@@ -363,7 +363,7 @@ const Pages = (() => {
   function openExt(e, entry, p) {
     push(extLabel(e), (body) => {
       body.append(h('div', { class: 'row' }, '종류', h('span', { class: 'sub' }, e.type || catName(catOf(e)))),
-        e.mf ? h('div', { class: 'row' }, '제조사', h('span', { class: 'sub' }, e.mf + (e.year ? ' · ' + e.year : ''))) : null,
+        e.mf ? h('div', { class: 'row' }, '제조사', h('span', { class: 'sub' }, e.mf + (e.year ? ' · ' + e.year : ''))) : '',
         h('div', { class: 'row' }, '카트리지 슬롯', h('span', { class: 'sub' }, e.adds ? '1개 써서 ' + e.adds + '개로 늘림' : e.slot ? '1개 씀' : '안 씀 (I/O 장치)')),
         h('div', { class: 'row' }, 'openMSX 이름', h('span', { class: 'sub' }, e.id)));
       if (e.roms.length) {

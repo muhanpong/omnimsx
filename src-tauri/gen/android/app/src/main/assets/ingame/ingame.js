@@ -563,14 +563,15 @@ function toggle(on, onchange) {
   b.onclick = () => { on = !on; b.classList.toggle('on', on); b.setAttribute('aria-checked', on ? 'true' : 'false'); onchange(on); };
   return b;
 }
+// Missing setting: '' (nothing), not null; DOM append() would print "null".
 function switchRow(text, setting, value, sub) {
-  if (value === undefined) return null;
+  if (value === undefined) return '';
   return h('div', { class: 'row' }, h('div', { class: 'grow' }, h('span', null, text), sub ? h('div', { class: 'sub' }, sub) : null),
     toggle(isOn(value), (v) => run('set ' + setting + ' ' + (v ? 'on' : 'off'))));
 }
 // Slider with −/+ steppers (fine steps are hard to hit with a thumb).
 function slider(text, setting, value, min, max, step, unit, onset) {
-  if (value === undefined) return null;
+  if (value === undefined) return '';
   let v = Number(value);
   const out = h('span', { class: 'val' }, fmt(v, step) + unit);
   const r = h('input', { type: 'range', min, max, step, value: v, 'aria-label': text });
@@ -1067,7 +1068,7 @@ function openVideoDetail() {
     const simple = s.scale_algorithm === 'simple';
     body.append(
       slider('주사선', 'scanline', s.scanline, 0, 100, 5, '%'),
-      simple ? slider('번짐', 'blur', s.blur, 0, 100, 5, '%') : null,
+      simple ? slider('번짐', 'blur', s.blur, 0, 100, 5, '%') : '',
       slider('잔광', 'glow', s.glow, 0, 100, 5, '%'),
       slider('노이즈', 'noise', s.noise, 0, 100, 5, '%'),
       slider('대비', 'contrast', s.contrast, -100, 100, 5, ''),
