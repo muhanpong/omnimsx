@@ -86,6 +86,8 @@ public class OpenMSXActivity extends SDLActivity {
             for (String d : OmniStorage.DIRS) new File(home, d).mkdirs();
             Os.setenv("OPENMSX_SYSTEM_DATA", share.getAbsolutePath(), true);
             Os.setenv("OPENMSX_HOME", home.getAbsolutePath(), true);
+            // The app has its own menu: leave out openMSX's ImGui menu bar (fork 87fc86c).
+            Os.setenv("OPENMSX_HIDE_MENU_BAR", "1", true);
         } catch (IOException | ErrnoException e) {
             Log.e(TAG, "Could not prepare openMSX data", e);
         }
