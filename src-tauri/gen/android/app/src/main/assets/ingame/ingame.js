@@ -181,6 +181,7 @@ const pauseOnMenu = () => pref('pauseOnMenu', 'on') !== 'off';
 const showAdvanced = () => pref('advanced', 'off') === 'on';
 
 function gameBase() {
+  if (bridge.gameBase) { try { const g = bridge.gameBase(); if (g) return g; } catch (e) { /* fall back */ } }
   const f = baseName(launch.cart || launch.disk || '') || (launch.machine || 'msx');
   return f.replace(/\.[^.]*$/, '').replace(/[^A-Za-z0-9가-힣_-]+/g, '_').slice(0, 40) || 'msx';
 }
@@ -380,8 +381,8 @@ function renderGame(body) {
 
   body.append(label('메뉴'),
     h('div', { class: 'row' }, '메뉴를 열면 일시정지', toggle(pauseOnMenu(), (on) => setPref('pauseOnMenu', on ? 'on' : 'off'))),
-    h('div', { class: 'row' }, h('div', { class: 'grow' }, '자동 저장', h('div', { class: 'sub' }, '메뉴를 열 때 저장합니다')),
-      toggle(pref('autosave', 'on') === 'on', (on) => setPref('autosave', on ? 'on' : 'off'))),
+    h('div', { class: 'row' }, h('div', { class: 'grow' }, '자동 저장', h('div', { class: 'sub' }, '메뉴를 열 때와 앱을 벗어날 때 저장합니다')),
+      toggle(pref('autosave', 'on') === 'on', (on) => { setPref('autosave', on ? 'on' : 'off'); if (bridge.setAutoSave) bridge.setAutoSave(on); })),
     h('div', { class: 'row' }, h('div', { class: 'grow' }, '고급 기능 보기', h('div', { class: 'sub' }, '콘솔과 분석 탭')),
       toggle(showAdvanced(), (on) => { setPref('advanced', on ? 'on' : 'off'); render(); })));
 }
@@ -913,4 +914,5 @@ function mockBridge() {
       { name: 'aleste.dsk', path: '/x/aleste.dsk', kind: 'DSK' }]); },
   };
 }
+if (bridge.setAutoSave) bridge.setAutoSave(pref('autosave', 'on') === 'on');
 if (!window.MSX) { document.body.style.background = '#2b3a55'; window.onMenuOpen(); }

@@ -157,6 +157,27 @@ fn desktop_status(app: &tauri::AppHandle) -> Result<StorageStatus, String> {
     Ok(StorageStatus { granted: true, root: root.to_string_lossy().into_owned(), needs_bios })
 }
 
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemRoms {
+    pub sha1s: Vec<String>,
+    pub count: u32,
+}
+
+/// sha1 of the files in share/systemroms (machine picker status).
+#[tauri::command]
+async fn system_roms(app: tauri::AppHandle) -> Result<SystemRoms, String> {
+    #[cfg(target_os = "android")]
+    {
+        native(&app).0.run_mobile_plugin("systemRoms", ()).map_err(|e| e.to_string())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = &app;
+        Ok(SystemRoms::default())
+    }
+}
+
 /// Whether Documents/OmniMSX is connected (Android) and has system ROMs.
 #[tauri::command]
 async fn storage_status(app: tauri::AppHandle) -> Result<StorageStatus, String> {
@@ -287,6 +308,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            system_roms,
             list_roms,
             rom_folder,
             launch,

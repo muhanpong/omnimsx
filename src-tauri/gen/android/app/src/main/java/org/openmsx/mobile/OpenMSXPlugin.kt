@@ -116,6 +116,46 @@ class OpenMSXPlugin(private val activity: Activity) : Plugin(activity) {
         }
     }
 
+    /**
+     * sha1 of every file in share/systemroms, for the machine picker's
+     * "usable / needs BIOS" status: {sha1s:[...], count}. The folder is first
+     * copied to the private mirror (new or changed files only); hashes are
+     * cached by name, size and time.
+     */
+    @Command
+    fun systemRoms(invoke: Invoke) {
+        bg(invoke) {
+            val local = File(activity.filesDir, "home/share/systemroms")
+            OmniStorage.syncDown(activity, "share/systemroms", local)
+            val prefs = activity.getSharedPreferences("omnimsx-sha1", android.content.Context.MODE_PRIVATE)
+            val edit = prefs.edit()
+            val out = JSArray()
+            var count = 0
+            fun walk(dir: File, depth: Int) {
+                val kids = dir.listFiles() ?: return
+                for (f in kids) {
+                    if (f.isDirectory) { if (depth < 3) walk(f, depth + 1); continue }
+                    if (f.length() > (16L shl 20)) continue
+                    val key = f.absolutePath + "|" + f.length() + "|" + f.lastModified()
+                    var sha = prefs.getString(key, null)
+                    if (sha == null) {
+                        val md = java.security.MessageDigest.getInstance("SHA-1")
+                        f.inputStream().use { input ->
+                            val buf = ByteArray(65536)
+                            while (true) { val n = input.read(buf); if (n <= 0) break; md.update(buf, 0, n) }
+                        }
+                        sha = md.digest().joinToString("") { "%02x".format(it) }
+                        edit.putString(key, sha)
+                    }
+                    out.put(sha); count++
+                }
+            }
+            walk(local, 0)
+            edit.apply()
+            invoke.resolve(JSObject().put("sha1s", out).put("count", count))
+        }
+    }
+
     /** ROM / disk / tape files in share/software: {items:[{name,path,kind,size}]}. */
     @Command
     fun listMedia(invoke: Invoke) {

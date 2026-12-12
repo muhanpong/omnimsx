@@ -58,3 +58,20 @@ h2 { margin:0; font-size:15px; font-weight:600; }
 .stack .primary { flex:none; }
 .ghost.wide { width:100%; }
 .result { margin: 4px 20px; padding:12px 16px; border-radius:12px; background:#2A2E3A; font-size:14px; line-height:1.5; }
+/* Launcher pages (pages.js): replace the screen, back arrow returns. */
+.pagebody { flex:1; padding-bottom:96px; }
+.pagefoot { position:fixed; left:0; right:0; bottom:0; padding:12px 20px max(12px, env(safe-area-inset-bottom)); background:var(--bg); border-top:1px solid var(--line); display:flex; }
+.pagefoot .primary { flex:1; }
+.itemrow { display:flex; align-items:center; }
+.itemrow .item { flex:1; min-width:0; }
+.more { width:48px; height:48px; border:0; background:transparent; color:var(--mute); font-size:22px; flex:none; }
+.thumb.NEED { background:#3A3F4D; color:#9AA0AE; }
+.item.on { background:var(--card); }
+.gamehead { display:flex; gap:14px; align-items:center; margin:8px 20px 4px; }
+.pagebody .search input { flex:1; background:transparent; border:0; color:var(--fg); font:inherit; outline:none; }
+.pagebody .seg { padding-top:4px; }
+.pagebody .list { padding:0 12px; }
+.sub.ok { color:#8FD18A; } .sub.bad { color:#F08A7A; }
+.bignum { margin:16px 20px 0; font-size:40px; font-weight:800; color:var(--accent); }
+.answer { margin:6px 20px 10px; font-size:14px; line-height:1.55; color:#C4C8D4; }
+.diag { margin:4px 20px; padding:12px; border-radius:10px; background:#0A0B0F; border:1px solid var(--line); font:12px/1.5 ui-monospace, monospace; white-space:pre-wrap; word-break:break-all; user-select:text; }

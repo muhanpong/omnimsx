@@ -45,19 +45,27 @@ function toast(msg) {
   clearTimeout(toast.timer); toast.timer = setTimeout(() => { t.hidden = true; }, 3000);
 }
 
-function machineName(id) { return (MACHINES.find((m) => m.id === id) || { name: id }).name; }
+function machineName(id) {
+  if (window.Pages) return Pages.machineLabel(id);
+  return (MACHINES.find((m) => m.id === id) || { name: id }).name;
+}
 
 async function launch(entry, resume) {
-  const args = { machine: state.machine, cart: null, disk: null, commands: startupCommands(), resume: !!resume };
+  // Per-game profile (pages.js): machine and settings override the defaults.
+  const prof = window.Pages ? Pages.profileFor(entry) : null;
+  const machine = (prof && prof.machine) || state.machine;
+  const commands = startupCommands().concat(window.Pages ? Pages.profileCommands(prof) : []);
+  const args = { machine, cart: null, disk: null, commands, resume: !!resume };
+  if (window.Pages) Pages.noteRecent(machine);
   if (entry && entry.kind === 'ROM') args.cart = entry.path;
   if (entry && entry.kind === 'DSK') args.disk = entry.path;
-  state.last = { name: entry ? entry.name : 'C-BIOS 부팅', entry: entry || null, machine: state.machine };
+  state.last = { name: entry ? entry.name : 'C-BIOS 부팅', entry: entry || null, machine };
   localStorage.setItem('last', JSON.stringify(state.last));
   renderResume();
   if (!invoke) { toast('Tauri 밖에서는 실행할 수 없습니다'); return; }
   toast('폴더를 맞추는 중…');
   try { await invoke('launch', { args }); $('toast').hidden = true; }
-  catch (e) { toast('실행 실패: ' + e); }
+  catch (e) { localStorage.setItem('lastError', String(e).slice(0, 300)); toast('실행 실패: ' + e); }
 }
 
 function renderChips() {
@@ -85,10 +93,15 @@ function renderList() {
     const g = document.createElement('div'); g.className = 'grow';
     const n = document.createElement('div'); n.className = 'name'; n.textContent = r.name;
     const s = document.createElement('div'); s.className = 'sub';
-    s.textContent = Math.round(r.size / 1024) + 'KB · ' + machineName(state.machine);
+    const pm = window.Pages ? Pages.profileFor(r).machine : null;
+    s.textContent = Math.round(r.size / 1024) + 'KB · ' + machineName(pm || state.machine) + (pm ? '' : ' (기본)');
     g.append(n, s); b.append(th, g);
     b.onclick = () => launch(r);
-    li.appendChild(b); ul.appendChild(li);
+    const more = document.createElement('button');
+    more.className = 'more'; more.setAttribute('aria-label', r.name + ' 게임 설정'); more.textContent = '⋯';
+    more.onclick = () => Pages.openGame(r);
+    li.className = 'itemrow';
+    li.append(b, more); ul.appendChild(li);
   }
 }
 
@@ -97,19 +110,6 @@ function renderResume() {
   if (!l) return;
   $('resumeName').textContent = l.name;
   $('resumeMeta').textContent = machineName(l.machine);
-}
-
-function renderMachines() {
-  const box = $('machines'); box.textContent = '';
-  for (const m of MACHINES) {
-    const b = document.createElement('button');
-    b.className = 'machine' + (m.id === state.machine ? ' on' : '');
-    const t = document.createElement('b'); t.textContent = m.name;
-    const d = document.createElement('span'); d.className = 'sub'; d.textContent = m.desc;
-    b.append(t, d);
-    b.onclick = () => { state.machine = m.id; localStorage.setItem('machine', m.id); renderMachines(); renderList(); };
-    box.appendChild(b);
-  }
 }
 
 async function refresh() {
@@ -132,7 +132,7 @@ async function refresh() {
 let current = 'library';
 function show(id) {
   current = id;
-  for (const s of ['library', 'settings', 'bios']) $(s).hidden = id !== s;
+  for (const s of ['library', 'settings', 'bios', 'page']) $(s).hidden = id !== s;
 }
 
 // Folder status from storage_status / request_storage. When the system ROM
@@ -184,7 +184,7 @@ function renderPrefs() {
 $('volume').oninput = (e) => { prefs.volume = Number(e.target.value); $('volumeVal').textContent = prefs.volume; savePrefs(); };
 $('reverse').onclick = () => { prefs.reverse = !prefs.reverse; savePrefs(); renderPrefs(); };
 
-$('toSettings').onclick = () => { renderMachines(); renderPrefs(); show('settings'); };
+$('toSettings').onclick = () => { renderPrefs(); if (window.Pages) Pages.renderSettings(); show('settings'); };
 $('back').onclick = () => show('library');
 $('bootBtn').onclick = () => launch(null);
 $('refreshBtn').onclick = refresh;
