@@ -3,6 +3,9 @@
 // This is the mobile re-design of the openMSX ImGui menu bar: only what makes
 // sense while playing on a phone is here; machine choice and defaults live in
 // the launcher, debugger and developer tools are left out.
+// No drop-down menus and no floating windows (Arthur, 2026-12-12): choices are
+// chips or full-width lists, and deeper screens open as pages inside the
+// docked panel with a back arrow.
 'use strict';
 
 const $ = (id) => document.getElementById(id);
@@ -157,7 +160,7 @@ function toast(msg) {
   clearTimeout(toast.timer); toast.timer = setTimeout(() => { t.hidden = true; }, 2600);
 }
 
-function closeMenu() { closeSheet(); bridge.close(); }
+function closeMenu() { ui.page = null; bridge.close(); }
 
 // Called by OpenMSXActivity when the menu opens/closes.
 window.onMenuOpen = () => {
@@ -165,13 +168,13 @@ window.onMenuOpen = () => {
   ui.wasPaused = tclOk('set pause', 'false') === 'true';
   if (pauseOnMenu()) tcl('set pause on');
   ui.title = tclOk('guess_title', '') || baseName(launch.cart || launch.disk || '') || 'openMSX';
-  $('title').textContent = ui.title;
-  $('subtitle').textContent = tclOk('machine_info config_name', launch.machine || '') +
+  ui.subtitle = tclOk('machine_info config_name', launch.machine || '') +
     (pauseOnMenu() ? ' · 일시정지됨' : '');
+  ui.page = null;
   render();
 };
 window.onMenuClose = () => {
-  closeSheet();
+  ui.page = null;
   if (pauseOnMenu() && !ui.wasPaused) tcl('set pause off');
 };
 
@@ -190,6 +193,19 @@ const TABS = [
 
 function render() {
   const nav = $('tabs'); nav.textContent = '';
+  if (ui.page) {
+    nav.hidden = true;
+    $('backBtn').hidden = false;
+    $('title').textContent = ui.page.title;
+    $('subtitle').textContent = ui.title;
+    const body = $('body'); body.textContent = ''; body.scrollTop = 0;
+    ui.page.fill(body);
+    return;
+  }
+  nav.hidden = false;
+  $('backBtn').hidden = true;
+  $('title').textContent = ui.title;
+  $('subtitle').textContent = ui.subtitle || '';
   for (const [id, label] of TABS) {
     nav.append(h('button', { class: 'tab' + (ui.tab === id ? ' on' : ''), role: 'tab',
       'aria-selected': ui.tab === id ? 'true' : 'false', onclick: () => { ui.tab = id; render(); } }, label));
@@ -296,7 +312,7 @@ function renderMedia(body) {
 
 function pickMedia(slot, kind, label) {
   const files = JSON.parse(bridge.listMedia ? bridge.listMedia() : '[]').filter((f) => f.kind === kind);
-  openSheet(label + ' 넣기', (box) => {
+  openPage(label + ' 넣기', (box) => {
     if (!files.length) { box.append(h('p', { class: 'note' }, 'ROM 폴더에 ' + kind + ' 파일이 없습니다.')); return; }
     for (const f of files) {
       box.append(h('button', { class: 'pick', onclick: () => {
@@ -304,7 +320,7 @@ function pickMedia(slot, kind, label) {
         if (r.ok) {
           if (kind === 'ROM') tcl('reset');
           toast(label + ': ' + f.name);
-          closeSheet(); render();
+          closePage();
         }
       } }, h('div', { class: 'badge ' + kind }, kind === 'ROM' ? 'CART' : kind), h('div', { class: 'name' }, f.name)));
     }
@@ -331,7 +347,7 @@ function renderVideo(body) {
   }
   body.append(h('div', { class: 'label' }, '스타일'), seg,
     h('div', { class: 'label' }, '세부 조정'),
-    select('스케일러', 'scale_algorithm', s.scale_algorithm, [['simple', '기본'], ['ScaleNx', 'ScaleNx'], ['hq', 'hq'], ['RGBtriplet', 'RGB 삼원색'], ['TV', 'TV']]),
+    chipsRow('스케일러', 'scale_algorithm', s.scale_algorithm, [['simple', '기본'], ['ScaleNx', 'ScaleNx'], ['hq', 'hq'], ['RGBtriplet', 'RGB'], ['TV', 'TV']]),
     slider('스캔라인', 'scanline', s.scanline, 0, 100, 1, '%'),
     slider('번짐', 'blur', s.blur, 0, 100, 1, '%'),
     slider('잔광', 'glow', s.glow, 0, 100, 1, '%'),
@@ -373,10 +389,15 @@ function renderInput(body) {
   body.append(h('div', { class: 'label' }, '포트에 꽂힌 장치'));
   for (const [c, , cur, opts] of tclList(tclOk('mobileui::connectors')).map(tclList)) {
     const options = [['', '(비어 있음)']].concat(tclList(opts).map(tclList).map(([p, desc]) => [p, p + (desc ? ' · ' + desc.split('\n')[0].slice(0, 40) : '')]));
-    const sel = h('select', { onchange: () => {
-      run(sel.value ? 'plug ' + c + ' ' + q(sel.value) : 'unplug ' + c, CONNECTOR_LABEL[c] ? CONNECTOR_LABEL[c] + ' 변경' : '변경');
-    } }, options.map(([v, l]) => h('option', { value: v, selected: v === cur }, l)));
-    body.append(h('div', { class: 'row' }, CONNECTOR_LABEL[c] || c, sel));
+    const seg = h('div', { class: 'seg' });
+    for (const [v, l] of options) {
+      seg.append(h('button', { class: 'btn' + (v === cur ? ' on' : ''), title: l, onclick: () => {
+        if (run(v ? 'plug ' + c + ' ' + q(v) : 'unplug ' + c).ok) {
+          toast((CONNECTOR_LABEL[c] || c) + ': ' + (v || '비움')); render();
+        }
+      } }, v || '비움'));
+    }
+    body.append(h('div', { class: 'block' }, h('div', { class: 'blocklabel' }, CONNECTOR_LABEL[c] || c), seg));
   }
   body.append(h('p', { class: 'note' }, '화면 조이패드·키보드는 joystick1 / keyjoystick1 로 들어갑니다. 게임이 조이스틱을 못 읽으면 포트 A에 다른 장치를 꽂아 보세요.'));
 }
@@ -409,7 +430,7 @@ function renderExt(body) {
 }
 function pickExtension() {
   const all = tclList(tclOk('openmsx_info extensions'));
-  openSheet('확장 기기 추가', (box) => {
+  openPage('확장 기기 추가', (box) => {
     const search = h('input', { class: 'search', type: 'search', placeholder: '이름 검색 (예: fmpac, scc, ide)' });
     const list = h('div');
     const draw = () => {
@@ -418,7 +439,7 @@ function pickExtension() {
       for (const e of all.filter((x) => !f || x.toLowerCase().includes(f)).slice(0, 80)) {
         list.append(h('button', { class: 'pick', onclick: () => {
           const r = run('ext ' + q(e));
-          if (r.ok) { toast(e + ' 추가 · 필요하면 리셋하세요'); closeSheet(); render(); }
+          if (r.ok) { toast(e + ' 추가 · 필요하면 리셋하세요'); closePage(); }
         } }, h('div', { class: 'badge EXT' }, 'EXT'), h('div', { class: 'name' }, e)));
       }
     };
@@ -433,20 +454,35 @@ function renderCheat(body) {
   if (!names.length) { body.append(h('p', { class: 'note' }, '트레이너 목록을 읽지 못했습니다.')); return; }
   const guess = (ui.title || '').toLowerCase();
   const match = names.find((n) => guess && (n.toLowerCase() === guess || guess.includes(n.toLowerCase())));
-  ui.trainer = ui.trainer || match || '';
-  const sel = h('select', { style: 'max-width:100%;width:100%', onchange: () => { ui.trainer = sel.value; render(); } },
-    h('option', { value: '' }, '게임 선택 (' + names.length + '개)'),
-    names.map((n) => h('option', { value: n, selected: n === ui.trainer }, n)));
-  body.append(h('div', { class: 'label' }, match ? '추천: ' + match : '게임'), sel);
-  if (!ui.trainer) { body.append(h('p', { class: 'note' }, 'openMSX 내장 트레이너입니다. 지금 게임과 맞는 항목을 고르세요.')); return; }
-  const items = tclList(tclOk('mobileui::trainer_items ' + q(ui.trainer))).map(tclList);
-  body.append(h('div', { class: 'label' }, '항목'));
-  items.forEach(([n, on], i) => {
-    body.append(h('div', { class: 'row' }, n, toggle(on === '1' || on === 'true', () => {
-      run('trainer ' + q(ui.trainer) + ' ' + (i + 1));
-    })));
+  if (match) {
+    body.append(h('div', { class: 'label' }, '지금 게임'),
+      h('button', { class: 'pick', onclick: () => openTrainer(match) }, h('div', { class: 'badge' }, 'CHEAT'), h('div', { class: 'name' }, match)));
+  }
+  body.append(h('button', { class: 'btn', style: 'width:100%;margin-top:8px', onclick: () => { run('trainer deactivate', '치트 끔'); } }, '치트 모두 끄기'),
+    h('div', { class: 'label' }, '모든 게임 (' + names.length + '개)'));
+  const search = h('input', { class: 'search', type: 'search', placeholder: '게임 이름 검색' });
+  const list = h('div');
+  const draw = () => {
+    list.textContent = '';
+    const f = search.value.trim().toLowerCase();
+    for (const n of names.filter((x) => !f || x.toLowerCase().includes(f)).slice(0, 60)) {
+      list.append(h('button', { class: 'pick', onclick: () => openTrainer(n) }, h('div', { class: 'name' }, n)));
+    }
+  };
+  search.oninput = draw;
+  body.append(search, list); draw();
+}
+function openTrainer(name) {
+  openPage('치트 · ' + name, (body) => {
+    const items = tclList(tclOk('mobileui::trainer_items ' + q(name))).map(tclList);
+    if (!items.length) body.append(h('p', { class: 'note' }, '항목이 없습니다.'));
+    items.forEach(([n, on], i) => {
+      body.append(h('div', { class: 'row' }, n, toggle(on === '1' || on === 'true', () => {
+        run('trainer ' + q(name) + ' ' + (i + 1));
+      })));
+    });
+    body.append(h('p', { class: 'note' }, 'openMSX 내장 트레이너입니다. 켜면 바로 적용됩니다.'));
   });
-  body.append(h('button', { class: 'btn', style: 'width:100%;margin-top:12px', onclick: () => { run('trainer deactivate', '치트 끔'); render(); } }, '모두 끄기'));
 }
 
 // ---------- 콘솔 ----------
@@ -489,23 +525,23 @@ function slider(label, setting, value, min, max, step, unit) {
   return h('div', { class: 'row' }, h('span', null, label), r, out);
 }
 function fmt(v, step) { return step < 1 ? v.toFixed(2) : String(Math.round(v)); }
-function select(label, setting, value, options) {
+function chipsRow(label, setting, value, options) {
   if (value === undefined) return null;
-  const s = h('select', { onchange: () => { run('set ' + setting + ' ' + q(s.value)); render(); } },
-    options.map(([v, l]) => h('option', { value: v, selected: v === value }, l)));
-  return h('div', { class: 'row' }, label, s);
+  const seg = h('div', { class: 'seg' });
+  for (const [v, l] of options) {
+    seg.append(h('button', { class: 'btn' + (v === value ? ' on' : ''), onclick: () => { run('set ' + setting + ' ' + q(v)); render(); } }, l));
+  }
+  return h('div', { class: 'block' }, h('div', { class: 'blocklabel' }, label), seg);
 }
 
-function openSheet(title, fill) {
-  $('sheetTitle').textContent = title;
-  const b = $('sheetBody'); b.textContent = ''; fill(b);
-  $('sheet').hidden = false;
-}
-function closeSheet() { $('sheet').hidden = true; }
+// A deeper screen replaces the panel's content (back arrow returns), instead
+// of opening another window on top.
+function openPage(title, fill) { ui.page = { title, fill }; render(); }
+function closePage() { ui.page = null; render(); }
 
 $('closeBtn').onclick = closeMenu;
 $('scrim').onclick = closeMenu;
-$('sheetClose').onclick = closeSheet;
+$('backBtn').onclick = closePage;
 
 // ---------- browser preview (no openMSX) ----------
 function mockBridge() {
