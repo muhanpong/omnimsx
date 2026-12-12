@@ -282,31 +282,85 @@ function render() {
   const page = topPage();
   // Portrait 화면 tab: the panel takes the bottom 60% so the picture stays visible.
   $('panel').classList.toggle('half', !page && ui.tab === 'video');
-  $('homeBtn').hidden = !!page;
+  renderTabs(nav);
+  renderThumbs();
   if (page) {
-    nav.hidden = true; $('backBtn').hidden = false;
+    $('backBtn').hidden = false;
     $('title').textContent = page.title;
     // path: 화면 › 호환성 · 성능 (the tab, then the pages under this one)
     const tabName = (tabs().find((t) => t[0] === ui.tab) || ['', ''])[1];
     $('subtitle').textContent = [tabName].concat(ui.stack.slice(0, -1).map((x) => x.title)).join(' › ');
     page.fill(body);
     relatedBlock(body, page.id);
-    restore();
+    restore(); fade();
     return;
   }
-  nav.hidden = false; $('backBtn').hidden = true;
+  $('backBtn').hidden = true;
   $('title').textContent = ui.title; $('subtitle').textContent = ui.subtitle;
+  if (ui.undo) body.append(undoBanner());
+  tabs().find((t) => t[0] === ui.tab)[2](body);
+  restore(); fade();
+}
+
+const TAB_ICON = { game: 'game', media: 'media', video: 'monitor', sound: 'sound', input: 'gamepad',
+  speed: 'speed', ext: 'ext', cheat: 'cheat', adv: 'tools' };
+// All tabs visible at once on the edge. Tapping the open tab again goes to
+// its first screen, or to the top when already there.
+function renderTabs(nav) {
   const list = tabs();
   if (!list.find((t) => t[0] === ui.tab)) ui.tab = 'game';
+  nav.style.setProperty('--ntabs', list.length);
   for (const [id, text] of list) {
     const tb = h('button', { class: 'tab' + (ui.tab === id ? ' on' : ''), role: 'tab',
-      'aria-selected': ui.tab === id ? 'true' : 'false', onclick: () => { ui.tab = id; ui.stack = []; ui.armed = null; render(); } }, text);
+      'aria-selected': ui.tab === id ? 'true' : 'false', onclick: () => {
+        if (ui.tab === id && !ui.stack.length) { const b = $('body'); b.scrollTop = 0; ui.scrolls[ui.view] = 0; fade(); return; }
+        if (ui.tab === id) ui.scrolls['tab:' + id] = 0;
+        ui.tab = id; ui.stack = []; ui.armed = null; render();
+      } }, omniIcon(TAB_ICON[id] || 'more'), h('span', null, text));
     if (window.holdable) holdable(tb, () => tabHold(id));
     nav.append(tb);
   }
-  if (ui.undo) body.append(undoBanner());
-  list.find((t) => t[0] === ui.tab)[2](body);
-  restore();
+}
+
+// Edge fade on the body while there is more below.
+function fade() {
+  const b = $('body');
+  requestAnimationFrame(() => b.classList.toggle('fade', b.scrollTop + b.clientHeight < b.scrollHeight - 4));
+}
+
+// Thumb row: fixed above the tabs. 계속하기 (the one filled amber button)
+// first, then the tab's most used actions.
+function renderThumbs() {
+  const box = $('thumbs'); box.textContent = '';
+  const tb = (icon, text, onclick, cls, disabled) =>
+    h('button', { class: 'tbtn' + (cls ? ' ' + cls : ''), onclick, disabled: !!disabled }, omniIcon(icon), h('span', null, text));
+  box.append(tb('play', '계속하기', closeMenu, 'go'));
+  if (topPage()) return;
+  if (ui.tab === 'game') {
+    const st = readStates(), quick = gameBase() + '_quick';
+    box.append(
+      holdable(tb('save', '빠른 저장', () => { run('savestate ' + q(quick), '빠른 저장 완료'); render(); }), saveItems),
+      holdable(tb('load', '빠른 불러오기', () => { loadState(quick, '빠른 저장'); closeMenu(); }, 'load', !st[quick]), loadItems),
+      tb('camera', '스크린샷', takeShot));
+  } else if (ui.tab === 'media') {
+    const slots = tclList(tclOk('mobileui::media')).map(tclList);
+    if (slots.find(([s]) => s === 'diska')) box.append(tb('floppy', '디스크 바꾸기', () => openDevice('diska', 'DSK', '디스크 드라이브 A')));
+    if (slots.find(([s]) => s === 'cassetteplayer')) box.append(tb('tape', '테이프', () => openDevice('cassetteplayer', 'CAS', '테이프')));
+  } else if (ui.tab === 'video') {
+    box.append(tb('monitor', '세부 조정', openVideoDetail));
+  } else if (ui.tab === 'speed') {
+    const ff = isOn(tclOk('set fastforward', 'false'));
+    box.append(tb('ff', ff ? '빨리감기 끄기' : '빨리감기', () => { run('set fastforward ' + (ff ? 'off' : 'on')); if (!ff) closeMenu(); else render(); }, ff ? 'on' : ''));
+  } else if (ui.tab === 'sound') {
+    const m = isOn(tclOk('set mute', 'false'));
+    box.append(tb(m ? 'sound' : 'mute', m ? '소리 켜기' : '음소거', () => { run('set mute ' + (m ? 'off' : 'on')); render(); }, m ? 'on' : ''));
+  }
+}
+
+function takeShot() {
+  const r = run('screenshot -prefix ' + q(gameBase() + '_'));
+  if (r.ok) status('스크린샷 저장: ' + baseName(r.result), false,
+    bridge.share ? [['공유', () => { if (!bridge.share(r.result.trim(), 'image/png')) status('공유할 수 없습니다', true); }]] : []);
 }
 
 // ---------- press and hold (hold.js) ----------
@@ -565,23 +619,18 @@ function undoBanner() {
 function renderGame(body) {
   // Machine (from the Machine panel: no separate tab, no pause button).
   const s = settingsMap(['firmwareswitch']);
-  body.append(h('div', { class: 'bigrow' },
-    h('button', { class: 'big', onclick: closeMenu }, svg('play'), '계속하기'),
-    h('button', { class: 'big', onclick: () => {
-      backupThen(() => { tcl('set power off'); tcl('set power on'); });
-      status('전원을 껐다 켰습니다'); closeMenu();
-    } }, svg('power'), '전원 껐다 켜기')),
-  chips([['reset', 'RESET'], ['home', '라이브러리로 나가기']], '', (v) => {
+  // Saves first (the thumb row has 계속하기, quick save/load, screenshot).
+  body.append(chips([['save', '저장'], ['rewind', '되감기']], ui.gameSeg, (v) => { ui.gameSeg = v; render(); }, 'segtop'));
+  if (ui.gameSeg === 'rewind') renderRewind(body); else renderSaves(body);
+
+  body.append(label('기계'), chips([['power', '전원 껐다 켜기'], ['reset', '리셋']], '', (v) => {
     if (v === 'reset') { backupThen(() => run('reset')); status('리셋했습니다'); closeMenu(); }
-    else goHome();
+    else { backupThen(() => { tcl('set power off'); tcl('set power on'); }); status('전원을 껐다 켰습니다'); closeMenu(); }
   }, 'wide'));
   if (s.firmwareswitch !== undefined) {
     body.append(h('div', { class: 'row' }, h('div', { class: 'grow' }, '펌웨어 스위치', h('div', { class: 'sub' }, '전원을 껐다 켜면 적용')),
       toggle(isOn(s.firmwareswitch), (v) => run('set firmwareswitch ' + (v ? 'on' : 'off')))));
   }
-
-  body.append(chips([['save', '저장'], ['rewind', '되감기']], ui.gameSeg, (v) => { ui.gameSeg = v; render(); }, 'segtop'));
-  if (ui.gameSeg === 'rewind') renderRewind(body); else renderSaves(body);
 
   body.append(label('메뉴'),
     h('div', { class: 'row' }, '메뉴를 열면 일시정지', toggle(pauseOnMenu(), (on) => { setPref('pauseOnMenu', on ? 'on' : 'off'); if (bridge.setPauseOnMenu) bridge.setPauseOnMenu(on); })),
@@ -604,11 +653,7 @@ function renderSaves(body) {
   const g = gameBase();
   const quick = g + '_quick', auto = g + '_auto';
   if (st[auto]) body.append(h('div', { class: 'sub autoline' }, '마지막 자동 저장 · ' + ago(st[auto])));
-  body.append(h('div', { class: 'bigrow' },
-    holdable(h('button', { class: 'big', onclick: () => { run('savestate ' + q(quick), '빠른 저장 완료'); render(); } },
-      svg('save'), '빠른 저장', h('span', { class: 'sub' }, st[quick] ? ago(st[quick]) : '비어 있음')), saveItems),
-    holdable(h('button', { class: 'big', disabled: !st[quick], onclick: () => { loadState(quick, '빠른 저장'); closeMenu(); } },
-      svg('load'), '빠른 불러오기', h('span', { class: 'sub' }, st[quick] ? ago(st[quick]) : '')), loadItems)));
+  if (st[quick]) body.append(h('div', { class: 'sub autoline' }, '빠른 저장 · ' + ago(st[quick])));
   body.append(h('button', { class: 'btn wide', onclick: () => {
     let n = 1; while (st[g + '_' + n]) n++;
     run('savestate ' + q(g + '_' + n), '저장 ' + n + ' 만들었습니다'); render();
@@ -944,19 +989,6 @@ const MONITORS = [['normal', '컬러'], ['monochrome_white', '흑백'], ['monoch
 const ORIENT = [['auto', '자동'], ['landscape', '가로'], ['portrait', '세로']];
 function renderVideo(body) {
   const s = settingsMap(['scale_algorithm', 'scanline', 'blur', 'glow', 'brightness']);
-  if (bridge.orientation) {
-    const o = bridge.orientation();
-    body.append(block('화면 방향', chips(ORIENT, o, (v) => { bridge.setOrientation(v); status(v === 'auto' ? '휴대폰 방향을 따라 돌아갑니다' : (v === 'portrait' ? '세로' : '가로') + '로 고정했습니다'); render(); }),
-      note('게임 화면 오른쪽 위 ⟳ 회전 버튼으로도 바꿉니다. 세로에서는 아래에 조이패드와 키보드가 나옵니다.')));
-  }
-  if (bridge.systemBars) {
-    const sb = JSON.parse(bridge.systemBars());
-    body.append(block('상태 표시줄 · 내비게이션 바',
-      h('div', { class: 'row' }, h('div', { class: 'grow' }, '숨기기', h('div', { class: 'sub' }, '가장자리에서 쓸어 넘기면 잠깐 나타납니다')),
-        toggle(sb.hide, (v) => { bridge.setSystemBars(v, sb.cutout); status(v ? '바를 숨겼습니다' : '바를 보입니다'); render(); })),
-      h('div', { class: 'row' }, h('div', { class: 'grow' }, '노치 영역까지 쓰기', h('div', { class: 'sub' }, '끄면 게임 화면과 버튼이 노치를 피합니다')),
-        toggle(sb.cutout, (v) => { bridge.setSystemBars(sb.hide, v); render(); }))));
-  }
   const preset = VIDEO_PRESETS.find(([, p]) => Object.entries(p).every(([k, v]) => Number(s[k]) === v || String(s[k]) === String(v)));
   body.append(block('스타일', chips(VIDEO_PRESETS.map(([l]) => [l, l]), preset ? preset[0] : '', (l) => {
     for (const [k, v] of Object.entries(VIDEO_PRESETS.find((p) => p[0] === l)[1])) tcl('set ' + k + ' ' + v);
@@ -970,6 +1002,23 @@ function renderVideo(body) {
   body.append(slider('밝기', 'brightness', s.brightness, -100, 100, 5, ''),
     navRow('세부 조정', '주사선, 번짐, 잔광, 노이즈, 대비, 감마', openVideoDetail),
     navRow('호환성 · 성능', '스프라이트 깜박임', openCompat));
+  // Set once and rarely touched: below the picture settings.
+  screenBlocks(body);
+}
+function screenBlocks(body) {
+  if (bridge.orientation) {
+    const o = bridge.orientation();
+    body.append(block('화면 방향', chips(ORIENT, o, (v) => { bridge.setOrientation(v); status(v === 'auto' ? '휴대폰 방향을 따라 돌아갑니다' : (v === 'portrait' ? '세로' : '가로') + '로 고정했습니다'); render(); }),
+      note('게임 화면 오른쪽 위 ⟳ 회전 버튼으로도 바꿉니다. 세로에서는 아래에 조이패드와 키보드가 나옵니다.')));
+  }
+  if (bridge.systemBars) {
+    const sb = JSON.parse(bridge.systemBars());
+    body.append(block('상태 표시줄 · 내비게이션 바',
+      h('div', { class: 'row' }, h('div', { class: 'grow' }, '숨기기', h('div', { class: 'sub' }, '가장자리에서 쓸어 넘기면 잠깐 나타납니다')),
+        toggle(sb.hide, (v) => { bridge.setSystemBars(v, sb.cutout); status(v ? '바를 숨겼습니다' : '바를 보입니다'); render(); })),
+      h('div', { class: 'row' }, h('div', { class: 'grow' }, '노치 영역까지 쓰기', h('div', { class: 'sub' }, '끄면 게임 화면과 버튼이 노치를 피합니다')),
+        toggle(sb.cutout, (v) => { bridge.setSystemBars(sb.hide, v); render(); }))));
+  }
 }
 function openVideoDetail() {
   openPage('화면 세부 조정', (body) => {
@@ -1312,11 +1361,8 @@ $('closeBtn').onclick = () => { if (isOn(tclOk('debug breaked', '0'))) tcl('debu
 $('scrim').onclick = $('closeBtn').onclick;
 $('backBtn').onclick = closePage;
 $('homeBtn').onclick = goHome;
-$('shotBtn').onclick = () => {
-  const r = run('screenshot -prefix ' + q(gameBase() + '_'));
-  if (r.ok) status('스크린샷 저장: ' + baseName(r.result), false,
-    bridge.share ? [['공유', () => { if (!bridge.share(r.result.trim(), 'image/png')) status('공유할 수 없습니다', true); }]] : []);
-};
+$('backBtn').append(omniIcon('back')); $('homeBtn').append(omniIcon('library')); $('closeBtn').append(omniIcon('close'));
+$('body').addEventListener('scroll', fade, { passive: true });
 
 // ---------- browser preview (no openMSX) ----------
 function mockBridge() {
