@@ -1,6 +1,6 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
-  "productName": "openMSX Mobile",
+  "productName": "OmniMSX",
   "version": "0.1.0",
   "identifier": "org.openmsx.mobile",
   "build": {
@@ -9,7 +9,7 @@
   "app": {
     "windows": [
       {
-        "title": "openMSX",
+        "title": "OmniMSX",
         "width": 390,
         "height": 844,
         "resizable": true,

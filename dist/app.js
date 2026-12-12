@@ -1,4 +1,4 @@
-// openMSX mobile launcher: library + settings. The game screen is native.
+// OmniMSX launcher: library + settings. The game screen is native.
 const invoke = window.__TAURI__ ? window.__TAURI__.core.invoke : null;
 const $ = (id) => document.getElementById(id);
 
@@ -114,11 +114,17 @@ function renderMachines() {
 async function refresh() {
   if (!invoke) { $('hint').textContent = '미리보기 모드: Tauri 밖에서 열렸습니다.'; return; }
   try {
-    state.roms = await invoke('list_roms');
-    const folder = await invoke('rom_folder');
-    $('romFolder').textContent = folder;
-    $('hint').textContent = state.roms.length ? '' :
-      '아직 소프트웨어가 없습니다. 직접 가진 ROM·디스크 파일을 이 폴더에 넣고 새로고침하세요: ' + folder;
+    const st = await invoke('storage_status');
+    $('storage').hidden = st.granted;
+    $('romFolder').textContent = 'Documents/OmniMSX';
+    if (!st.granted) {
+      state.roms = [];
+      $('hint').textContent = '';
+    } else {
+      state.roms = await invoke('list_roms');
+      $('hint').textContent = state.roms.length ? '' :
+        '아직 소프트웨어가 없습니다. 직접 가진 파일을 Documents/OmniMSX의 roms·disks·tapes 폴더에 넣고 새로고침하세요. BIOS는 bios 폴더에 넣으면 됩니다.';
+    }
   } catch (e) { $('hint').textContent = '목록을 읽지 못했습니다: ' + e; }
   renderList();
 }
@@ -147,6 +153,9 @@ $('toSettings').onclick = () => { renderMachines(); renderPrefs(); show('setting
 $('back').onclick = () => show('library');
 $('bootBtn').onclick = () => launch(null);
 $('refreshBtn').onclick = refresh;
+$('storageBtn').onclick = async () => {
+  try { await invoke('request_storage'); } catch (e) { toast('권한 화면을 열지 못했습니다: ' + e); }
+};
 $('resumeBtn').onclick = () => launch(state.last && state.last.entry);
 $('q').oninput = (e) => { state.query = e.target.value; renderList(); };
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });

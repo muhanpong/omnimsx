@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>openMSX</title>
+<title>OmniMSX</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -30,6 +30,14 @@
     <button class="play" id="resumeBtn" aria-label="이어하기">
       <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4v16l13-8z"/></svg>
     </button>
+  </section>
+
+  <section class="storage" id="storage" hidden>
+    <div class="grow">
+      <div class="title">저장소 접근이 필요합니다</div>
+      <div class="sub">ROM·BIOS·세이브를 Documents/OmniMSX 폴더에 두고 씁니다. 다음 화면에서 OmniMSX의 "모든 파일 접근"을 켜 주세요.</div>
+    </div>
+    <button class="primary small" id="storageBtn">허용하기</button>
   </section>
 
   <div class="sectionhead"><h2>내 소프트웨어</h2><span class="sub" id="count"></span></div>
@@ -61,7 +69,7 @@
   <h2 class="label">정보</h2>
   <div class="row">openMSX 코어<span class="sub">fork 306ff16 + GLES 3.0</span></div>
   <div class="row">라이선스<span class="sub">GPL-2.0</span></div>
-  <div class="row">ROM 폴더<span class="sub" id="romFolder">-</span></div>
+  <div class="row">사용자 폴더<span class="sub" id="romFolder">-</span></div>
 </main>
 
 <div class="toast" id="toast" hidden></div>

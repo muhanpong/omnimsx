@@ -27,7 +27,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.ArrayList;
-import java.util.Arrays;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.util.zip.ZipEntry;
@@ -40,7 +39,8 @@ import java.util.zip.ZipInputStream;
  *   "cart"     path of a cartridge ROM to insert (optional)
  *   "disk"     path of a disk image to insert (optional)
  *   "commands" Tcl commands run at start-up (-command), e.g. settings
- *   "romDir"   folder the in-game media picker lists
+ *   "romDir"   the user folder (Documents/OmniMSX); the in-game media
+ *              picker lists it and its roms/, disks/, tapes/ folders
  *
  * On top of the SDL surface sits a small menu button and, when opened, the
  * in-game menu: a WebView showing assets/ingame/, which drives openMSX
@@ -64,6 +64,8 @@ public class OpenMSXActivity extends SDLActivity {
         try {
             extractShareIfNeeded(share);
             home.mkdirs();
+            // saves, screenshots and system ROMs live in Documents/OmniMSX.
+            if (OmniStorage.ensureFolders(this)) OmniStorage.linkInto(home);
             Os.setenv("OPENMSX_SYSTEM_DATA", share.getAbsolutePath(), true);
             Os.setenv("OPENMSX_HOME", home.getAbsolutePath(), true);
         } catch (IOException | ErrnoException e) {
@@ -175,18 +177,12 @@ public class OpenMSXActivity extends SDLActivity {
         /** Files in the ROM folder, for swapping media: JSON [{name,path,kind}]. */
         @JavascriptInterface
         public String listMedia() {
+            // Documents/OmniMSX and its roms/, disks/, tapes/ folders.
             JSONArray a = new JSONArray();
-            String dir = getIntent().getStringExtra("romDir");
-            File[] files = dir != null ? new File(dir).listFiles() : null;
-            if (files != null) {
-                Arrays.sort(files, (x, y) -> x.getName().compareToIgnoreCase(y.getName()));
-                for (File f : files) {
-                    String kind = kindOf(f.getName());
-                    if (kind == null) continue;
-                    JSONObject o = new JSONObject();
-                    try { o.put("name", f.getName()); o.put("path", f.getAbsolutePath()); o.put("kind", kind); } catch (Exception ignored) { }
-                    a.put(o);
-                }
+            for (File f : OmniStorage.mediaFiles()) {
+                JSONObject o = new JSONObject();
+                try { o.put("name", f.getName()); o.put("path", f.getAbsolutePath()); o.put("kind", kindOf(f.getName())); } catch (Exception ignored) { }
+                a.put(o);
             }
             return a.toString();
         }
