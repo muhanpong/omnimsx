@@ -136,6 +136,7 @@ class OpenMSXPlugin(private val activity: Activity) : Plugin(activity) {
             fun walk(dir: File, depth: Int) {
                 val kids = dir.listFiles() ?: return
                 for (f in kids) {
+                    if (f.name.startsWith(".")) continue
                     if (f.isDirectory) { if (depth < 3) walk(f, depth + 1); continue }
                     if (f.length() > (16L shl 20)) continue
                     val key = f.absolutePath + "|" + f.length() + "|" + f.lastModified()
