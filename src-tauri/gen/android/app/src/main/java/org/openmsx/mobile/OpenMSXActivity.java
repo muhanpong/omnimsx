@@ -455,6 +455,7 @@ public class OpenMSXActivity extends SDLActivity {
         } else {
             menuView.evaluateJavascript("window.onMenuClose && onMenuClose()", null);
             pauseIo.execute(this::resumeAfterMenu);
+            if (controls != null) controls.refreshPort();
             if (mSurface != null) mSurface.requestFocus();
         }
     }
@@ -607,6 +608,9 @@ public class OpenMSXActivity extends SDLActivity {
         /** On-screen controls: "pad" | "keys" | "hidden". */
         @JavascriptInterface
         public String controls() { return controls != null ? controls.mode() : GameControls.HIDDEN; }
+        /** The input tab plugged or unplugged something: the pad follows port 1 (JoyMega layout). */
+        @JavascriptInterface
+        public void portsChanged() { if (controls != null) controls.refreshPort(); }
         @JavascriptInterface
         public void setControls(String m) { runOnUiThread(() -> { if (controls != null) controls.setMode(m); }); }
 

@@ -21,6 +21,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Properties;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -49,6 +50,12 @@ final class GameControls {
     private String mode;
     private HoldMenu hold;
     private int lastW, lastH;
+    /** Port 1 has a JoyMega (Mega Drive pad) plugged: the pad shows A B C / X Y Z. */
+    private volatile boolean mega;
+    /** Quick-key remaps, slot (F1..F5, STOP, ESC, RET) -> "label,row,bit"; filesDir/ui/quickkeys. */
+    private final Properties remap = new Properties();
+    /** Pick mode: the keyboard is up to choose a key for this slot; null = off. */
+    private String pickSlot;
 
     GameControls(Activity act, ViewGroup root, OpenMSXControl control) {
         this.act = act;
@@ -61,8 +68,58 @@ final class GameControls {
         root.addView(left);
         root.addView(right);
         mode = readMode(act);
-        io.execute(this::bindJoystickKeys);
+        loadRemap();
+        io.execute(() -> { if (bindJoystickKeys()) checkPort(); });
     }
+
+    // ---------- JoyMega on port 1 ----------
+    /** Re-reads what is in port 1 (after the menu closes, or the input tab plugs something). */
+    void refreshPort() { io.execute(this::checkPort); }
+    private void checkPort() {
+        OpenMSXControl.Reply r = control.command("plug joyporta");
+        if (!r.ok) return;
+        boolean m = r.text != null && r.text.contains("joymega");
+        if (m != mega) { mega = m; act.runOnUiThread(() -> { releaseAll(); layout(lastW, lastH, true); }); }
+    }
+
+    // ---------- quick-key remap ----------
+    private File remapFile() { return new File(act.getFilesDir(), "ui/quickkeys"); }
+    private void loadRemap() {
+        try (java.io.FileInputStream in = new java.io.FileInputStream(remapFile())) { remap.load(in); }
+        catch (Exception ignored) { }
+    }
+    private void saveRemap() {
+        try {
+            File f = remapFile(); f.getParentFile().mkdirs();
+            try (java.io.FileOutputStream out = new java.io.FileOutputStream(f)) { remap.store(out, "OmniMSX quick keys"); }
+        } catch (Exception e) { Log.w(TAG, "quickkeys", e); }
+    }
+    /** A quick key for a slot, remapped if the player changed it. */
+    private Btn quick(RectF r, String slot, int row, int bit) {
+        String v = remap.getProperty(slot);
+        Btn b = null;
+        if (v != null) {
+            String[] p = v.split(",");
+            try { if (p.length == 3) b = Btn.matrix(r, p[0], Integer.parseInt(p[1]), Integer.parseInt(p[2])); }
+            catch (NumberFormatException ignored) { }
+        }
+        if (b == null) b = Btn.matrix(r, slot, row, bit);
+        b.slot = slot;
+        return b;
+    }
+    private void startPick(String slot) {
+        pickSlot = slot;
+        setMode(KEYS);
+    }
+    private void pick(Btn k) {
+        String slot = pickSlot;
+        pickSlot = null;
+        if (slot.equals(k.label)) remap.remove(slot);
+        else remap.setProperty(slot, k.label + "," + k.row + "," + k.bit);
+        saveRemap();
+        closeKeyboard();
+    }
+    private void cancelPick() { pickSlot = null; closeKeyboard(); }
 
     // ---------- mode (pad / keys / hidden), kept in filesDir/ui/controls ----------
     static String readMode(Context c) {
@@ -89,7 +146,17 @@ final class GameControls {
     /** Related keys offered when a key is held; null = plain key (no hold). */
     private List<HoldMenu.Item> altsFor(Btn b) {
         List<HoldMenu.Item> l = new ArrayList<>();
-        if (b.type == Btn.MATRIX && b.label.matches("F[1-5]")) {
+        if (b.slot != null && remap.getProperty(b.slot) != null) {
+            // A remapped quick key: its own key, the original back, or change again.
+            String slot = b.slot;
+            l.add(new HoldMenu.Item(b.label, () -> combo(new int[][] { {b.row, b.bit} })));
+            l.add(new HoldMenu.Item("원래대로 (" + slot + ")", () -> { remap.remove(slot); saveRemap(); layout(lastW, lastH, true); }));
+            l.add(new HoldMenu.Item("이 버튼 바꾸기", () -> startPick(slot)));
+            return l;
+        }
+        if (b.type == Btn.MATRIX && b.slot != null && "ESC".equals(b.label)) {
+            l.add(new HoldMenu.Item("ESC", () -> combo(new int[][] { {7, 2} })));
+        } else if (b.type == Btn.MATRIX && b.label.matches("F[1-5]")) {
             int n = b.label.charAt(1) - '0';
             l.add(new HoldMenu.Item("F" + (n + 5) + "  (SHIFT+F" + n + ")", () -> combo(new int[][] { {6, 0}, {b.row, b.bit} })));
             l.add(new HoldMenu.Item(b.label, () -> combo(new int[][] { {b.row, b.bit} })));
@@ -110,16 +177,18 @@ final class GameControls {
             l.add(new HoldMenu.Item("\uD83C\uDFAE 조이패드", () -> setMode(PAD)));
             l.add(new HoldMenu.Item("조작 숨기기", () -> setMode(HIDDEN)));
         } else return null;
+        if (b.slot != null) { String slot = b.slot; l.add(new HoldMenu.Item("이 버튼 바꾸기", () -> startPick(slot))); }
         return l;
     }
 
     String mode() { return mode; }
     /** Put the keyboard away: back to what was there before it (pad or nothing). */
-    void closeKeyboard() { setMode(KEYS.equals(beforeKeys) ? PAD : beforeKeys); }
+    void closeKeyboard() { pickSlot = null; setMode(KEYS.equals(beforeKeys) ? PAD : beforeKeys); }
     private String beforeKeys = PAD;
     void setMode(String m) {
         if (!PAD.equals(m) && !KEYS.equals(m) && !HIDDEN.equals(m)) return;
         if (KEYS.equals(m) && !KEYS.equals(mode)) beforeKeys = mode;
+        if (!KEYS.equals(m)) pickSlot = null;
         mode = m;
         try {
             File f = new File(act.getFilesDir(), "ui/controls");
@@ -184,22 +253,54 @@ final class GameControls {
         p.invalidate();
     }
 
+    // Mega Drive keys (JoyMega): host keys bound into joymega1_config.
+    private static final int K_C = KeyEvent.KEYCODE_N, K_X = KeyEvent.KEYCODE_H, K_Y = KeyEvent.KEYCODE_J,
+            K_Z = KeyEvent.KEYCODE_K, K_START = KeyEvent.KEYCODE_P, K_MODE = KeyEvent.KEYCODE_O;
+
+    /** Six round buttons, A B C below and X Y Z above, in a box (right-hand side). */
+    private void megaButtons(Panel p, float x0, float y0, float x1, float y1) {
+        float bw = x1 - x0, bh = y1 - y0;
+        float b = Math.min(bw / 3.5f, bh / 2.3f);
+        float gx = (bw - 3 * b) / 4, cy2 = y1 - b / 2 - bh * 0.04f, cy1 = cy2 - b * 1.15f;
+        String[] top = { "X", "Y", "Z" }, bot = { "A", "B", "C" };
+        int[] tk = { K_X, K_Y, K_Z }, bk = { KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_M, K_C };
+        for (int i = 0; i < 3; i++) {
+            float cx = x0 + gx + b / 2 + i * (b + gx);
+            float lift = (1 - i) * b * 0.12f; // a slight arc, like the pad
+            p.add(Btn.sdl(new RectF(cx - b / 2, cy1 - b / 2 + lift, cx + b / 2, cy1 + b / 2 + lift), top[i], tk[i], true));
+            p.add(Btn.sdl(new RectF(cx - b / 2, cy2 - b / 2 + lift, cx + b / 2, cy2 + b / 2 + lift), bot[i], bk[i], true));
+        }
+    }
+
     // Joypad, portrait: quick-key strip on top, direction pad left, A/B right.
     private void pad(Panel p, int w, int h) {
         float g = dp(6);
         float strip = Math.min(dp(46), h * 0.16f);
-        String[][] quick = { {"F1", "6", "5"}, {"F2", "6", "6"}, {"F3", "6", "7"}, {"F4", "7", "0"}, {"F5", "7", "1"},
+        String[][] quick = mega
+            ? new String[][] { {"F1", "6", "5"}, {"F2", "6", "6"}, {"F3", "6", "7"}, {"STOP", "7", "4"}, {"ESC", "7", "2"}, {"RET", "7", "7"} }
+            : new String[][] { {"F1", "6", "5"}, {"F2", "6", "6"}, {"F3", "6", "7"}, {"F4", "7", "0"}, {"F5", "7", "1"},
                 {"STOP", "7", "4"}, {"ESC", "7", "2"}, {"RET", "7", "7"} };
-        float cw = (w - g) / (quick.length + 1.5f);
+        float cw = (w - g) / (quick.length + (mega ? 2 : 0) + 1.5f);
         float x = g;
+        if (mega) {
+            p.add(Btn.sdl(new RectF(x, g, x + cw - g, strip), "START", K_START, false)); x += cw;
+            p.add(Btn.sdl(new RectF(x, g, x + cw - g, strip), "MODE", K_MODE, false)); x += cw;
+        }
         for (String[] q : quick) {
-            p.add(Btn.matrix(new RectF(x, g, x + cw - g, strip), q[0], Integer.parseInt(q[1]), Integer.parseInt(q[2])));
+            p.add(quick(new RectF(x, g, x + cw - g, strip), q[0], Integer.parseInt(q[1]), Integer.parseInt(q[2])));
             x += cw;
         }
         p.add(Btn.action(new RectF(x, g, w - g, strip), "⌨ 키보드", () -> setMode(KEYS)));
         float top = strip + g * 2, area = h - top - g;
         float d = Math.min(area * 0.92f, w * 0.46f);
         float cy = top + area / 2f;
+        if (mega) {
+            d = Math.min(area * 0.92f, w * 0.4f);
+            p.add(Btn.dpad(new RectF(w * 0.23f - d / 2, cy - d / 2, w * 0.23f + d / 2, cy + d / 2)));
+            megaButtons(p, w * 0.46f, top, w - g, h - g);
+            p.invalidate();
+            return;
+        }
         p.add(Btn.dpad(new RectF(w * 0.27f - d / 2, cy - d / 2, w * 0.27f + d / 2, cy + d / 2)));
         float b = Math.min(d * 0.46f, w * 0.2f);
         float ax = w * 0.85f, ay = cy - b * 0.35f, bx = ax - b * 1.2f, by = cy + b * 0.45f;
@@ -212,7 +313,7 @@ final class GameControls {
     private void padLeft(Panel p, int w, int h) {
         float g = dp(6), k = dp(40);
         p.add(Btn.action(new RectF(g, g + dp(56), w / 2f - g / 2, g + dp(56) + k), "⌨", () -> setMode(KEYS)));
-        p.add(Btn.matrix(new RectF(w / 2f + g / 2, g + dp(56), w - g, g + dp(56) + k), "ESC", 7, 2));
+        p.add(quick(new RectF(w / 2f + g / 2, g + dp(56), w - g, g + dp(56) + k), "ESC", 7, 2));
         float d = Math.min(w - g * 2, h * 0.5f);
         float cx = w / 2f, cy = h - d / 2 - dp(24);
         p.add(Btn.dpad(new RectF(cx - d / 2, cy - d / 2, cx + d / 2, cy + d / 2)));
@@ -224,12 +325,26 @@ final class GameControls {
         float g = dp(6), k = dp(38), top = dp(64);
         String[][] quick = { {"F1", "6", "5"}, {"F2", "6", "6"}, {"F3", "6", "7"}, {"F4", "7", "0"}, {"F5", "7", "1"}, {"RET", "7", "7"} };
         float cw = (w - g) / 3f;
+        if (mega) {
+            // START / MODE / RET, F1 / F2 / STOP; six Mega Drive buttons below.
+            p.add(Btn.sdl(new RectF(g, top, g + cw - g, top + k), "START", K_START, false));
+            p.add(Btn.sdl(new RectF(g + cw, top, g + 2 * cw - g, top + k), "MODE", K_MODE, false));
+            p.add(quick(new RectF(g + 2 * cw, top, w - g, top + k), "RET", 7, 7));
+            float y2 = top + k + g;
+            p.add(quick(new RectF(g, y2, g + cw - g, y2 + k), "F1", 6, 5));
+            p.add(quick(new RectF(g + cw, y2, g + 2 * cw - g, y2 + k), "F2", 6, 6));
+            p.add(quick(new RectF(g + 2 * cw, y2, w - g, y2 + k), "STOP", 7, 4));
+            float by0 = Math.max(y2 + k + g * 3, h - Math.min(h * 0.45f, w * 0.75f));
+            megaButtons(p, g, by0, w - g, h - dp(10));
+            p.invalidate();
+            return;
+        }
         for (int i = 0; i < quick.length; i++) {
             float x = g + (i % 3) * cw, y = top + (i / 3) * (k + g);
-            p.add(Btn.matrix(new RectF(x, y, x + cw - g, y + k), quick[i][0], Integer.parseInt(quick[i][1]), Integer.parseInt(quick[i][2])));
+            p.add(quick(new RectF(x, y, x + cw - g, y + k), quick[i][0], Integer.parseInt(quick[i][1]), Integer.parseInt(quick[i][2])));
         }
         float y3 = top + 2 * (k + g);
-        p.add(Btn.matrix(new RectF(g, y3, g + cw * 1.5f - g, y3 + k), "STOP", 7, 4));
+        p.add(quick(new RectF(g, y3, g + cw * 1.5f - g, y3 + k), "STOP", 7, 4));
         p.add(Btn.matrix(new RectF(g + cw * 1.5f, y3, w - g, y3 + k), "SELECT", 7, 6));
         float b = Math.min(w * 0.4f, h * 0.22f);
         float ax = w - b / 2 - dp(14), ay = h - b * 1.45f, bx = ax - b * 1.15f, by = ay + b * 0.7f;
@@ -255,7 +370,12 @@ final class GameControls {
         float hh = dp(34);
         float rh = Math.min((h - g - hh) / rows, dp(portrait ? 62 : 52));
         float y = h - rows * rh;
-        p.add(Btn.action(new RectF(g, y - hh + g, w - g, y), "\u25BC 키보드 닫기", this::closeKeyboard));
+        if (pickSlot != null) {
+            // Pick mode: the bar says what the next key does; tapping it cancels.
+            Btn bar = Btn.action(new RectF(g, y - hh + g, w - g, y), pickSlot + " 자리에 넣을 키를 누르세요 · 여기를 누르면 취소", this::cancelPick);
+            bar.note = true;
+            p.add(bar);
+        } else p.add(Btn.action(new RectF(g, y - hh + g, w - g, y), "\u25BC 키보드 닫기", this::closeKeyboard));
         for (Object[][] row : KB) {
             float units = 0;
             for (Object[] k : row) units += (Float) k[3];
@@ -296,16 +416,21 @@ final class GameControls {
      * the on-screen pad drives the MSX joystick too. Physical pads keep their
      * own bindings. Retries until openMSX answers on the control socket.
      */
-    private void bindJoystickKeys() {
+    private boolean bindJoystickKeys() {
         String tcl = "apply {{} {set c [set msxjoystick1_config]; if {[string match *keyb* $c]} return;"
                 + " foreach {k v} {UP Up DOWN Down LEFT Left RIGHT Right A Space B M} {dict lappend c $k \"keyb $v\"};"
                 + " set msxjoystick1_config $c}}";
+        // joymega1 (Mega Drive pad): the same pad keys plus C X Y Z, START and MODE (= SELECT).
+        String mega = "catch {apply {{} {set c [set joymega1_config]; if {[string match *keyb* $c]} return;"
+                + " foreach {k v} {UP Up DOWN Down LEFT Left RIGHT Right A Space B M C N X H Y J Z K START P SELECT O} {dict lappend c $k \"keyb $v\"};"
+                + " set joymega1_config $c}}}";
         for (int i = 0; i < 20; i++) {
-            try { Thread.sleep(1500); } catch (InterruptedException e) { return; }
+            try { Thread.sleep(1500); } catch (InterruptedException e) { return false; }
             OpenMSXControl.Reply r = control.command(tcl);
-            if (r.ok) return;
-            if (r.text != null && !r.text.contains("연결 실패")) { Log.w(TAG, "joystick keys: " + r.text); return; }
+            if (r.ok) { control.command(mega); return true; }
+            if (r.text != null && !r.text.contains("연결 실패")) { Log.w(TAG, "joystick keys: " + r.text); control.command(mega); return true; }
         }
+        return false;
     }
 
     // ---------- views ----------
@@ -313,7 +438,8 @@ final class GameControls {
         static final int MATRIX = 0, SDL = 1, DPAD = 2, ACTION = 3;
         final RectF r; final String label; final int type;
         int row, bit, keycode; boolean round; Runnable action;
-        boolean sticky, latched;
+        boolean sticky, latched, note;
+        String slot; // quick-key slot (F1..F5, STOP, ESC, RET), or null
         int pointer = -1;
         boolean pending, holding; Runnable holdTimer; // press-and-hold state
         int dirs; // DPAD: bit0 up, bit1 down, bit2 left, bit3 right
@@ -399,6 +525,12 @@ final class GameControls {
                     int id = e.getPointerId(idx);
                     for (Btn b : btns) {
                         if (b.pointer >= 0 || !b.hit(x, y)) continue;
+                        if (pickSlot != null && b.type == Btn.MATRIX) {
+                            performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                            final Btn k = b;
+                            post(() -> pick(k));
+                            return true;
+                        }
                         if (b.sticky && b.latched) { b.latched = false; press(b, false); invalidate(); return true; }
                         b.pointer = id;
                         if (hold != null && altsFor(b) != null) {
@@ -478,10 +610,10 @@ final class GameControls {
             float rad = getResources().getDisplayMetrics().density * 8;
             for (Btn b : btns) {
                 boolean on = b.pointer >= 0 || b.latched || (b.type == Btn.DPAD && b.dirs != 0);
-                fill.setColor(on && b.type != Btn.DPAD ? 0xFFF2A93B : (opaque ? 0xFF262A34 : 0x88262A34));
+                fill.setColor(on && b.type != Btn.DPAD ? 0xFFF2A93B : b.note ? 0xFF3A2E14 : (opaque ? 0xFF262A34 : 0x88262A34));
                 if (b.round) c.drawOval(b.r, fill); else c.drawRoundRect(b.r, rad, rad, fill);
                 if (b.type == Btn.DPAD) { drawPad(c, b); continue; }
-                text.setColor(on ? 0xFF101217 : 0xFFE8EAF0);
+                text.setColor(on ? 0xFF101217 : b.note ? 0xFFF2A93B : 0xFFE8EAF0);
                 float size = Math.min(b.r.height() * 0.42f, b.r.width() / Math.max(2.2f, b.label.length() * 0.62f));
                 text.setTextSize(size);
                 c.drawText(b.label, b.r.centerX(), b.r.centerY() - (text.descent() + text.ascent()) / 2, text);

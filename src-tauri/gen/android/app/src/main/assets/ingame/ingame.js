@@ -1197,6 +1197,7 @@ function openPort(port) {
     const plug = (v) => {
       if (v && usedBy[v]) tcl('unplug ' + usedBy[v]);
       if (run(v ? 'plug ' + port + ' ' + q(v) : 'unplug ' + port).ok) status(who + ': ' + (v || '비움'));
+      if (bridge.portsChanged) bridge.portsChanged();
       render();
     };
     body.append(chips(quick, me.cur, plug));
@@ -1221,7 +1222,7 @@ function openOtherPorts(names) {
   openPage('기타 포트', (body) => {
     for (const x of readConnectors().filter((y) => names.includes(y.c))) {
       body.append(block(x.c === 'printerport' ? '프린터 포트' : x.c,
-        chips([['', '비움']].concat(x.opts.map(([p]) => [p, p])), x.cur, (v) => { run(v ? 'plug ' + x.c + ' ' + q(v) : 'unplug ' + x.c); render(); })));
+        chips([['', '비움']].concat(x.opts.map(([p]) => [p, p])), x.cur, (v) => { run(v ? 'plug ' + x.c + ' ' + q(v) : 'unplug ' + x.c); if (bridge.portsChanged) bridge.portsChanged(); render(); })));
     }
   });
 }
