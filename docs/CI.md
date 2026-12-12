@@ -10,7 +10,17 @@ and by hand (Actions → Android → Run workflow).
    `omnimsx-<commit>-debug-apk` (kept 30 days).
 2. **smoke-test**: installs the APK on an x86_64 API 34 emulator (ARM
    translation), opens the launcher, then the game screen with C-BIOS, and
-   uploads screenshots and logcat. It doesn't fail the run (`continue-on-error`).
+   uploads screenshots and logcat. It fails when the APK doesn't install, the
+   launcher doesn't stay up, or a Java crash shows in logcat. Results and the
+   game's log lines show as annotations on the PR checks (job logs need a
+   GitHub sign-in).
+
+   The game screen can't run on this emulator: `libopenmsx.so` (arm64) runs
+   under ARM translation with its own libc, so the `OPENMSX_SYSTEM_DATA` /
+   `OPENMSX_HOME` variables that `OpenMSXActivity` sets from Java never reach
+   it, and openMSX stops with "Couldn't find machines/C-BIOS_MSX2+.xml". This
+   is reported as a warning only. Checking the game screen in CI needs an
+   x86_64 build of openMSX or an arm64 emulator.
 
 ## Caching
 
@@ -24,3 +34,5 @@ and by hand (Actions → Android → Run workflow).
 - No system ROMs are used in CI; only C-BIOS from openMSX's share/.
 - Each runner signs with its own debug key, so an APK from CI can't be
   installed over one built elsewhere (uninstall first).
+- openMSX's own messages (stdout/stderr) go to logcat with the tag
+  `openMSX-out` (`NativeLog.java`), on phones as well as in CI.
