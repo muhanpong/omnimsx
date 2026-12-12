@@ -130,6 +130,8 @@ public class OpenMSXActivity extends SDLActivity {
      * toggles the menu. The ☰ button stays a plain toggle.
      */
     private void onBackKey() {
+        // The on-screen keyboard is put away first, like a phone keyboard.
+        if (!menuOpen && controls != null && GameControls.KEYS.equals(controls.mode())) { controls.closeKeyboard(); return; }
         if (!menuOpen || menuView == null) { toggleMenu(); return; }
         menuView.evaluateJavascript("window.onBack ? String(onBack()) : 'false'", r -> {
             if (!"\"true\"".equals(r)) setMenuOpen(false);

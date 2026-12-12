@@ -103,6 +103,9 @@ final class GameControls {
         } else if (b.type == Btn.ACTION && b.label.startsWith("\u2328")) {
             l.add(new HoldMenu.Item("\u2328 키보드", () -> setMode(KEYS)));
             l.add(new HoldMenu.Item("조작 숨기기", () -> setMode(HIDDEN)));
+        } else if (b.type == Btn.ACTION && b.label.startsWith("\u25BC")) {
+            l.add(new HoldMenu.Item("\uD83C\uDFAE 조이패드로", () -> setMode(PAD)));
+            l.add(new HoldMenu.Item("조작 모두 숨기기", () -> setMode(HIDDEN)));
         } else if (b.type == Btn.ACTION && b.label.startsWith("\uD83C\uDFAE")) {
             l.add(new HoldMenu.Item("\uD83C\uDFAE 조이패드", () -> setMode(PAD)));
             l.add(new HoldMenu.Item("조작 숨기기", () -> setMode(HIDDEN)));
@@ -111,8 +114,12 @@ final class GameControls {
     }
 
     String mode() { return mode; }
+    /** Put the keyboard away: back to what was there before it (pad or nothing). */
+    void closeKeyboard() { setMode(KEYS.equals(beforeKeys) ? PAD : beforeKeys); }
+    private String beforeKeys = PAD;
     void setMode(String m) {
         if (!PAD.equals(m) && !KEYS.equals(m) && !HIDDEN.equals(m)) return;
+        if (KEYS.equals(m) && !KEYS.equals(mode)) beforeKeys = mode;
         mode = m;
         try {
             File f = new File(act.getFilesDir(), "ui/controls");
@@ -244,8 +251,11 @@ final class GameControls {
     private void keyboard(Panel p, int w, int h, boolean portrait) {
         float g = dp(4);
         float rows = KB.length;
-        float rh = Math.min((h - g) / rows, dp(portrait ? 62 : 52));
+        // A full-width bar on top says how to put the keyboard away (Android back does too).
+        float hh = dp(34);
+        float rh = Math.min((h - g - hh) / rows, dp(portrait ? 62 : 52));
         float y = h - rows * rh;
+        p.add(Btn.action(new RectF(g, y - hh + g, w - g, y), "\u25BC 키보드 닫기", this::closeKeyboard));
         for (Object[][] row : KB) {
             float units = 0;
             for (Object[] k : row) units += (Float) k[3];
