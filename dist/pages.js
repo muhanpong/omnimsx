@@ -200,14 +200,8 @@ const Pages = (() => {
   const extReady = fetch('extensions.json').then((r) => r.json()).then((l) => { exts = l; }).catch(() => {}).then(() => { extLoaded = true; });
   let machinesLoaded = false; ready.then(() => { machinesLoaded = true; });
   const extById = (id) => exts.find((e) => e.id === id);
-  const EXT_NAME = {
-    fmpac: 'Panasonic FM-PAC', Checkmark_FM_Stereo_PAK: 'Checkmark FM Stereo PAK', scc: 'Konami SCC 카트리지', 'scc+': 'Konami SCC+',
-    audio: 'MSX-AUDIO (BIOS 없이)', Philips_NMS_1205: 'Philips Music Module', 'Panasonic_FS-CA1': 'Panasonic FS-CA1',
-    moonsound: 'MoonSound (OPL4)', gfx9000: 'GFX9000 (V9990)', MIDI_Interface_3: 'MIDI 인터페이스', slotexpander: '슬롯 확장기 (4슬롯)',
-    ram4mb: '메모리 매퍼 4MB', ram2mb: '메모리 매퍼 2MB', ram1mb: '메모리 매퍼 1MB', ram512k: '메모리 매퍼 512KB',
-    ide: 'Sunrise IDE', SunriseIDE_Nextor: 'Sunrise IDE (Nextor)', Beer_IDE: 'Beer IDE', nowind: 'Nowind',
-  };
-  const extLabel = (e) => EXT_NAME[e.id] || ((e.mf && e.mf !== 'openMSX Team' ? e.mf + ' ' : '') + (e.code || e.id.replace(/_/g, ' ')));
+  // Display names and categories come from extensions.json (scripts/ext_cat.py), same as the in-game menu.
+  const extLabel = (e) => e.name || ((e.mf && e.mf !== 'openMSX Team' ? e.mf + ' ' : '') + (e.code || e.id.replace(/_/g, ' ')));
   function extOk(e) { return !e.roms.length || (!!romSet && e.roms.every(([, shas]) => shas.some((x) => romSet.has(x)))); }
   // Uses first; each picks the first model whose ROMs are present.
   const USES = [
@@ -222,15 +216,22 @@ const Pages = (() => {
     { key: 'gfx', name: 'GFX9000', sub: 'V9990 그래픽 카드', ids: ['gfx9000'] },
     { key: 'v9968', name: 'V9968 카트리지', sub: 'HRA! V9968 그래픽 확장 · 화면 출력은 게임 메뉴 › 화면', ids: ['HRA_V9968'] },
   ];
-  const CAT = [['all', '전체'], ['sound', '소리'], ['storage', '디스크·저장'], ['mem', '메모리'], ['gfx', '그래픽'], ['jp', '일본어'], ['etc', '기타']];
-  function catOf(e) {
-    const t = e.type;
-    if (/sound|MIDI/i.test(t)) return 'sound';
-    if (/disk|Flash|SRAM|SD Mapper|hard/i.test(t) || e.id === 'nowind') return 'storage';
-    if (/RAM|memory/i.test(t)) return 'mem';
-    if (/graphics/i.test(t)) return 'gfx';
-    if (/kanji|word/i.test(t)) return 'jp';
-    return 'etc';
+  // Category chips (design: extensions/handoff.md). A chip may hold several cats.
+  const CAT = [['rec', '추천'], ['sound', '소리'], ['fdd', '디스크 드라이브'], ['hdd', '하드디스크·SD'], ['flash', '멀티롬·저장 카트리지'],
+    ['mem', '메모리'], ['gfx', '그래픽'], ['comm', 'MIDI·통신'], ['jp', '일본어'], ['etc', '기타·개발용'], ['all', '전체']];
+  const CHIP_CATS = { flash: ['flash', 'sram'] };
+  const catOf = (e) => e.cat || 'etc';
+  const REC = ['fmpac', 'scc', 'moonsound', '*fdd', 'ram4mb', 'gfx9000', 'MegaFlashROM_SCC+_SD'];
+  // 추천: a few well-known ones; the disk drive is the first one whose ROM is here.
+  function recommended() {
+    const fdd = USES[0].ids.map(extById).filter(Boolean).find(extOk)
+      || exts.find((e) => e.cat === 'fdd' && extOk(e)) || extById(USES[0].ids[0]);
+    return REC.map((id) => (id === '*fdd' ? fdd : extById(id))).filter(Boolean);
+  }
+  function inChip(e, chip) {
+    if (chip === 'all') return true;
+    if (chip === 'rec') return recommended().includes(e);
+    return (CHIP_CATS[chip] || [chip]).includes(catOf(e));
   }
   const machineOf = (p) => byId((p && p.machine) || state.machine) || { slots: 2, has: [] };
   // Cartridge slots: the machine's external slots (+3 with a slot expander)
@@ -336,17 +337,17 @@ const Pages = (() => {
       h('div', { class: 'thumb ' + (extOk(e) ? 'SYS' : 'NEED') }, e.slot ? 'CART' : 'I/O'),
       h('div', { class: 'grow' }, h('div', { class: 'name' }, extLabel(e)), h('div', { class: 'sub' }, sub)));
   }
-  const catName = (c) => (CAT.find(([k]) => k === c) || ['', ''])[1];
-  const extPick = { q: '', cat: 'all' };
+  const catName = (c) => (CAT.find(([k]) => (CHIP_CATS[k] || [k]).includes(c)) || ['', ''])[1];
+  const extPick = { q: '', cat: 'rec' };
   function openExtList(entry, p) {
-    extPick.q = '';
+    extPick.q = ''; extPick.cat = 'rec';
     push('모든 확장기기', (body) => {
       const search = h('input', { type: 'search', placeholder: '이름 검색 (예: FM-PAC, SCC, IDE)', value: extPick.q });
       const list = h('div', { class: 'list' });
       const drawList = () => {
         list.textContent = '';
         const q = extPick.q.trim().toLowerCase();
-        const items = exts.filter((e) => (extPick.cat === 'all' || catOf(e) === extPick.cat)
+        const items = exts.filter((e) => inChip(e, extPick.cat)
           && (!q || (extLabel(e) + ' ' + e.id + ' ' + e.type).toLowerCase().includes(q)));
         const on = items.filter((e) => (p.ext || []).includes(e.id));
         const ok = items.filter((e) => !on.includes(e) && extOk(e));
@@ -356,7 +357,11 @@ const Pages = (() => {
         if (need.length) { list.append(label('ROM 필요 (' + need.length + ')')); need.forEach((e) => list.append(extRow(e, entry, p))); }
       };
       search.oninput = () => { extPick.q = search.value; drawList(); };
-      body.append(h('label', { class: 'search' }, search), chips(CAT, extPick.cat, (v) => { extPick.cat = v; redraw(); }), list);
+      const counted = CAT.map(([k, l]) => [k, l + ' ' + exts.filter((e) => inChip(e, k)).length]);
+      const row = chips(counted, extPick.cat, (v) => { extPick.cat = v; redraw(); });
+      row.classList.add('scrollseg');
+      body.append(h('label', { class: 'search' }, search), row, list);
+      const on = row.querySelector('.on'); if (on) requestAnimationFrame(() => on.scrollIntoView({ inline: 'nearest', block: 'nearest' }));
       drawList();
     });
   }

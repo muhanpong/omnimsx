@@ -44,6 +44,11 @@ for f in sorted(os.listdir(os.path.join(share, 'extensions'))):
     if eid == 'slotexpander': e['adds'] = 4
     out.append(e)
 json.dump(out, open(os.path.join(dist, 'extensions.json'), 'w'), ensure_ascii=False, separators=(',', ':'))
+# categories + display names, and the in-game copy (scripts/ext_cat.py)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ext_cat
+ext_cat.annotate(os.path.join(dist, 'extensions.json'),
+                 os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'src-tauri/gen/android/app/src/main/assets/ingame/extensions.js'))
 
 mpath = os.path.join(dist, 'machines.json')
 ms = json.load(open(mpath))

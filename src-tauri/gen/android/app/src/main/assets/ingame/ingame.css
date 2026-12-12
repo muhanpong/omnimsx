@@ -225,3 +225,8 @@ svg.chevi { width:18px; height:18px; vertical-align:-4px; margin-left:2px; color
 .navrow.addrow svg.i { margin:0 10px; }
 .row.check { border:0; justify-content:flex-start; min-height:48px; }
 .row.check input { width:22px; height:22px; margin:0; accent-color:var(--accent); flex:none; }
+/* Extension category chips: one row, slides sideways, count at the end. */
+.seg.scrollseg { flex-wrap:nowrap; overflow-x:auto; scrollbar-width:none; }
+.seg.scrollseg::-webkit-scrollbar { display:none; }
+.seg.scrollseg .btn { flex:none; min-width:0; max-width:none; padding:0 14px; }
+.pick.need { opacity:.5; }

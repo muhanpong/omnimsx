@@ -173,3 +173,7 @@ svg.chevi { width:18px; height:18px; vertical-align:-4px; margin-left:2px; color
 /* "앞으로 항상 라이브러리에 보관" checkbox under the recommended button */
 .row.check { margin:0; border:0; justify-content:flex-start; min-height:48px; cursor:pointer; }
 .row.check input { width:22px; height:22px; margin:0; accent-color:var(--accent); flex:none; }
+/* Extension category chips: one row, slides sideways, count at the end. */
+.seg.scrollseg { flex-wrap:nowrap; overflow-x:auto; scrollbar-width:none; }
+.seg.scrollseg::-webkit-scrollbar { display:none; }
+.seg.scrollseg button { flex:none; min-width:0; padding:0 14px; white-space:nowrap; }

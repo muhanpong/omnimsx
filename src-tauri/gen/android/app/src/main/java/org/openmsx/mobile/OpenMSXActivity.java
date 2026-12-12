@@ -655,6 +655,20 @@ public class OpenMSXActivity extends SDLActivity {
         /** On-screen controls: "pad" | "keys" | "hidden". */
         @JavascriptInterface
         public String controls() { return controls != null ? controls.mode() : GameControls.HIDDEN; }
+        /** sha1 of the system ROMs the launcher indexed (its "omnimsx-sha1" cache), as a JSON array. */
+        @JavascriptInterface
+        public String systemRomSha1s() {
+            org.json.JSONArray a = new org.json.JSONArray();
+            java.util.HashSet<String> seen = new java.util.HashSet<>();
+            String home = new File(getFilesDir(), "home/share/systemroms").getAbsolutePath();
+            for (java.util.Map.Entry<String, ?> en : getSharedPreferences("omnimsx-sha1", MODE_PRIVATE).getAll().entrySet()) {
+                // keys are "path|size|mtime"; only files still there count
+                String path = en.getKey().split("\\|")[0];
+                if (!path.startsWith(home) || !new File(path).exists() || !(en.getValue() instanceof String)) continue;
+                for (String one : ((String) en.getValue()).split(" ")) if (!one.isEmpty() && seen.add(one)) a.put(one);
+            }
+            return a.toString();
+        }
         /** Direction control: "dpad 45" / "stick 45" (style, diagonal width in degrees). */
         @JavascriptInterface
         public String padStyle() { return controls != null ? controls.padStyle() : "dpad 45"; }
