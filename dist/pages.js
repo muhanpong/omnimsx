@@ -204,6 +204,7 @@ const Pages = (() => {
     { key: 'hdd', name: '하드디스크 (IDE)', sub: 'Nextor 하드디스크 이미지', ids: ['SunriseIDE_Nextor', 'ide', 'Beer_IDE'] },
     { key: 'midi', name: 'MIDI', sub: 'MIDI 인터페이스', ids: ['MIDI_Interface_3'] },
     { key: 'gfx', name: 'GFX9000', sub: 'V9990 그래픽 카드', ids: ['gfx9000'] },
+    { key: 'v9968', name: 'V9968 카트리지', sub: 'HRA! V9968 그래픽 확장 · 화면 출력은 게임 메뉴 › 화면', ids: ['HRA_V9968'] },
   ];
   const CAT = [['all', '전체'], ['sound', '소리'], ['storage', '디스크·저장'], ['mem', '메모리'], ['gfx', '그래픽'], ['jp', '일본어'], ['etc', '기타']];
   function catOf(e) {

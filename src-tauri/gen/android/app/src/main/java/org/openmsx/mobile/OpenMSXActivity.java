@@ -347,6 +347,20 @@ public class OpenMSXActivity extends SDLActivity {
         @JavascriptInterface
         public String gameBase() { return OpenMSXActivity.this.gameBase(); }
 
+        /** Mapper chosen for this game's cartridge, "" = openMSX guesses. */
+        @JavascriptInterface
+        public String romType() { return readRomType(); }
+        @JavascriptInterface
+        public void setRomType(String t) {
+            File f = romTypeFile();
+            try {
+                if (t == null || t.isEmpty()) { f.delete(); return; }
+                if (!t.matches("[A-Za-z0-9_+-]{1,40}")) return;
+                f.getParentFile().mkdirs();
+                java.nio.file.Files.write(f.toPath(), t.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            } catch (Exception e) { Log.w(TAG, "romtype", e); }
+        }
+
         /** PerfMonitor record for this game, JSON (see PerfMonitor.report). */
         @JavascriptInterface
         public String perfReport() { return perf != null ? perf.report() : "{}"; }
@@ -463,6 +477,16 @@ public class OpenMSXActivity extends SDLActivity {
      * other than [A-Za-z0-9가-힣_-] replaced by _, at most 40 characters.
      * Same rule as gameBase() in assets/ingame/ingame.js.
      */
+    private File romTypeFile() { return new File(getFilesDir(), "ui/romtype/" + gameBase()); }
+    private String readRomType() {
+        try {
+            File f = romTypeFile();
+            if (!f.exists()) return "";
+            String t = new String(java.nio.file.Files.readAllBytes(f.toPath()), java.nio.charset.StandardCharsets.UTF_8).trim();
+            return t.matches("[A-Za-z0-9_+-]{1,40}") ? t : "";
+        } catch (Exception e) { return ""; }
+    }
+
     String gameBase() {
         String f = getIntent().getStringExtra("cart");
         if (f == null || f.isEmpty()) f = getIntent().getStringExtra("disk");
@@ -546,7 +570,13 @@ public class OpenMSXActivity extends SDLActivity {
             args.add("-ext"); args.add(e);
         }
         String cart = resolve(getIntent().getStringExtra("cart"));
-        if (cart != null) { args.add("-cart"); args.add(cart); }
+        if (cart != null) {
+            // Mapper picked in the menu for this game (MSX.setRomType).
+            // openMSX wants -romtype right after the ROM it applies to.
+            args.add("-cart"); args.add(cart);
+            String rt = readRomType();
+            if (!rt.isEmpty()) { args.add("-romtype"); args.add(rt); }
+        }
         String disk = workCopy(resolve(getIntent().getStringExtra("disk")));
         if (disk != null) { args.add("-diska"); args.add(disk); }
         String[] commands = getIntent().getStringArrayExtra("commands");

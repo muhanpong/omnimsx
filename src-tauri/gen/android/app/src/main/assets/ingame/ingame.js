@@ -106,6 +106,23 @@ proc connectors {} {
   }
   return $r
 }
+proc mapper {slot} {
+  if {[catch {dict get [machine_info media $slot] mappertype} m]} {return ""}
+  return $m
+}
+proc romtypes {} {
+  set r {}
+  foreach t [openmsx_info romtype] {
+    set d ""; catch {set d [dict get [openmsx_info romtype $t] description]}
+    lappend r [list $t $d]
+  }
+  return $r
+}
+proc vsources {} {
+  set v ""; catch {set v $::videosource}
+  set all {}; catch {set all [lindex [openmsx_info setting videosource] 2]}
+  list $v $all
+}
 proc states {} {
   catch {list_savestates}
   set r {}
@@ -334,7 +351,8 @@ function tabHold(id) {
         return item(lab + (path ? ' 바꾸기' : ' 넣기'), inTab('media', () => openDevice(sl, kind, lab)));
       })];
     }
-    case 'video': return [item('세부 설정', inTab('video', openVideoDetail)), item('호환성 · 성능', inTab('video', openCompat)),
+    case 'video': return [...(() => { const vs = vsources(); return vs.all.length > 1 ? vs.all.filter((v) => v !== vs.cur).map((v) => item('출력: ' + (VSRC_LABEL[v] || v), () => setVsource(v))) : []; })(),
+      item('세부 설정', inTab('video', openVideoDetail)), item('호환성 · 성능', inTab('video', openCompat)),
       bridge.setOrientation ? item('가로로 고정', () => { bridge.setOrientation('landscape'); status('가로로 고정했습니다'); }) : null,
       bridge.setOrientation ? item('세로로 고정', () => { bridge.setOrientation('portrait'); status('세로로 고정했습니다'); }) : null];
     case 'sound': {
@@ -379,6 +397,7 @@ const PAGES = {
   'speed.slow': () => openSlow(),
   'sound.chips': () => openChips(),
   'ext.list': () => openExtList(),
+  'video.gfx': () => { ui.stack = []; ui.tab = 'video'; render(); },
   'ext.add': (a) => pickExtension(a && a.filter),
   'input.port': (a) => openPort(a.port),
   'input.help': () => openHelp(),
@@ -411,6 +430,7 @@ const RELATED = {
     { to: 'ext.list', label: '확장 기기', sub: (c) => c.exts.length ? '꽂힘: ' + c.exts.join(', ') : '꽂힌 확장 없음' },
     { to: 'ext.add', args: { filter: 'sound' }, label: '음원 확장 더 꽂기', sub: () => 'FM-PAC, SCC, MoonSound…' }],
   'ext.list': [
+    { to: 'video.gfx', when: (c) => c.exts.some((e) => /V9968|gfx9000/i.test(e)), label: '화면 출력', sub: () => '그래픽 칩마다 화면이 따로 · 화면 탭' },
     { to: 'sound.chips', when: (c) => c.exts.some((e) => SOUND_EXT.test(e)), label: '음원 칩', sub: () => '칩별 음량과 좌우 위치' }],
   'ext.add': [
     { to: 'sound.chips', when: (c) => c.exts.some((e) => SOUND_EXT.test(e)), label: '음원 칩', sub: () => '칩별 음량과 좌우 위치' }],
@@ -706,9 +726,13 @@ function renderMedia(body) {
     body.append(h('div', { class: 'card' },
       h('div', { class: 'badge ' + kind }, kind === 'ROM' ? 'CART' : kind),
       holdable(h('button', { class: 'grow plain', onclick: () => { if (slot !== 'hda') openDevice(slot, kind, lab); } },
-        h('div', { class: 'sub' }, lab + ' · 눌러서 바꾸기' + (slot === 'diska' ? ' · 길게 눌러 디스크 세트' : '')), h('div', { class: 'name' }, baseName(path))),
-        () => slot === 'diska' ? diskSetItems() : []),
+        h('div', { class: 'sub' }, lab + ' · 눌러서 바꾸기' + (slot === 'diska' ? ' · 길게 눌러 디스크 세트' : slot.startsWith('cart') ? ' · 길게 눌러 매퍼' : '')), h('div', { class: 'name' }, baseName(path))),
+        () => slot === 'diska' ? diskSetItems() : slot.startsWith('cart') ? mapperItems(slot, path) : []),
       btns));
+    if (slot.startsWith('cart')) {
+      const m = tclOk('mobileui::mapper ' + slot);
+      if (m) body.append(navRow('매퍼 · ' + m, savedMapper(slot) ? '직접 고름' : 'openMSX 추정 · 안 맞으면 바꾸기', () => openMapper(slot, path)));
+    }
   }
   // Empty devices: one chip row.
   if (empty.length) {
@@ -755,6 +779,96 @@ function openDevice(slot, kind, lab) {
   }, 'media.device', { slot, kind });
 }
 
+// ---------- 카트리지 매퍼 ----------
+// openMSX guesses the mapper (softwaredb by sha1, else a heuristic). When it
+// guesses wrong the game hangs or shows garbage; re-inserting the same file
+// with -romtype fixes it. The choice is kept per game (MSX.setRomType ->
+// filesDir/ui/romtype/<game>, passed as -romtype on the next start).
+const COMMON_MAPPERS = [['KonamiSCC', '코나미 SCC'], ['Konami', '코나미'], ['ASCII8', 'ASCII 8K'], ['ASCII16', 'ASCII 16K'], ['ASCII16X', 'ASCII 16K X'], ['Mirrored', '일반 (작은 ROM)']];
+function savedMapper(slot) { return slot === 'carta' && bridge.romType ? bridge.romType() : ''; }
+function setMapper(slot, path, type) {
+  let ok = false;
+  backupThen(() => {
+    ok = run(slot + ' insert ' + q(path) + (type ? ' -romtype ' + type : '')).ok;
+    if (ok) tcl('reset');
+  });
+  if (!ok) return;
+  if (slot === 'carta' && bridge.setRomType) bridge.setRomType(type || '');
+  status((type ? '매퍼 ' + type + ' 적용' : '매퍼 자동 추정') + ' · 카트리지를 다시 꽂고 리셋했습니다' + (slot === 'carta' ? '. 다음 실행에도 적용됩니다' : ''), false,
+    [['계속하기', closeMenu]]);
+  render();
+}
+function mapperItems(slot, path) {
+  const cur = tclOk('mobileui::mapper ' + slot);
+  const l = COMMON_MAPPERS.filter(([t]) => t !== cur).slice(0, 4).map(([t, lab]) => item(lab + ' (' + t + ')', () => setMapper(slot, path, t)));
+  if (savedMapper(slot)) l.push(item('자동 추정으로', () => setMapper(slot, path, '')));
+  l.push(item('매퍼 전체 목록 ›', () => openMapper(slot, path)));
+  return l;
+}
+function openMapper(slot, path) {
+  const all = tclList(tclOk('mobileui::romtypes')).map(tclList);
+  openPage('매퍼 · ' + (MEDIA_LABEL[slot] || [slot])[0], (body) => {
+    const me = topPage();
+    const cur = tclOk('mobileui::mapper ' + slot), saved = savedMapper(slot);
+    body.append(block('지금', h('div', { class: 'name' }, cur || '알 수 없음'),
+      note(saved ? '이 게임에 직접 고른 매퍼입니다.' : 'openMSX가 추정한 매퍼입니다. 게임이 멈추거나 화면이 깨지면 다른 매퍼를 골라 보세요.')));
+    body.append(block('자주 쓰는 매퍼', chips(COMMON_MAPPERS.map(([t, lab]) => [t, lab]), cur, (t) => setMapper(slot, path, t)),
+      saved ? chips([['', '자동 추정으로 되돌리기']], 'x', () => setMapper(slot, path, '')) : null,
+      note('바꾸면 카트리지를 다시 꽂고 리셋합니다. 바꾸기 전 상태는 되돌리기 띠로 돌아갈 수 있습니다.')));
+    const search = h('input', { class: 'search', type: 'search', placeholder: '매퍼 검색 (예: konami, ascii, msx-dos2)', value: me.q || '' });
+    const list = h('div');
+    const draw = () => {
+      list.textContent = '';
+      const f = search.value.trim().toLowerCase();
+      for (const [t, d] of all.filter(([t, d]) => !f || (t + ' ' + d).toLowerCase().includes(f)).slice(0, 120)) {
+        list.append(h('button', { class: 'pick' + (t === cur ? ' on' : ''), onclick: () => setMapper(slot, path, t) },
+          h('div', { class: 'badge ROM' }, 'MAP'), h('div', { class: 'grow' }, h('div', { class: 'name' }, t), h('div', { class: 'sub' }, d))));
+      }
+    };
+    search.oninput = () => { me.q = search.value; draw(); };
+    body.append(label('전체 매퍼 (' + all.length + ')'), search, list); draw();
+  }, 'media.mapper', { slot });
+}
+
+// ---------- 그래픽 확장: V9968 (HRA! 카트리지) / V9990 (GFX9000) ----------
+// Both are extensions (V9968 also exists as FS-A1GT/A1ST_V9968 machines that
+// replace the main VDP). Each extra chip is its own openMSX video source; the
+// screen shows one at a time (setting videosource).
+const GFX_EXT = [['HRA_V9968', 'V9968', 'HRA! V9968 카트리지 · 포트 0x88'], ['gfx9000', 'V9990 (GFX9000)', 'Sunrise GFX9000 · 포트 0x60']];
+const VSRC_LABEL = { MSX: 'MSX 본체', V9968: 'V9968', GFX9000: 'V9990', Video9000: 'Video9000', Laserdisc: '레이저디스크' };
+function vsources() { const [cur, all] = tclList(tclOk('mobileui::vsources')); return { cur: cur || '', all: tclList(all || '') }; }
+function setVsource(v) { if (run('set videosource ' + q(v)).ok) status('화면 출력: ' + (VSRC_LABEL[v] || v)); render(); }
+function gfxPlug(id, on) {
+  const name = (GFX_EXT.find((g) => g[0] === id) || [id, id])[1];
+  if (on) {
+    if (!run('ext ' + q(id)).ok) return;
+    readContext();
+    status(name + ' 꽂음 · 리셋해야 소프트웨어가 인식합니다', false,
+      [['지금 리셋', () => { backupThen(() => run('reset')); status('리셋했습니다'); render(); }]]);
+  } else {
+    const inst = tclList(tclOk('list_extensions')).find((e) => e === id || e.startsWith(id + ' '));
+    if (inst && run('remove_extension ' + q(inst)).ok) status(name + ' 뺐습니다');
+    readContext();
+  }
+  render();
+}
+function graphicsBlock() {
+  const exts = tclList(tclOk('list_extensions'));
+  const machine = tclOk('machine_info config_name', '');
+  const box = h('div');
+  if (/V9968/i.test(machine)) box.append(note('이 기종은 본체 VDP가 V9968입니다.'));
+  for (const [id, name, sub] of GFX_EXT) {
+    const on = exts.some((e) => e === id || e.startsWith(id + ' '));
+    box.append(h('div', { class: 'row' }, h('div', { class: 'grow' }, name, h('div', { class: 'sub' }, sub)), toggle(on, (v) => gfxPlug(id, v))));
+  }
+  const vs = vsources();
+  if (vs.all.length > 1) {
+    box.append(label('화면 출력'), chips(vs.all.map((v) => [v, VSRC_LABEL[v] || v]), vs.cur, setVsource),
+      note('그래픽 칩마다 화면이 따로 나옵니다. 게임이 검은 화면이면 출력을 바꿔 보세요.'));
+  }
+  return block('그래픽 칩', box);
+}
+
 // ---------- 화면 ----------
 const VIDEO_PRESETS = [
   ['선명', { scale_algorithm: 'simple', scanline: 0, blur: 0, glow: 0 }],
@@ -781,6 +895,7 @@ function renderVideo(body) {
   body.append(block('색', chips(MONITORS, mon, (v) => { run('monitor_type ' + v); render(); })));
   const f = tclOk('mobileui::freq');
   if (f) body.append(block('주사율', chips([['50', '50Hz'], ['60', '60Hz']], f, (v) => { if (v !== f) { run('toggle_freq'); render(); } })));
+  body.append(graphicsBlock());
   body.append(slider('밝기', 'brightness', s.brightness, -100, 100, 5, ''),
     navRow('세부 조정', '주사선, 번짐, 잔광, 노이즈, 대비, 감마', openVideoDetail),
     navRow('호환성 · 성능', '스프라이트 깜박임', openCompat));
@@ -1146,7 +1261,10 @@ function mockBridge() {
     'mobileui::connectors': '{joyporta {Joystick Port} msxjoystick1 {{msxjoystick1 {MSX joystick}} {msxjoystick2 {MSX joystick}} {mouse {MSX mouse}} {touchpad {Touchpad}} {gunstick {Gun stick}} {paddle {MSX paddle}} {ninjatap {Ninja Tap}} {simple-dongle {Dongle}}}} {joyportb {Joystick Port} msxjoystick2 {{msxjoystick1 {MSX joystick}} {msxjoystick2 {MSX joystick}} {mouse {MSX mouse}}}} {printerport {Printer Port} {} {{msx-printer {MSX printer}}}}',
     'mobileui::tape': '34 120', 'mobileui::freq': '60', 'monitor_type': 'normal',
     'reverse status': 'status enabled begin 0 end 95.5 current 95.5 snapshots {} last_event 0',
-    'list_extensions': 'fmpac',
+    'list_extensions': 'fmpac gfx9000',
+    'mobileui::mapper carta': 'KonamiSCC',
+    'mobileui::romtypes': '{ASCII8 {ASCII 8kB}} {ASCII16 {ASCII 16kB}} {ASCII16X {ASCII-X 16kB}} {Konami {Konami MegaROM}} {KonamiSCC {Konami with SCC}} {Mirrored {Plain rom, mirrored (any size)}} {Normal {Plain rom (any size)}} {MSXDOS2 {MSX-DOS2 Rom}} {RType {R-Type cartridge}}',
+    'mobileui::vsources': 'MSX {MSX GFX9000}',
     'openmsx_info extensions': 'fmpac scc scc+ ide gfx9000 moonsound msxdos2 megaflashromscc',
     'mobileui::trainers': '{Nemesis 2} {Nemesis 3} Aleste',
     'mobileui::trainer_items {Nemesis 2}': '{{lives} 1} {{power up} 0} {{invincible} 0}',
@@ -1175,6 +1293,8 @@ function mockBridge() {
     controls() { return localStorage.getItem('mockControls') || 'pad'; },
     setControls(v) { localStorage.setItem('mockControls', v); },
     home() { status('(미리보기) 라이브러리로'); },
+    romType() { return localStorage.getItem('mockRomType') || ''; },
+    setRomType(v) { localStorage.setItem('mockRomType', v); },
     listMedia() { return JSON.stringify([
       { name: 'nemesis2.rom', path: '/x/roms/nemesis2.rom', kind: 'ROM' },
       { name: 'sorcerian-1.dsk', path: '/x/share/software/disks/sorcerian-1.dsk', kind: 'DSK' },
