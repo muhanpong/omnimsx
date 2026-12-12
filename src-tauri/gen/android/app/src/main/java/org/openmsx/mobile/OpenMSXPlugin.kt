@@ -139,15 +139,13 @@ class OpenMSXPlugin(private val activity: Activity) : Plugin(activity) {
                     val key = f.absolutePath + "|" + f.length() + "|" + f.lastModified()
                     var sha = prefs.getString(key, null)
                     if (sha == null) {
-                        val md = java.security.MessageDigest.getInstance("SHA-1")
-                        f.inputStream().use { input ->
-                            val buf = ByteArray(65536)
-                            while (true) { val n = input.read(buf); if (n <= 0) break; md.update(buf, 0, n) }
-                        }
-                        sha = md.digest().joinToString("") { "%02x".format(it) }
+                        // A zip counts by the files inside (openMSX reads
+                        // single-file zips), so several sha1 may be stored.
+                        sha = if (f.name.lowercase().endsWith(".zip")) zipSha1s(f) else f.inputStream().use { sha1Of(it) }
                         edit.putString(key, sha)
                     }
-                    out.put(sha); count++
+                    for (one in sha.split(' ')) if (one.isNotEmpty()) out.put(one)
+                    count++
                 }
             }
             walk(local, 0)
@@ -155,6 +153,24 @@ class OpenMSXPlugin(private val activity: Activity) : Plugin(activity) {
             invoke.resolve(JSObject().put("sha1s", out).put("count", count))
         }
     }
+
+    private fun sha1Of(input: java.io.InputStream): String {
+        val md = java.security.MessageDigest.getInstance("SHA-1")
+        val buf = ByteArray(65536)
+        while (true) { val n = input.read(buf); if (n <= 0) break; md.update(buf, 0, n) }
+        return md.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private fun zipSha1s(f: File): String = try {
+        val list = ArrayList<String>()
+        java.util.zip.ZipInputStream(f.inputStream()).use { z ->
+            while (true) {
+                val e = z.nextEntry ?: break
+                if (!e.isDirectory) list.add(sha1Of(z))
+            }
+        }
+        list.joinToString(" ")
+    } catch (e: Exception) { "" }
 
     /** ROM / disk / tape files in share/software: {items:[{name,path,kind,size}]}. */
     @Command

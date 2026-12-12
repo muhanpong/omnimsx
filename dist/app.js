@@ -105,6 +105,8 @@ function renderList() {
   }
 }
 
+function renderBoot() { $('bootBtn').textContent = machineName(state.machine) + '로 부팅'; }
+
 function renderResume() {
   const l = state.last; $('resume').hidden = !l;
   if (!l) return;
@@ -157,15 +159,21 @@ function openBios() {
 async function importBios(cmd) {
   const r = $('biosResult');
   r.hidden = false; r.textContent = '가져오는 중…';
+  $('biosNew').hidden = true;
+  const before = window.Pages ? await Pages.beforeImport() : new Set();
   try {
     const res = await invoke(cmd);
     if (res.cancelled) { r.hidden = true; return; }
     r.textContent = res.count
       ? `${res.count}개 파일을 share/systemroms에 넣었습니다.`
       : '가져올 파일을 찾지 못했습니다. ROM 파일이나 zip을 골라 주세요 (16MB 이하).';
-    if (res.count) localStorage.removeItem('biosSkipped');
+    if (res.count) { localStorage.removeItem('biosSkipped'); $('biosLead').textContent = '시스템 ROM을 더 가져올 수 있습니다. 같은 이름의 파일은 새 파일로 바뀝니다.'; }
     const st = await invoke('storage_status'); state.storage = st;
     $('biosState').textContent = st.needsBios ? '비어 있음 ›' : '›';
+    if (res.count && window.Pages) {
+      $('biosNew').hidden = false; $('biosNew').textContent = '쓸 수 있는 기종을 확인하는 중…';
+      await Pages.afterImport(before, $('biosNew'));
+    }
   } catch (e) { r.textContent = '가져오지 못했습니다: ' + e; }
 }
 
@@ -185,7 +193,7 @@ $('volume').oninput = (e) => { prefs.volume = Number(e.target.value); $('volumeV
 $('reverse').onclick = () => { prefs.reverse = !prefs.reverse; savePrefs(); renderPrefs(); };
 
 $('toSettings').onclick = () => { renderPrefs(); if (window.Pages) Pages.renderSettings(); show('settings'); };
-$('back').onclick = () => show('library');
+$('back').onclick = () => { renderBoot(); renderList(); show('library'); };
 $('bootBtn').onclick = () => launch(null);
 $('refreshBtn').onclick = refresh;
 async function connectFolder() {
@@ -199,10 +207,10 @@ async function connectFolder() {
 $('storageBtn').onclick = connectFolder;
 $('relink').onclick = connectFolder;
 $('toBios').onclick = openBios;
-$('biosBack').onclick = () => show('library');
+$('biosBack').onclick = () => { renderBoot(); renderList(); show('library'); };
 $('biosFolder').onclick = () => importBios('import_bios_folder');
 $('biosFiles').onclick = () => importBios('import_bios_files');
-$('biosSkip').onclick = () => { localStorage.setItem('biosSkipped', '1'); show('library'); };
+$('biosSkip').onclick = () => { localStorage.setItem('biosSkipped', '1'); renderBoot(); show('library'); };
 // 이어하기: same game, then its auto save (<game>_auto) once openMSX is up.
 $('resumeBtn').onclick = () => {
   const l = state.last;
@@ -212,4 +220,4 @@ $('resumeBtn').onclick = () => {
 $('q').oninput = (e) => { state.query = e.target.value; renderList(); };
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
 
-renderChips(); renderResume(); refresh();
+renderChips(); renderResume(); renderBoot(); refresh();

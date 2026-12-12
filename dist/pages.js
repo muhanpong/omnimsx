@@ -55,6 +55,20 @@ const Pages = (() => {
   const regionOf = (r) => (r === 'jp' || r === 'kr' || r === 'br') ? r : EU.has(r) ? 'eu' : 'etc';
   const REGION_NAME = { jp: '일본', eu: '유럽', kr: '한국', br: '브라질', etc: '기타' };
 
+  const RANK = { MSXturboR: 0, 'MSX2+': 1, MSX2: 2, MSX: 3 };
+  const order = (a, b) => (a.mf === 'C-BIOS') - (b.mf === 'C-BIOS') || RANK[a.type] - RANK[b.type] || machineLabel(a.id).localeCompare(machineLabel(b.id));
+  // Real machines that can start now, newest generation first.
+  async function usableReal(force) {
+    await ready; await loadRoms(force);
+    return machines.filter((m) => m.roms.length && status(m).usable).sort(order);
+  }
+  // Well-known picks to show first (turbo R, then popular MSX2+/MSX2).
+  const FAVOURITE = ['Panasonic_FS-A1GT', 'Panasonic_FS-A1ST', 'Panasonic_FS-A1WSX', 'Sony_HB-F1XV', 'Panasonic_FS-A1F', 'Sony_HB-F1XD', 'Philips_NMS_8245', 'Sony_HB-75P', 'Daewoo_CPC-400S'];
+  function representatives(list, n) {
+    const fav = FAVOURITE.map((id) => list.find((m) => m.id === id)).filter(Boolean);
+    return fav.concat(list.filter((m) => !fav.includes(m))).slice(0, n);
+  }
+
   function recent() { return JSON.parse(localStorage.getItem('recentMachines') || '[]'); }
   function noteRecent(id) {
     if (!id) return;
@@ -184,7 +198,7 @@ const Pages = (() => {
         && (!q || machineLabel(m.id).toLowerCase().includes(q) || m.id.toLowerCase().includes(q));
       const items = machines.filter(match);
       const rec = recent().map(byId).filter((m) => m && match(m));
-      const usable = items.filter((m) => status(m).usable);
+      const usable = items.filter((m) => status(m).usable).sort(order);
       const need = items.filter((m) => !status(m).usable);
       if (rec.length && !q) { list.append(label('최근')); rec.forEach((m) => list.append(machineRow(m, current, onPick))); }
       list.append(label('사용 가능 (' + usable.length + ')'));
@@ -228,12 +242,13 @@ const Pages = (() => {
   function renderSettings() {
     el('defaultMachineName').textContent = machineLabel(state.machine) + ' ›';
     const box = el('recentMachines'); box.textContent = '';
-    for (const id of recent().slice(0, 4)) {
-      box.append(h('button', { class: id === state.machine ? 'on' : '', onclick: () => setDefault(id) }, machineLabel(id)));
-    }
-    Promise.all([ready, loadRoms()]).then(() => {
+    usableReal().then((ok) => {
+      box.textContent = '';
+      const ids = recent().slice(0, 4);
+      for (const m of representatives(ok, 6)) if (ids.length < 6 && !ids.includes(m.id)) ids.push(m.id);
+      for (const id of ids) box.append(h('button', { class: id === state.machine ? 'on' : '', onclick: () => setDefault(id) }, machineLabel(id)));
       const real = machines.filter((m) => m.roms.length);
-      el('romStatusLine').textContent = '작동 ' + real.filter((m) => status(m).usable).length + ' / ' + real.length + ' ›';
+      el('romStatusLine').textContent = '작동 ' + ok.length + ' / ' + real.length + ' ›';
     });
   }
   function setDefault(id) { state.machine = id; localStorage.setItem('machine', id); noteRecent(id); renderSettings(); }
@@ -310,6 +325,24 @@ const Pages = (() => {
   }
   el('toHelp').onclick = openHelp;
 
-  return { machineLabel, profileFor, profileCommands, openGame, renderSettings, noteRecent };
+  // BIOS import: snapshot what was usable before, re-read share/systemroms
+  // after, and list the machines that became usable (turbo R first).
+  async function beforeImport() { return new Set((await usableReal()).map((m) => m.id)); }
+  async function afterImport(before, box) {
+    const now = await usableReal(true);
+    const fresh = now.filter((m) => !before.has(m.id));
+    box.textContent = '';
+    if (!fresh.length) { box.append(h('div', { class: 'sub' }, '새로 쓸 수 있게 된 기종은 없습니다. 지금 쓸 수 있는 실기 기종 ' + now.length + '개.')); return; }
+    const gen = {}; for (const m of fresh) gen[m.type] = (gen[m.type] || 0) + 1;
+    const genText = ['MSXturboR', 'MSX2+', 'MSX2', 'MSX'].filter((t) => gen[t]).map((t) => t.replace('MSXturboR', 'turbo R').replace(/^MSX$/, 'MSX1') + ' ' + gen[t]).join(' · ');
+    box.append(h('div', { class: 'title' }, '새로 쓸 수 있게 된 기종 ' + fresh.length + '개'), h('div', { class: 'sub' }, genText),
+      h('div', { class: 'sub' }, '눌러서 기본 기종으로 정하기'));
+    const seg = h('div', { class: 'seg flush' });
+    for (const m of representatives(fresh, 6)) seg.append(h('button', { class: m.id === state.machine ? 'on' : '', onclick: () => { setDefault(m.id); afterImportRedraw(); } }, machineLabel(m.id)));
+    box.append(seg, h('button', { class: 'ghost wide', onclick: () => openPicker('기종 고르기', state.machine, (id) => setDefault(id)) }, '전체 기종 보기'));
+    function afterImportRedraw() { for (const b of seg.children) b.className = b.textContent === machineLabel(state.machine) ? 'on' : ''; }
+  }
+
+  return { machineLabel, profileFor, profileCommands, openGame, renderSettings, noteRecent, beforeImport, afterImport, usableReal };
 })();
 window.Pages = Pages;

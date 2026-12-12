@@ -75,3 +75,5 @@ h2 { margin:0; font-size:15px; font-weight:600; }
 .bignum { margin:16px 20px 0; font-size:40px; font-weight:800; color:var(--accent); }
 .answer { margin:6px 20px 10px; font-size:14px; line-height:1.55; color:#C4C8D4; }
 .diag { margin:4px 20px; padding:12px; border-radius:10px; background:#0A0B0F; border:1px solid var(--line); font:12px/1.5 ui-monospace, monospace; white-space:pre-wrap; word-break:break-all; user-select:text; }
+.newmachines { display:flex; flex-direction:column; gap:6px; }
+.seg.flush { padding:6px 0; }
