@@ -30,11 +30,13 @@ if alive "$PKG"; then note "launcher running" notice; else note "launcher NOT ru
 
 echo "== game screen (C-BIOS_MSX2+)"
 # The game activity isn't exported; root (google_apis image) may start it.
-adb root > /dev/null 2>&1 && sleep 3
-adb shell am start -W -n "$PKG/org.openmsx.mobile.OpenMSXActivity" --es machine C-BIOS_MSX2+
+note "adb root: $(adb root 2>&1 | tr -d '\r')" notice; sleep 3
+out=$(adb shell am start -W -n "$PKG/org.openmsx.mobile.OpenMSXActivity" --es machine C-BIOS_MSX2+ 2>&1)
+echo "$out"
+echo "$out" | grep -iE 'error|exception|denial|Status' | head -3 | while IFS= read -r l; do note "am start: $l" notice; done
 sleep 40 # first start extracts share.zip; ARM code runs translated
 shot game
-if alive "$PKG:game"; then note "game process running" notice; else note "game process NOT running" error; fail=1; fi
+if alive "$PKG:game"; then note "game process running" notice; else note "game process NOT running" error; fail=1; game_dead=1; fi
 
 adb logcat -d > "$OUT/logcat.txt"
 if grep -qE 'FATAL EXCEPTION|SIGSEGV|SIGABRT|UnsatisfiedLinkError' "$OUT/logcat.txt"; then
@@ -43,5 +45,9 @@ if grep -qE 'FATAL EXCEPTION|SIGSEGV|SIGABRT|UnsatisfiedLinkError' "$OUT/logcat.
     | while IFS= read -r l; do note "$l" error; done
 fi
 grep -iE 'openMSX' "$OUT/logcat.txt" | tail -40
+if [ -n "${game_dead:-}" ]; then
+  grep -E ' (openMSX|SDL|SDLActivity|libc|DEBUG|AndroidRuntime|ActivityManager|ActivityTaskManager|linker|nativeloader)\b' "$OUT/logcat.txt" \
+    | grep -vE 'Displayed|startActivity' | tail -12 | cut -c1-300 | while IFS= read -r l; do note "$l" warning; done
+fi
 
 exit $fail
