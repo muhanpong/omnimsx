@@ -78,6 +78,7 @@ public class OpenMSXActivity extends SDLActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        NativeLog.start();
         File share = new File(getFilesDir(), "share");
         control = new OpenMSXControl(share);
         File home = new File(getFilesDir(), "home");

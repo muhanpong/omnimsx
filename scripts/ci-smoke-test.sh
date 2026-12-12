@@ -54,7 +54,8 @@ if [ -n "${game_dead:-}" ]; then
   if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
     { echo '### Game process log'; echo '```'; tail -150 "$OUT/game.txt" | cut -c1-250; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
   fi
-  head -9 "$OUT/game.txt" | cut -c1-300 | while IFS= read -r l; do note "$l" notice; done
+  # openMSX's own output (NativeLog) says why it stopped; else the start.
+  { grep ' openMSX-out' "$OUT/game.txt" || head -9 "$OUT/game.txt"; } | tail -9 | cut -c1-300 | while IFS= read -r l; do note "$l" notice; done
   tail -9 "$OUT/game.txt" | cut -c1-300 | while IFS= read -r l; do note "$l" warning; done
 fi
 
