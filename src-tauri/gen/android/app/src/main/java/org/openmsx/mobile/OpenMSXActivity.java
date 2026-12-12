@@ -88,6 +88,8 @@ public class OpenMSXActivity extends SDLActivity {
             Os.setenv("OPENMSX_HOME", home.getAbsolutePath(), true);
             // The app has its own menu: leave out openMSX's ImGui menu bar (fork 87fc86c).
             Os.setenv("OPENMSX_HIDE_MENU_BAR", "1", true);
+            // ... and its other windows and on-screen notes (ImGuiIni).
+            ImGuiIni.apply(home);
         } catch (IOException | ErrnoException e) {
             Log.e(TAG, "Could not prepare openMSX data", e);
         }
