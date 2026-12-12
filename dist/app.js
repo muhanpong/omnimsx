@@ -87,7 +87,8 @@ function renderChips() {
   for (const [label, kind] of FILTERS) {
     const b = document.createElement('button');
     b.className = 'chip' + (state.filter === kind ? ' on' : '');
-    b.textContent = label;
+    if (MEDIA_ICON[kind]) b.append(omniIcon(MEDIA_ICON[kind], 18));
+    b.append(label);
     b.onclick = () => { state.filter = kind; renderChips(); renderList(); };
     box.appendChild(b);
   }

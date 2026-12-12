@@ -192,7 +192,7 @@ proc analysis {} {
 
 // ---------- state ----------
 const launch = JSON.parse(bridge.launchInfo ? bridge.launchInfo() : '{}');
-const ui = { tab: 'game', gameSeg: 'save', stack: [], scrolls: {}, view: '', wasPaused: false, title: '', subtitle: '', consoleLog: [],
+const ui = { tab: 'game', stack: [], scrolls: {}, view: '', wasPaused: false, title: '', subtitle: '', consoleLog: [],
   armed: null, undo: false, saveScope: 'game', advSeg: 'console' };
 const pref = (k, d) => { const v = localStorage.getItem(k); return v === null ? d : v; };
 const setPref = (k, v) => localStorage.setItem(k, v);
@@ -450,6 +450,7 @@ window.onBack = () => { if (!ui.stack.length) return false; closePage(); return 
 
 // Linkable pages by id (related links, status chips).
 const PAGES = {
+  'game.rewind': () => openPage('되감기', renderRewind, 'game.rewind'),
   'video.detail': () => openVideoDetail(),
   'video.compat': () => openCompat(),
   'speed.slow': () => openSlow(),
@@ -624,8 +625,8 @@ function renderGame(body) {
   // Machine (from the Machine panel: no separate tab, no pause button).
   const s = settingsMap(['firmwareswitch']);
   // Saves first (the thumb row has 계속하기, quick save/load, screenshot).
-  body.append(chips([['save', '저장'], ['rewind', '되감기']], ui.gameSeg, (v) => { ui.gameSeg = v; render(); }, 'segtop'));
-  if (ui.gameSeg === 'rewind') renderRewind(body); else renderSaves(body);
+  renderSaves(body);
+  body.append(navRow('되감기', rewindSub(), () => go('game.rewind')));
 
   body.append(label('기계'), chips([['power', '전원 껐다 켜기'], ['reset', '리셋']], '', (v) => {
     if (v === 'reset') { backupThen(() => run('reset')); status('리셋했습니다'); closeMenu(); }
@@ -658,11 +659,6 @@ function renderSaves(body) {
   const quick = g + '_quick', auto = g + '_auto';
   if (st[auto]) body.append(h('div', { class: 'sub autoline' }, '마지막 자동 저장 · ' + ago(st[auto])));
   if (st[quick]) body.append(h('div', { class: 'sub autoline' }, '빠른 저장 · ' + ago(st[quick])));
-  body.append(h('button', { class: 'btn wide', onclick: () => {
-    let n = 1; while (st[g + '_' + n]) n++;
-    run('savestate ' + q(g + '_' + n), '저장 ' + n + ' 만들었습니다'); render();
-  } }, '+ 새로 저장'));
-
   body.append(chips([['game', '이 게임'], ['all', '모든 게임']], ui.saveScope, (v) => { ui.saveScope = v; render(); }));
   const names = Object.keys(st).filter((n) => ui.saveScope === 'all' || n.startsWith(g + '_')).sort((a, b) => st[b] - st[a]);
   if (!names.length) body.append(note('저장된 상태가 없습니다.'));
@@ -672,6 +668,16 @@ function renderSaves(body) {
       h('div', { class: 'grow' }, h('div', { class: 'name' }, ui.saveScope === 'all' ? n : stateLabel(n)), h('div', { class: 'sub' }, ago(st[n]))),
       h('span', { class: 'chev' }, '›')));
   }
+  // One row at the end of the list (design v1 follow-up c).
+  body.append(h('button', { class: 'navrow addrow', onclick: () => {
+    let n = 1; while (st[g + '_' + n]) n++;
+    run('savestate ' + q(g + '_' + n), '저장 ' + n + ' 만들었습니다'); render();
+  } }, svg('plus'), h('div', { class: 'grow' }, h('div', { class: 'name' }, '새로 저장'))));
+}
+function rewindSub() {
+  const st = tclDict(tclOk('reverse status'));
+  if (!st.status || st.status === 'disabled') return '기록 꺼짐';
+  return '최근 ' + Math.round(Number(st.end) - Number(st.begin)) + '초 기록';
 }
 
 function openState(name) {
