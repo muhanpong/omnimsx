@@ -80,11 +80,17 @@ public class OpenWithActivity extends Activity {
             OmniStorage.syncUp(this, new File(home, "share/software"), "share/software");
             for (String d : OmniStorage.DOWN) OmniStorage.syncDown(this, d, new File(home, d));
         }
+        if ("ROM".equals(kind) || "DSK".equals(kind)) {
+            // Start it from the library, the same way a tap there does: default
+            // machine, the game's own settings, and a disk drive added when the
+            // machine has none (a DSK on plain C-BIOS used to fail).
+            return new Intent(this, MainActivity.class)
+                    .putExtra("openRel", rel).putExtra("openKind", kind)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        }
         Intent game = new Intent(this, OpenMSXActivity.class);
         game.putExtra("machine", "C-BIOS_MSX2+");
-        if ("ROM".equals(kind)) game.putExtra("cart", rel);
-        else if ("DSK".equals(kind)) game.putExtra("disk", rel);
-        else game.putExtra("commands", new String[] { "cassetteplayer insert {" + local.getAbsolutePath() + "}" });
+        game.putExtra("commands", new String[] { "cassetteplayer insert {" + local.getAbsolutePath() + "}" });
         game.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
         return game;
     }

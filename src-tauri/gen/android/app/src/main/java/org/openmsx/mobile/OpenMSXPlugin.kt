@@ -284,6 +284,16 @@ class OpenMSXPlugin(private val activity: Activity) : Plugin(activity) {
         invoke.resolve(JSObject().put("hide", s.hide).put("cutout", s.cutout).put("launcher", s.launcher))
     }
 
+    /** A file handed over by "open with"/share (MainActivity), once. */
+    @Command
+    fun pendingOpen(invoke: Invoke) {
+        val p = MainActivity.pendingOpen
+        MainActivity.pendingOpen = null
+        val o = JSObject()
+        if (p != null) { o.put("path", p.first); o.put("kind", p.second) }
+        invoke.resolve(o)
+    }
+
     /** Pick system ROM files (zip too) and copy them into share/systemroms. */
     @Command
     fun importBiosFiles(invoke: Invoke) {

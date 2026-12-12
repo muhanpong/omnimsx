@@ -146,6 +146,19 @@ async function refresh() {
     }
   } catch (e) { $('hint').textContent = '목록을 읽지 못했습니다: ' + e; }
   renderList();
+  await openPending();
+}
+
+// A ROM/disk opened from another app ("open with"/share) starts like a tap
+// on it here: default machine, its game settings, a drive if needed.
+async function openPending() {
+  if (!invoke) return;
+  let p = null;
+  try { p = await invoke('pending_open'); } catch (e) { return; }
+  if (!p || !p.path) return;
+  const name = p.path.split('/').pop();
+  const entry = state.roms.find((r) => r.path === p.path) || { name, path: p.path, kind: p.kind || 'ROM', size: 0 };
+  launch(entry);
 }
 
 let current = 'library';

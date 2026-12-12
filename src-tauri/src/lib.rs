@@ -265,6 +265,23 @@ async fn open_file(app: tauri::AppHandle) -> Result<ImportResult, String> {
     }
 }
 
+/// A file handed over by "open with"/share, to start from the library once.
+#[tauri::command]
+async fn pending_open(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "android")]
+    {
+        native(&app)
+            .0
+            .run_mobile_plugin("pendingOpen", serde_json::json!({}))
+            .map_err(|e| e.to_string())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = &app;
+        Ok(serde_json::json!({}))
+    }
+}
+
 /// Android status/navigation bars; None fields read the stored values.
 #[tauri::command]
 async fn system_bars(
@@ -396,7 +413,8 @@ pub fn run() {
             import_bios_folder,
             open_file,
             orientation,
-            system_bars
+            system_bars,
+            pending_open
         ])
         .run(tauri::generate_context!())
         .expect("error while building tauri application");

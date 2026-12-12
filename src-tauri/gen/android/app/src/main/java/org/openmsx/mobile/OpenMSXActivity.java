@@ -227,10 +227,26 @@ public class OpenMSXActivity extends SDLActivity {
     private final Runnable resetPill = () -> { if (menuButton != null) menuButton.setText("\u2630 메뉴"); };
 
     /** Back to the launcher (the library); the game is auto-saved in onPause. */
+    private boolean leaving;
     private void goHome() {
-        startActivity(new android.content.Intent(this, MainActivity.class)
-                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT));
-        finish();
+        if (leaving) return;
+        leaving = true;
+        // onPause skips the auto save when finishing, so save here first,
+        // then leave (a few seconds at most, even if openMSX doesn't answer).
+        if (autoSave) flashPill("저장 중…");
+        Thread t = new Thread(() -> {
+            if (autoSave) {
+                Thread s = new Thread(() -> control.command("catch {savestate " + gameBase() + "_auto}"), "omnimsx-leave-save");
+                s.start();
+                try { s.join(4000); } catch (InterruptedException ignored) { }
+            }
+            runOnUiThread(() -> {
+                startActivity(new android.content.Intent(this, MainActivity.class)
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT));
+                finish();
+            });
+        }, "omnimsx-leave");
+        t.start();
     }
 
     private TextView pill(String text, String desc) {
