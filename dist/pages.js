@@ -689,6 +689,6 @@ const Pages = (() => {
     function afterImportRedraw() { for (const b of seg.children) b.className = b.textContent === machineLabel(state.machine) ? 'on' : ''; }
   }
 
-  return { openReceived, askKeep, replaceTop, machineLabel, recentMachines: () => recent(), profileFor, profileCommands, profileExts, openGame, renderSettings, noteRecent, beforeImport, afterImport, usableReal, redraw };
+  return { openReceived, askKeep, replaceTop, saveProfile, machineLabel, recentMachines: () => recent(), profileFor, profileCommands, profileExts, openGame, renderSettings, noteRecent, beforeImport, afterImport, usableReal, redraw };
 })();
 window.Pages = Pages;

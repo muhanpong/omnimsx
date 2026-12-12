@@ -325,8 +325,11 @@ public class OpenMSXActivity extends SDLActivity {
     }
 
     /** Leave this game for another one: save, then the library starts it. */
-    void switchTo(String rel, String kind) {
+    void switchTo(String rel, String kind) { switchTo(rel, kind, null); }
+    /** ... on this machine: the library also keeps it as that game's machine. */
+    void switchTo(String rel, String kind, String machine) {
         leaveTo(Received.grantInto(this, new android.content.Intent(this, MainActivity.class).putExtra("openRel", rel).putExtra("openKind", kind)
+                .putExtra("openMachine", machine)
                 .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP),
                 java.util.Collections.singletonList(rel)));
     }
@@ -541,6 +544,9 @@ public class OpenMSXActivity extends SDLActivity {
         /** 받은 파일: start it as a new game (after saving this one). */
         @JavascriptInterface
         public void switchTo(String rel, String kind) { runOnUiThread(() -> OpenMSXActivity.this.switchTo(rel, kind)); }
+        /** Cartridge A changed in the media tab: start that ROM as its own game on this machine. */
+        @JavascriptInterface
+        public void switchToOn(String rel, String kind, String machine) { runOnUiThread(() -> OpenMSXActivity.this.switchTo(rel, kind, machine)); }
         /**
          * Received files played once (home/received/): mode "keep" moves them
          * into the library (share/software/roms, ...), "once" leaves them;

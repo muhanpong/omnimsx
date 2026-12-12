@@ -29,6 +29,7 @@ class MainActivity : TauriActivity() {
     }
     val rel = i.getStringExtra("openRel") ?: return
     pendingOpen = listOf(rel to (i.getStringExtra("openKind") ?: ""))
+    pendingMachine = i.getStringExtra("openMachine")
     i.removeExtra("openRel")
   }
 
@@ -37,6 +38,8 @@ class MainActivity : TauriActivity() {
     @JvmStatic @Volatile var pendingOpen: List<Pair<String, String>>? = null
     /** Those files are played once (home/received/) and no choice is saved: ask whether to keep them. */
     @JvmStatic @Volatile var pendingAsk: Boolean = false
+    /** Start it on this machine and keep that as the game's machine (cartridge swap in a game). */
+    @JvmStatic @Volatile var pendingMachine: String? = null
   }
 
   // Library screen: hide the Android bars only if the player asked for it

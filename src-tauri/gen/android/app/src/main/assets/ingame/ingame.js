@@ -809,6 +809,21 @@ function renderMedia(body) {
   body.append(note('카트리지를 바꾸거나 빼면 MSX를 리셋합니다. 디스크·테이프는 바로 바뀝니다.'));
 }
 
+// Another ROM for cartridge A: a new game (recommended) or into this one.
+function openSwap(it) {
+  openPage(it.name, (body) => {
+    const machine = tclOk('machine_info config_name', '');
+    const home = bridge.homePath ? bridge.homePath('') : '';
+    const rel = home && it.path.startsWith(home) ? it.path.slice(home.length).replace(/^\/+/, '') : it.path;
+    body.append(h('div', { class: 'card' }, badge('ROM'), h('div', { class: 'grow' }, h('div', { class: 'name' }, it.name))),
+      h('button', { class: 'btn wide primary', onclick: () => { status('저장하고 새 게임으로 시작합니다…'); bridge.switchToOn(rel, 'ROM', machine); } },
+        '새 게임으로 시작', h('span', { class: 'sub' }, ' · ' + machine)),
+      note('지금 게임은 자동 저장됩니다. 이 ROM은 라이브러리에서 따로 저장·이어하기되고, 이 기종을 그 게임의 기종으로 기억합니다.'),
+      confirmBtn('swap:' + it.path, '지금 게임에 꽂기', '리셋됩니다, 한 번 더', () => { if (insertMedia('carta', 'ROM', it)) { closePage(); closePage(); } }, 'btn wide'),
+      note('저장과 이어하기는 지금 게임 이름으로 남습니다.'));
+  }, 'media.swap', { path: it.path });
+}
+
 function openDevice(slot, kind, lab) {
   ui.devScope = null;
   openPage(lab, (body) => {
@@ -833,6 +848,12 @@ function openDevice(slot, kind, lab) {
         h('button', { class: 'btn small', onclick: () => go('ext.add', { filter: 'disk' }) }, '디스크 드라이브 확장 ›')));
       for (const it of items) {
         const pick = () => { if (insertMedia(slot, kind, it)) closePage(); };
+        // Cartridge A is the game itself: another ROM there starts as a game
+        // of its own (its own saves, this machine remembered for it).
+        if (slot === 'carta' && kind === 'ROM' && bridge.switchToOn) {
+          list.append(h('button', { class: 'pick', onclick: () => openSwap(it) }, badge(kind), h('div', { class: 'name' }, it.name)));
+          continue;
+        }
         list.append(kind === 'ROM' && cur && cur[1]
           ? confirmBtn('ins:' + it.path, it.name, it.name + ' · 리셋됩니다, 한 번 더', pick, 'pick')
           : h('button', { class: 'pick', onclick: pick }, badge(kind), h('div', { class: 'name' }, it.name)));

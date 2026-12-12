@@ -297,6 +297,16 @@ async function openPending() {
     $('hint').textContent = '시스템 ROM(BIOS)을 가져왔습니다. 지금 쓸 수 있는 실기 기종 ' + n + '개 · 설정 › 기본 기종에서 고르세요.';
     return;
   }
+  if (p.machine && window.Pages && p.kind !== 'BIOS') {
+    // A cartridge swapped in a game: this ROM becomes a game of its own on
+    // that machine (its profile keeps the machine; the default stays as is).
+    const e = entryOf(p);
+    const prof = Pages.profileFor(e);
+    prof.machine = p.machine === state.machine ? null : p.machine;
+    Pages.saveProfile(e, prof);
+    launch(e);
+    return;
+  }
   if (p.kind === 'TXT') { $('hint').textContent = p.path.split('/').pop() + ': 텍스트 파일은 게임 중에 받으면 바로 입력할 수 있습니다. 라이브러리 폴더에 넣어 두었습니다.'; return; }
   launch(entryOf(p));
 }
