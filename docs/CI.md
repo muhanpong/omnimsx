@@ -7,7 +7,7 @@ and by hand (Actions → Android → Run workflow).
    `muhanpong/openMSX-maxiwamoto` (default `topic/mobile-gles`) with NDK r27c
    through `scripts/build-openmsx-android.sh`, then the Tauri debug APK
    (aarch64). The APK is uploaded as the run's artifact
-   `omnimsx-<commit>-debug-apk` (kept 30 days).
+   `omnimsx-<version>-<commit>-debug-apk` (kept 30 days).
 2. **smoke-test**: installs the APK on an x86_64 API 34 emulator (ARM
    translation), opens the launcher, then the game screen with C-BIOS, and
    uploads screenshots and logcat. It fails when the APK doesn't install, the

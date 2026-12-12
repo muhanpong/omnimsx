@@ -163,6 +163,10 @@ jobs:
 
       - name: Build APK
         id: apkbuild
+        env:
+          # Shown in the app's info/diagnostics (build.rs). On a PR, the branch
+          # head rather than GitHub's merge commit.
+          OMNIMSX_GIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: npx tauri android build --apk --target aarch64 --debug 2>&1 | tee "$RUNNER_TEMP/logs/apk.log"
 
       # Job logs need a GitHub sign-in; annotations don't. Put the end of
@@ -198,8 +202,9 @@ jobs:
           mkdir -p out
           # On a PR, name it after the branch head, not GitHub's merge commit.
           sha=${HEAD_SHA::7}
-          cp "$apk" "out/omnimsx-$sha-debug.apk"
-          echo "artifact=omnimsx-$sha-debug-apk" >> "$GITHUB_OUTPUT"
+          ver=$(jq -r .version src-tauri/tauri.conf.json)
+          cp "$apk" "out/omnimsx-$ver-$sha-debug.apk"
+          echo "artifact=omnimsx-$ver-$sha-debug-apk" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v5
         with:
