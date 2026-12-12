@@ -83,3 +83,4 @@ h2 { margin:0; font-size:15px; font-weight:600; }
 .row.ext .grow .sub { text-align:left; }
 .row.ext[disabled] { opacity:.75; }
 .switch.off { opacity:.5; }
+.reason { margin:8px 20px; padding:10px 12px; border-radius:10px; background:#2B2418; color:#F1D9A8; font-size:13px; line-height:1.45; }

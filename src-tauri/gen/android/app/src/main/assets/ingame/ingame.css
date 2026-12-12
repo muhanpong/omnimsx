@@ -119,3 +119,14 @@ button { cursor:pointer; }
 .portcard { border-radius:14px; border:1px solid var(--line); background:var(--card); padding:12px; text-align:left; display:flex; flex-direction:column; gap:4px; min-height:96px; }
 .portcard .who { font-size:20px; font-weight:800; color:var(--accent); }
 pre.mono { margin:0 0 8px; background:#0A0B0F; border:1px solid var(--line); border-radius:10px; padding:10px; font:12px/1.45 ui-monospace, monospace; white-space:pre-wrap; user-select:text; }
+/* related links at the bottom of a drilled-in page */
+.related { margin-top:18px; border-top:1px solid #2A2E38; padding-top:4px; }
+/* reason line: why something can't be used + the way to fix it */
+.reason { margin:8px 16px; padding:10px 12px; border-radius:10px; background:#2B2418; color:#F1D9A8; font-size:13px; display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+/* status line with next-step chips */
+.status { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.status .msg { flex:1 1 auto; }
+.status .acts { display:flex; gap:6px; flex-wrap:wrap; }
+.btn.small { min-height:32px; padding:4px 12px; font-size:13px; }
+.status.warn { background:#2B2418; color:#F1D9A8; }
+.status .acts .btn { flex:none; width:auto; white-space:nowrap; }

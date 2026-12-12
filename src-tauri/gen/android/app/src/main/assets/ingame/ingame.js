@@ -173,7 +173,7 @@ proc analysis {} {
 
 // ---------- state ----------
 const launch = JSON.parse(bridge.launchInfo ? bridge.launchInfo() : '{}');
-const ui = { tab: 'game', gameSeg: 'save', page: null, wasPaused: false, title: '', subtitle: '', consoleLog: [],
+const ui = { tab: 'game', gameSeg: 'save', stack: [], scrolls: {}, view: '', wasPaused: false, title: '', subtitle: '', consoleLog: [],
   armed: null, undo: false, saveScope: 'game', advSeg: 'console' };
 const pref = (k, d) => { const v = localStorage.getItem(k); return v === null ? d : v; };
 const setPref = (k, v) => localStorage.setItem(k, v);
@@ -186,13 +186,23 @@ function gameBase() {
   return f.replace(/\.[^.]*$/, '').replace(/[^A-Za-z0-9가-힣_-]+/g, '_').slice(0, 40) || 'msx';
 }
 
-// Status line under the header (in place of a floating toast).
-function status(msg, bad) {
-  const s = $('status'); s.textContent = msg; s.hidden = !msg; s.classList.toggle('bad', !!bad);
-  clearTimeout(status.timer); if (msg) status.timer = setTimeout(() => { s.hidden = true; }, 6000);
+// Status line under the header (in place of a floating toast). With
+// actions ([label, fn] chips: "지금 리셋", "음원 칩 ›") it stays until the next
+// status or a chip is used, so the next step is one tap away.
+function status(msg, bad, actions) {
+  const s = $('status'); s.textContent = ''; s.hidden = !msg;
+  s.classList.toggle('bad', !!bad && bad !== 'warn'); s.classList.toggle('warn', bad === 'warn');
+  clearTimeout(status.timer);
+  if (!msg) return;
+  s.append(h('span', { class: 'msg' }, msg));
+  if (actions && actions.length) {
+    const box = h('span', { class: 'acts' });
+    for (const [l, fn] of actions) box.append(h('button', { class: 'btn small', onclick: () => { s.hidden = true; fn(); } }, l));
+    s.append(box);
+  } else status.timer = setTimeout(() => { s.hidden = true; }, 6000);
 }
 
-function closeMenu() { ui.page = null; bridge.close(); }
+function closeMenu() { ui.stack = []; bridge.close(); }
 
 // Called by OpenMSXActivity when the menu opens/closes.
 window.onMenuOpen = () => {
@@ -206,11 +216,14 @@ window.onMenuOpen = () => {
   }
   ui.title = tclOk('guess_title', '') || baseName(launch.cart || launch.disk || '') || 'OmniMSX';
   ui.subtitle = tclOk('machine_info config_name', launch.machine || '') + (pauseOnMenu() ? ' · 일시정지됨' : '');
-  ui.page = null; ui.armed = null;
+  // Reopen: keep the last tab, start from its first screen.
+  ui.stack = []; ui.scrolls = {}; ui.armed = null;
+  readContext();
   render();
+  perfNotice();
 };
 window.onMenuClose = () => {
-  ui.page = null; ui.armed = null;
+  ui.stack = []; ui.armed = null;
   if (pauseOnMenu() && !ui.wasPaused) tcl('set pause off');
 };
 
@@ -230,15 +243,31 @@ function tabs() {
   return t;
 }
 
+// The view key names what is on screen (a tab root or a page at a depth);
+// its scroll position is kept, so a redraw stays put and ← comes back to
+// where the page was left.
+const topPage = () => ui.stack[ui.stack.length - 1] || null;
+function viewKey() { const t = topPage(); return t ? ui.stack.length + ':' + t.key : 'tab:' + ui.tab; }
 function render() {
   const nav = $('tabs'); nav.textContent = '';
-  const body = $('body'); body.textContent = ''; body.scrollTop = 0;
+  const body = $('body');
+  if (ui.view) ui.scrolls[ui.view] = body.scrollTop;
+  body.textContent = '';
+  ui.view = viewKey();
+  const y = ui.scrolls[ui.view] || 0;
+  const restore = () => { body.scrollTop = y; requestAnimationFrame(() => { body.scrollTop = y; }); };
+  const page = topPage();
   // Portrait 화면 tab: the panel takes the bottom 60% so the picture stays visible.
-  $('panel').classList.toggle('half', !ui.page && ui.tab === 'video');
-  if (ui.page) {
+  $('panel').classList.toggle('half', !page && ui.tab === 'video');
+  if (page) {
     nav.hidden = true; $('backBtn').hidden = false;
-    $('title').textContent = ui.page.title; $('subtitle').textContent = ui.title;
-    ui.page.fill(body);
+    $('title').textContent = page.title;
+    // path: 화면 › 호환성 · 성능 (the tab, then the pages under this one)
+    const tabName = (tabs().find((t) => t[0] === ui.tab) || ['', ''])[1];
+    $('subtitle').textContent = [tabName].concat(ui.stack.slice(0, -1).map((x) => x.title)).join(' › ');
+    page.fill(body);
+    relatedBlock(body, page.id);
+    restore();
     return;
   }
   nav.hidden = false; $('backBtn').hidden = true;
@@ -247,14 +276,92 @@ function render() {
   if (!list.find((t) => t[0] === ui.tab)) ui.tab = 'game';
   for (const [id, text] of list) {
     nav.append(h('button', { class: 'tab' + (ui.tab === id ? ' on' : ''), role: 'tab',
-      'aria-selected': ui.tab === id ? 'true' : 'false', onclick: () => { ui.tab = id; ui.armed = null; render(); } }, text));
+      'aria-selected': ui.tab === id ? 'true' : 'false', onclick: () => { ui.tab = id; ui.stack = []; ui.armed = null; render(); } }, text));
   }
   if (ui.undo) body.append(undoBanner());
   list.find((t) => t[0] === ui.tab)[2](body);
+  restore();
 }
 
-function openPage(title, fill) { ui.page = { title, fill }; ui.armed = null; render(); }
-function closePage() { ui.page = null; ui.armed = null; render(); }
+// ---------- page stack ----------
+// Every drill-in pushes onto ui.stack; ← and Android back pop it (back to
+// the page the link was on, at its scroll position and chip choices). A link
+// to a page already on the stack goes back to it instead of stacking again.
+function openPage(title, fill, id, args) {
+  const key = (id || title) + (args ? ':' + JSON.stringify(args) : '');
+  const at = ui.stack.findIndex((x) => x.key === key);
+  if (at >= 0) ui.stack.length = at + 1;
+  else { ui.stack.push({ id: id || '', key, title, fill, args }); delete ui.scrolls[ui.stack.length + ':' + key]; }
+  ui.armed = null; render();
+}
+function closePage() { if (ui.stack.length) ui.stack.pop(); ui.armed = null; render(); }
+// Android back (OpenMSXActivity): true when a page was closed, false at a
+// tab's first screen so the activity closes the menu.
+window.onBack = () => { if (!ui.stack.length) return false; closePage(); return true; };
+
+// Linkable pages by id (related links, status chips).
+const PAGES = {
+  'video.detail': () => openVideoDetail(),
+  'video.compat': () => openCompat(),
+  'speed.slow': () => openSlow(),
+  'sound.chips': () => openChips(),
+  'ext.list': () => openExtList(),
+  'ext.add': (a) => pickExtension(a && a.filter),
+  'input.port': (a) => openPort(a.port),
+  'input.help': () => openHelp(),
+};
+function go(id, args) { if (PAGES[id]) PAGES[id](args || {}); }
+
+// What the related links depend on, read once per menu open (and after
+// actions that change it) so pages don't each ask the socket.
+function readContext() {
+  const exts = tclList(tclOk('list_extensions'));
+  const sm = settingsMap(['accuracy', 'resampler', 'fullspeedwhenloading', 'limitsprites']);
+  ui.ctx = { exts, power: powerMode(sm), loadFast: isOn(sm.fullspeedwhenloading), sprites: sm.limitsprites,
+    drive: tclList(tclOk('mobileui::media')).map(tclList).some(([sl]) => sl === 'diska') };
+  ui.perf = null;
+  if (bridge.perfReport) { try { ui.perf = JSON.parse(bridge.perfReport() || 'null'); } catch (e) { ui.perf = null; } }
+}
+const SOUND_EXT = /fm|pac|scc|audio|moon|opl|music|psg|sfg|sound|y8950|makoto|dalsori|franky|sn76489|mbstereo/i;
+const POWER_TEXT = { on: '절전 모드 켜짐', custom: '사용자 설정', off: '절전 모드 꺼짐' };
+// Related links shown at the bottom of a drilled-in page (max 3, only when
+// they apply). sub shows the target's current value.
+const RELATED = {
+  'video.compat': [
+    { to: 'speed.slow', label: '느린 기기용', sub: (c) => POWER_TEXT[c.power] + ' · 프레임 건너뛰기' }],
+  'video.detail': [
+    { to: 'video.compat', label: '호환성 · 성능', sub: () => '스프라이트 깜박임' },
+    { to: 'speed.slow', label: '느린 기기용', sub: (c) => POWER_TEXT[c.power] }],
+  'speed.slow': [
+    { to: 'video.compat', label: '스프라이트 깜박임 없애기', sub: (c) => (c.sprites !== undefined && !isOn(c.sprites) ? '켜짐' : '꺼짐') + ' · 화면 › 호환성' }],
+  'sound.chips': [
+    { to: 'ext.list', label: '확장 기기', sub: (c) => c.exts.length ? '꽂힘: ' + c.exts.join(', ') : '꽂힌 확장 없음' },
+    { to: 'ext.add', args: { filter: 'sound' }, label: '음원 확장 더 꽂기', sub: () => 'FM-PAC, SCC, MoonSound…' }],
+  'ext.list': [
+    { to: 'sound.chips', when: (c) => c.exts.some((e) => SOUND_EXT.test(e)), label: '음원 칩', sub: () => '칩별 음량과 좌우 위치' }],
+  'ext.add': [
+    { to: 'sound.chips', when: (c) => c.exts.some((e) => SOUND_EXT.test(e)), label: '음원 칩', sub: () => '칩별 음량과 좌우 위치' }],
+  'media.device': [
+    { toggle: 'fullspeedwhenloading', when: (c, a) => a && a.kind !== 'ROM', label: '로딩 최고속', sub: () => '디스크·테이프를 읽는 동안 자동으로 최고속' }],
+  'input.port': [
+    { to: 'input.help', label: '조작 안내', sub: () => '화면 조이패드, F1~F5, STOP, GRAPH' }],
+};
+function relatedBlock(body, id) {
+  const c = ui.ctx; const page = topPage();
+  if (!c || !RELATED[id]) return;
+  const prev = ui.stack.length > 1 ? ui.stack[ui.stack.length - 2].id : '';
+  const rows = RELATED[id].filter((r) => r.to !== prev && (!r.when || r.when(c, page && page.args))).slice(0, 3);
+  if (!rows.length) return;
+  const box = h('div', { class: 'related' }, label('관련'));
+  for (const r of rows) {
+    if (r.toggle) {
+      const on = r.toggle === 'fullspeedwhenloading' ? c.loadFast : false;
+      box.append(h('div', { class: 'row' }, h('div', { class: 'grow' }, h('span', null, r.label), h('div', { class: 'sub' }, r.sub(c))),
+        toggle(on, (v) => { run('set ' + r.toggle + ' ' + (v ? 'on' : 'off')); c.loadFast = v; })));
+    } else box.append(navRow(r.label, r.sub(c), () => go(r.to, r.args)));
+  }
+  body.append(box);
+}
 
 // ---------- widgets ----------
 const ICON = {
@@ -306,12 +413,12 @@ function switchRow(text, setting, value, sub) {
     toggle(isOn(value), (v) => run('set ' + setting + ' ' + (v ? 'on' : 'off'))));
 }
 // Slider with −/+ steppers (fine steps are hard to hit with a thumb).
-function slider(text, setting, value, min, max, step, unit) {
+function slider(text, setting, value, min, max, step, unit, onset) {
   if (value === undefined) return null;
   let v = Number(value);
   const out = h('span', { class: 'val' }, fmt(v, step) + unit);
   const r = h('input', { type: 'range', min, max, step, value: v, 'aria-label': text });
-  const apply = (nv) => { v = Math.min(max, Math.max(min, nv)); r.value = v; out.textContent = fmt(v, step) + unit; run('set ' + q(setting) + ' ' + v); };
+  const apply = (nv) => { v = Math.min(max, Math.max(min, nv)); r.value = v; out.textContent = fmt(v, step) + unit; run('set ' + q(setting) + ' ' + v); if (onset) onset(v); };
   r.oninput = () => { out.textContent = fmt(Number(r.value), step) + unit; };
   r.onchange = () => apply(Number(r.value));
   return h('div', { class: 'row slider' }, h('span', null, text),
@@ -427,7 +534,7 @@ function openState(name) {
     body.append(h('div', { class: 'card' }, h('div', { class: 'badge SAV' }, 'SAVE'),
       h('div', { class: 'grow' }, h('div', { class: 'name' }, name), h('div', { class: 'sub' }, t ? ago(t) : '없음'))));
     body.append(h('div', { class: 'stack' },
-      confirmBtn('load:' + name, '불러오기', '한 번 더 누르면 불러옵니다', () => { ui.page = null; loadState(name, stateLabel(name)); closeMenu(); }, 'btn primary wide'),
+      confirmBtn('load:' + name, '불러오기', '한 번 더 누르면 불러옵니다', () => { ui.stack = []; loadState(name, stateLabel(name)); closeMenu(); }, 'btn primary wide'),
       confirmBtn('over:' + name, '지금 상태로 덮어쓰기', '한 번 더 누르면 덮어씁니다', () => { run('savestate ' + q(name), '덮어썼습니다'); render(); }, 'btn wide'),
       confirmBtn('del:' + name, '삭제', '한 번 더 누르면 삭제합니다', () => { run('delete_savestate ' + q(name), '삭제했습니다'); closePage(); }, 'btn wide danger')));
     body.append(note('불러오기 전에 지금 상태를 "불러오기 전 상태"로 자동 백업합니다.'));
@@ -542,6 +649,7 @@ function renderMedia(body) {
 function openDevice(slot, kind, lab) {
   ui.devScope = null;
   openPage(lab, (body) => {
+    const me = topPage();
     const cur = tclList(tclOk('mobileui::media')).map(tclList).find(([s]) => s === slot);
     if (cur && cur[1]) body.append(h('div', { class: 'card' }, h('div', { class: 'badge ' + kind }, kind === 'ROM' ? 'CART' : kind),
       h('div', { class: 'grow' }, h('div', { class: 'sub' }, '지금 꽂힘'), h('div', { class: 'name' }, baseName(cur[1])))));
@@ -550,7 +658,7 @@ function openDevice(slot, kind, lab) {
     const mine = files.filter((f) => stem && setStem(f.name) === stem);
     ui.devScope = ui.devScope || (mine.length ? 'game' : 'all');
     body.append(chips([['game', '이 게임 (' + mine.length + ')'], ['all', '전체 (' + files.length + ')']], ui.devScope, (v) => { ui.devScope = v; render(); }));
-    const search = h('input', { class: 'search', type: 'search', placeholder: '파일 이름 검색' });
+    const search = h('input', { class: 'search', type: 'search', placeholder: '파일 이름 검색', value: me.q || '' });
     const list = h('div');
     const draw = () => {
       list.textContent = '';
@@ -558,6 +666,8 @@ function openDevice(slot, kind, lab) {
       const src = ui.devScope === 'game' ? mine : files;
       const items = src.filter((x) => !f || x.name.toLowerCase().includes(f)).slice(0, 100);
       if (!items.length) list.append(note('파일이 없습니다. 라이브러리에서 가져오세요.'));
+      if (kind === 'DSK' && !ui.ctx.drive) list.prepend(h('div', { class: 'reason' }, '이 기종엔 디스크 드라이브가 없습니다',
+        h('button', { class: 'btn small', onclick: () => go('ext.add', { filter: 'disk' }) }, '디스크 드라이브 확장 ›')));
       for (const it of items) {
         const pick = () => { if (insertMedia(slot, kind, it)) closePage(); };
         list.append(kind === 'ROM' && cur && cur[1]
@@ -565,10 +675,10 @@ function openDevice(slot, kind, lab) {
           : h('button', { class: 'pick', onclick: pick }, h('div', { class: 'badge ' + kind }, kind === 'ROM' ? 'CART' : kind), h('div', { class: 'name' }, it.name)));
       }
     };
-    search.oninput = draw;
+    search.oninput = () => { me.q = search.value; draw(); };
     if (ui.devScope === 'all') body.append(search);
     body.append(list); draw();
-  });
+  }, 'media.device', { slot, kind });
 }
 
 // ---------- 화면 ----------
@@ -593,7 +703,7 @@ function renderVideo(body) {
   if (f) body.append(block('주사율', chips([['50', '50Hz'], ['60', '60Hz']], f, (v) => { if (v !== f) { run('toggle_freq'); render(); } })));
   body.append(slider('밝기', 'brightness', s.brightness, -100, 100, 5, ''),
     navRow('세부 조정', '주사선, 번짐, 잔광, 노이즈, 대비, 감마', openVideoDetail),
-    navRow('호환성 · 성능', '스프라이트 깜박임, 절전 모드', openCompat));
+    navRow('호환성 · 성능', '스프라이트 깜박임', openCompat));
 }
 function openVideoDetail() {
   openPage('화면 세부 조정', (body) => {
@@ -611,21 +721,75 @@ function openVideoDetail() {
       slider('가로 폭', 'horizontal_stretch', s.horizontal_stretch, 250, 320, 2, ''),
       switchRow('인터레이스 제거', 'deinterlace', s.deinterlace),
       switchRow('깜박임 줄이기', 'deflicker', s.deflicker));
-  });
+  }, 'video.detail');
 }
 function openCompat() {
   openPage('호환성 · 성능', (body) => {
-    const s = settingsMap(['limitsprites', 'accuracy', 'resampler', 'maxframeskip']);
-    const saving = s.accuracy === 'line' && s.resampler === 'fast';
+    const s = settingsMap(['limitsprites']);
     body.append(
       h('div', { class: 'row' }, h('div', { class: 'grow' }, '스프라이트 깜박임 없애기', h('div', { class: 'sub' }, '한 줄 스프라이트 제한을 풉니다. 일부 게임은 화면이 달라질 수 있습니다')),
-        toggle(s.limitsprites !== undefined && !isOn(s.limitsprites), (on) => run('set limitsprites ' + (on ? 'off' : 'on')))),
-      h('div', { class: 'row' }, h('div', { class: 'grow' }, '절전 모드', h('div', { class: 'sub' }, '그리기 정확도·소리 품질을 낮추고 프레임을 건너뜁니다')),
-        toggle(saving, (on) => {
-          if (on) { tcl('set accuracy line'); tcl('set resampler fast'); tcl('set maxframeskip 6'); status('절전 모드 켬'); }
-          else { tcl('set accuracy pixel'); tcl('set resampler blip'); tcl('set maxframeskip 3'); status('절전 모드 끔'); }
-        })));
-  });
+        toggle(s.limitsprites !== undefined && !isOn(s.limitsprites), (on) => { run('set limitsprites ' + (on ? 'off' : 'on')); if (ui.ctx) ui.ctx.sprites = on ? 'off' : 'on'; })),
+      note('절전 모드와 프레임 건너뛰기는 속도 › 느린 기기용에 있습니다.'));
+  }, 'video.compat');
+}
+
+// ---------- 성능: 절전 모드 + 프레임 건너뛰기 (속도 › 느린 기기용) ----------
+// 절전 모드 = accuracy line + resampler fast + maxframeskip 6. Moving the
+// frameskip sliders by hand makes it "사용자 설정": turning 절전 off then
+// leaves the user's frameskip alone. Turning it on saves the old values,
+// turning it off puts them back.
+function powerMode(sm) {
+  const saving = sm.accuracy === 'line' && sm.resampler === 'fast';
+  if (pref('frameskipCustom', '') === '1') return saving ? 'custom' : 'off';
+  return saving ? 'on' : 'off';
+}
+function setPower(on) {
+  const t = settingsMap(['minframeskip', 'maxframeskip']);
+  const custom = pref('frameskipCustom', '') === '1';
+  if (on) {
+    tcl('set accuracy line'); tcl('set resampler fast');
+    if (!custom) { setPref('frameskipSaved', t.minframeskip + ' ' + t.maxframeskip); tcl('set maxframeskip 6'); }
+    status('절전 모드 켬');
+  } else {
+    tcl('set accuracy pixel'); tcl('set resampler blip');
+    if (!custom) {
+      const [mn, mx] = (pref('frameskipSaved', '0 3') || '0 3').split(' ');
+      tcl('set minframeskip ' + Number(mn)); tcl('set maxframeskip ' + Number(mx));
+    }
+    status('절전 모드 끔');
+  }
+}
+function perfLine() {
+  const p = ui.perf;
+  if (!p || !(p.slow || p.slowNow)) return null;
+  let r = Number(p.ratio); if (r > 0 && r <= 1.5) r *= 100;
+  return '이 기기에서 느려짐 감지' + (r ? ' · 평균 ' + Math.round(r) + '%' : '') + (p.fps ? ' · ' + Math.round(p.fps) + 'fps' : '');
+}
+// Menu open after slowdown: a quiet status line with the way to fix it.
+function perfNotice() {
+  const line = perfLine();
+  if (!line || ui.perf.dismissed) return;
+  status(line, 'warn', [['느린 기기용 ›', () => go('speed.slow')],
+    ['다음에', () => { if (bridge.perfDismiss) bridge.perfDismiss(); if (ui.perf) ui.perf.dismissed = true; }]]);
+}
+function openSlow() {
+  openPage('느린 기기용', (b) => {
+    const sm = settingsMap(['accuracy', 'resampler', 'minframeskip', 'maxframeskip']);
+    const mode = powerMode(sm);
+    const line = perfLine();
+    if (line) b.append(h('div', { class: 'reason' }, line));
+    b.append(h('div', { class: 'row' }, h('div', { class: 'grow' }, '절전 모드',
+      h('div', { class: 'sub' }, mode === 'custom' ? '사용자 설정 · 프레임 건너뛰기는 직접 정한 값을 씁니다' : '그리기 정확도·소리 품질을 낮추고 프레임을 건너뜁니다')),
+      toggle(mode !== 'off', (on) => { setPower(on); if (ui.ctx) ui.ctx.power = on ? (pref('frameskipCustom', '') === '1' ? 'custom' : 'on') : 'off'; render(); })));
+    const manual = () => { setPref('frameskipCustom', '1'); if (ui.ctx && ui.ctx.power === 'on') ui.ctx.power = 'custom'; };
+    b.append(label('프레임 건너뛰기'),
+      slider('최소 건너뛰기', 'minframeskip', sm.minframeskip, 0, 10, 1, '', manual),
+      slider('최대 건너뛰기', 'maxframeskip', sm.maxframeskip, 0, 30, 1, '', manual),
+      note('화면이 끊길 때만 올리세요.'));
+    if (pref('frameskipCustom', '') === '1') {
+      b.append(h('button', { class: 'btn wide', onclick: () => { setPref('frameskipCustom', ''); tcl('set minframeskip 0'); tcl('set maxframeskip ' + (mode === 'off' ? 3 : 6)); status('프레임 건너뛰기를 기본값으로 돌렸습니다'); render(); } }, '건너뛰기 기본값으로'));
+    }
+  }, 'speed.slow');
 }
 
 // ---------- 소리 ----------
@@ -643,7 +807,7 @@ function openChips() {
       body.append(block(d, slider('음량', d + '_volume', v, 0, 100, 5, ''),
         b !== '' && b !== undefined ? chips([[-100, '왼쪽'], [0, '가운데'], [100, '오른쪽']], Number(b), (nv) => { run('set ' + q(d + '_balance') + ' ' + nv); render(); }) : null));
     }
-  });
+  }, 'sound.chips');
 }
 
 // ---------- 입력 ----------
@@ -719,7 +883,7 @@ function openPort(port) {
             h('div', { class: 'sub' }, usedBy[p] ? (PORT_LABEL[usedBy[p]] || [usedBy[p]])[0] + '에서 사용 중 · 누르면 옮김' : (d || '').split('\n')[0].slice(0, 70)))));
       }
     }
-  });
+  }, 'input.port', { port });
 }
 function openOtherPorts(names) {
   openPage('기타 포트', (body) => {
@@ -736,7 +900,7 @@ function openHelp() {
       block('F1~F5, STOP, GRAPH', note('화면 키보드 윗줄에 있습니다. 시작할 때 F1이나 F5를 누르라는 게임이 많습니다.')),
       block('디스크 여러 장', note('미디어 탭 맨 위 "디스크 세트" 칩으로 한 번에 바꿉니다.')),
       block('저장', note('게임 탭에서 빠른 저장·불러오기를 씁니다. 불러오기 전 상태는 자동으로 백업되어 되돌릴 수 있습니다.')));
-  });
+  }, 'input.help');
 }
 
 // ---------- 속도 ----------
@@ -750,44 +914,52 @@ function renderSpeed(body) {
   body.append(block('빨리감기 배속', chips([[200, '2배'], [400, '4배'], [1000, '최대']], Number(s.fastforward_speed), (v) => { run('set fastforward_speed ' + v); render(); })),
     block('기본 속도', chips([[50, '50%'], [100, '100%']], Number(s.speed), (v) => { run('set speed ' + v); render(); })),
     switchRow('로딩 최고속', 'fullspeedwhenloading', s.fullspeedwhenloading, '디스크·테이프를 읽는 동안 자동으로 최고속'),
-    navRow('느린 기기용', '프레임 건너뛰기', () => openPage('느린 기기용', (b) => {
-      const t = settingsMap(['minframeskip', 'maxframeskip']);
-      b.append(slider('최소 건너뛰기', 'minframeskip', t.minframeskip, 0, 10, 1, ''),
-        slider('최대 건너뛰기', 'maxframeskip', t.maxframeskip, 0, 30, 1, ''),
-        note('화면이 끊길 때만 올리세요.'));
-    })),
+    navRow('느린 기기용', (ui.ctx ? POWER_TEXT[ui.ctx.power] + ' · ' : '절전 모드 · ') + '프레임 건너뛰기' + (perfLine() ? ' · 느려짐 감지' : ''), openSlow),
     note('속도를 바꿔도 MSX 소프트웨어는 차이를 알 수 없습니다.'));
 }
 
 // ---------- 확장 ----------
+function openExtList() { openPage('확장 기기', (body) => renderExt(body), 'ext.list'); }
 function renderExt(body) {
   const exts = tclList(tclOk('list_extensions'));
   if (!exts.length) body.append(note('꽂힌 확장 기기가 없습니다.'));
   for (const e of exts) {
     body.append(h('div', { class: 'card' }, h('div', { class: 'badge EXT' }, 'EXT'),
       h('div', { class: 'grow' }, h('div', { class: 'name' }, e)),
-      h('div', { class: 'btns' }, confirmBtn('ext:' + e, '빼기', '한 번 더', () => { run('remove_extension ' + q(e), e + ' 뺐습니다'); render(); }))));
+      h('div', { class: 'btns' }, confirmBtn('ext:' + e, '빼기', '한 번 더', () => { run('remove_extension ' + q(e), e + ' 뺐습니다'); readContext(); render(); }))));
+    if (SOUND_EXT.test(e)) body.append(h('div', { class: 'seg' }, h('button', { class: 'btn', onclick: () => go('sound.chips') }, '음원 칩 ›')));
   }
-  body.append(h('button', { class: 'btn primary wide', onclick: pickExtension }, '확장 기기 추가'),
+  body.append(h('button', { class: 'btn primary wide', onclick: () => pickExtension() }, '확장 기기 추가'),
     note('실행 중에 꽂으면 리셋해야 인식하는 기기가 많습니다.'));
 }
-function pickExtension() {
+const EXT_FILTER = { sound: ['음원', SOUND_EXT], disk: ['디스크', /fd|hbd|vy_0010|disk|dpf|tdc|mfd|hb-3600|ml-30|cdx|ddx|nms_1200|svi-707|hbk-30|mpc-310/i] };
+function pickExtension(filter) {
   const all = tclList(tclOk('openmsx_info extensions'));
   openPage('확장 기기 추가', (box) => {
-    const search = h('input', { class: 'search', type: 'search', placeholder: '이름 검색 (예: fmpac, scc, ide)' });
+    const me = topPage();
+    if (me.filter === undefined) me.filter = filter || '';
+    const search = h('input', { class: 'search', type: 'search', placeholder: '이름 검색 (예: fmpac, scc, ide)', value: me.q || '' });
     const list = h('div');
     const draw = () => {
       list.textContent = '';
       const f = search.value.trim().toLowerCase();
-      for (const e of all.filter((x) => !f || x.toLowerCase().includes(f)).slice(0, 80)) {
+      const re = me.filter && EXT_FILTER[me.filter] ? EXT_FILTER[me.filter][1] : null;
+      for (const e of all.filter((x) => (!f || x.toLowerCase().includes(f)) && (!re || re.test(x))).slice(0, 80)) {
         list.append(h('button', { class: 'pick', onclick: () => {
-          if (run('ext ' + q(e)).ok) { status(e + ' 추가함 · 필요하면 리셋하세요'); closePage(); }
+          if (!run('ext ' + q(e)).ok) return;
+          readContext();
+          const acts = [['지금 리셋', () => { backupThen(() => run('reset')); status('리셋했습니다'); render(); }]];
+          closePage();
+          // next steps, except the page we are already back on
+          if (SOUND_EXT.test(e) && !(topPage() && topPage().id === 'sound.chips')) acts.push(['음원 칩 ›', () => go('sound.chips')]);
+          if (EXT_FILTER.disk[1].test(e)) acts.push(['디스크 넣기 ›', () => { ui.stack = []; ui.tab = 'media'; render(); }]);
+          status(e + ' 꽂음 · 리셋해야 인식하는 기기가 많습니다', false, acts);
         } }, h('div', { class: 'badge EXT' }, 'EXT'), h('div', { class: 'name' }, e)));
       }
     };
-    search.oninput = draw;
-    box.append(search, list); draw();
-  });
+    search.oninput = () => { me.q = search.value; draw(); };
+    box.append(search, chips([['', '전체']].concat(Object.entries(EXT_FILTER).map(([k, [l]]) => [k, l])), me.filter, (v) => { me.filter = v; render(); }), list); draw();
+  }, 'ext.add');
 }
 
 // ---------- 치트 (openMSX trainer) ----------
@@ -906,6 +1078,8 @@ function mockBridge() {
     close() { status('(미리보기) 메뉴 닫기'); },
     quit() { status('(미리보기) 종료'); },
     launchInfo() { return JSON.stringify({ machine: 'Panasonic_FS-A1GT', cart: 'share/software/roms/nemesis2.rom' }); },
+    perfReport() { return JSON.stringify(/slow/.test(location.search) ? { game: 'nemesis2', slow: true, slowNow: true, ratio: 0.83, fps: 41, dismissed: false } : { slow: false }); },
+    perfDismiss() {},
     listMedia() { return JSON.stringify([
       { name: 'nemesis2.rom', path: '/x/roms/nemesis2.rom', kind: 'ROM' },
       { name: 'sorcerian-1.dsk', path: '/x/share/software/disks/sorcerian-1.dsk', kind: 'DSK' },

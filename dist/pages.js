@@ -101,6 +101,8 @@ const Pages = (() => {
     if (p.reverse === 'on') c.push('reverse start');
     if (p.reverse === 'off') c.push('reverse stop');
     if (p.clock) { c.push('set z80_freq_locked false'); c.push('set z80_freq ' + Number(p.clock)); }
+    // 절전 모드 (same as in-game 속도 › 느린 기기용)
+    if (p.power === 'on') { c.push('set accuracy line'); c.push('set resampler fast'); c.push('set maxframeskip 6'); }
     if (p.machine) noteRecent(p.machine);
     return c.map((x) => `catch {${x}}`);
   }
@@ -161,6 +163,7 @@ const Pages = (() => {
         chips([['', '기본값'], ['pixel', '픽셀'], ['crt', 'CRT'], ['tv', 'TV'], ['smooth', '부드럽게']], p.video || '', (v) => { p.video = v; saveProfile(entry, p); redraw(); }));
       body.append(label('되감기 기록'),
         chips([['', '기본값'], ['on', '켬'], ['off', '끔']], p.reverse || '', (v) => { p.reverse = v; saveProfile(entry, p); redraw(); }));
+      powerSection(body, entry, p);
       body.append(label('CPU 클럭'),
         chips(CLOCK, p.clock || '', (v) => { p.clock = v; saveProfile(entry, p); redraw(); }),
         hint('기본 3.58MHz보다 빠르게 하면 느린 게임이 부드러워지지만, 음악 속도나 타이밍이 틀어지는 게임도 있습니다.'));
@@ -285,8 +288,9 @@ const Pages = (() => {
         h('span', { class: 'switch on', role: 'switch', 'aria-checked': 'true' })));
     }
     if (sl.free < 1 && !ids.includes('slotexpander')) {
-      box.append(hint('슬롯이 모자라면 슬롯 확장기를 넣으세요. 슬롯 하나가 넷으로 늘어납니다.'),
-        h('div', { class: 'seg' }, h('button', { onclick: () => setExt(entry, p, ids.concat('slotexpander')) }, '+ 슬롯 확장기')));
+      box.append(hint('빈 슬롯이 없습니다. 슬롯 확장기를 넣으면 슬롯 하나가 넷으로 늘어나고, 슬롯이 많은 기종을 골라도 됩니다.'),
+        h('div', { class: 'seg' }, h('button', { onclick: () => setExt(entry, p, ids.concat('slotexpander')) }, '+ 슬롯 확장기'),
+          h('button', { onclick: () => openPicker('이 게임의 기종', p.machine || state.machine, (id) => { p.machine = id === state.machine ? null : id; saveProfile(entry, p); noteRecent(id); }, { slots: sl.used + 1 }) }, '슬롯 많은 기종 ›')));
     }
     box.append(navRow('모든 확장기기', exts.length + '개', () => openExtList(entry, p)));
   }
@@ -352,10 +356,34 @@ const Pages = (() => {
     });
   }
 
+  // ---------- performance (last run was slow) ----------
+  // perf_report: what the game screen measured on this device (filesDir/perf/<game>.json).
+  const perfCache = {};
+  const gameKey = (entry) => (entry ? entry.name : '').replace(/\.[^.]*$/, '').replace(/[^A-Za-z0-9가-힣_-]+/g, '_').slice(0, 40) || 'msx';
+  function powerSection(body, entry, p) {
+    const key = gameKey(entry);
+    const box = h('div');
+    body.append(label('절전 모드'), box);
+    const fill = (perf) => {
+      box.textContent = '';
+      if (perf && perf.slow) {
+        let r = Number(perf.ratio); if (r > 0 && r <= 1.5) r *= 100;
+        box.append(h('div', { class: 'reason' }, '지난번 이 기기에서 느렸어요' + (r ? ' · 평균 속도 ' + Math.round(r) + '%' : '') + (p.power === 'on' ? '' : ' · 절전 모드로 시작하면 나아질 수 있습니다')));
+      }
+      box.append(chips([['', '기본값'], ['on', '절전 모드로 시작'], ['off', '끔']], p.power || '', (v) => { p.power = v; saveProfile(entry, p); redraw(); }),
+        hint('그리기 정확도와 소리 품질을 낮추고 프레임을 건너뜁니다. 게임 중에는 속도 › 느린 기기용에서 바꿉니다.'));
+    };
+    if (key in perfCache) { fill(perfCache[key]); return; }
+    fill(null);
+    const invoke = window.__TAURI__ ? window.__TAURI__.core.invoke : null;
+    if (!invoke) return;
+    invoke('perf_report', { game: key }).then((r) => { perfCache[key] = r || null; if (r && r.slow) redraw(); }).catch(() => { perfCache[key] = null; });
+  }
+
   // ---------- machine picker ----------
   const pick = { q: '', gen: 'all', region: 'all', showNeed: false };
-  function openPicker(title, current, onPicked) {
-    pick.q = ''; pick.showNeed = false;
+  function openPicker(title, current, onPicked, need) {
+    pick.q = ''; pick.showNeed = false; pick.minSlots = need && need.slots ? need.slots : 0;
     const base = Nav.depth();
     const onPick = (id) => { onPicked(id); Nav.back(Nav.depth() - base); };
     push(title, (body) => { body.append(h('p', { class: 'hint' }, '불러오는 중…')); });
@@ -364,7 +392,7 @@ const Pages = (() => {
   function machineRow(m, current, onPick) {
     const st = status(m);
     const sub = [m.type.replace('MSXturboR', 'turbo R'), REGION_NAME[regionOf(m.region)], m.year].filter(Boolean).join(' · ')
-      + (st.usable ? '' : ' · ROM ' + st.missing.length + '개 필요');
+      + (st.usable ? '' : ' · ROM ' + st.missing.length + '개 필요') + (pick.minSlots ? ' · 슬롯 ' + (m.slots || 0) : '');
     return h('button', { class: 'item' + (m.id === current ? ' on' : ''), onclick: () => openMachine(m, onPick) },
       h('div', { class: 'thumb ' + (st.usable ? 'SYS' : 'NEED') }, m.type === 'MSX' ? 'MSX1' : m.type.replace('MSXturboR', 'tR')),
       h('div', { class: 'grow' }, h('div', { class: 'name' }, machineLabel(m.id)), h('div', { class: 'sub' }, sub)),
@@ -377,6 +405,7 @@ const Pages = (() => {
       list.textContent = '';
       const q = pick.q.trim().toLowerCase();
       const match = (m) => (pick.gen === 'all' || m.type === pick.gen) && (pick.region === 'all' || regionOf(m.region) === pick.region)
+        && (!pick.minSlots || (m.slots || 0) >= pick.minSlots)
         && (!q || machineLabel(m.id).toLowerCase().includes(q) || m.id.toLowerCase().includes(q));
       const items = machines.filter(match);
       const rec = recent().map(byId).filter((m) => m && match(m));
@@ -393,6 +422,7 @@ const Pages = (() => {
     };
     search.oninput = () => { pick.q = search.value; drawList(); };
     body.append(h('label', { class: 'search' }, search),
+      pick.minSlots ? h('div', { class: 'seg' }, h('button', { class: 'on', onclick: () => { pick.minSlots = 0; redraw(); } }, '카트리지 슬롯 ' + pick.minSlots + '개 이상 ✕')) : null,
       chips(GEN, pick.gen, (v) => { pick.gen = v; redraw(); }),
       chips(REGION, pick.region, (v) => { pick.region = v; redraw(); }),
       list);
