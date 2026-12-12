@@ -1,0 +1,44 @@
+# Publishes the user manual (docs/manual) to GitHub Pages and the wiki.
+# Pages: Settings > Pages > Source must be "GitHub Actions".
+# Wiki: the wiki must exist (create any first page once in the web UI).
+name: Manual
+on:
+  push:
+    branches: [main]
+    paths: ['docs/manual/**', 'scripts/manual/**', '.github/workflows/manual.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+concurrency: { group: manual, cancel-in-progress: true }
+jobs:
+  wiki:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install markdown
+      - run: python3 scripts/manual/build.py wiki "$RUNNER_TEMP/pages"
+      - name: Push to the wiki
+        env: { TOKEN: '${{ github.token }}' }
+        run: |
+          if ! git clone -q "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.wiki.git" "$RUNNER_TEMP/wiki"; then
+            echo "::warning::The wiki does not exist yet. Create its first page once on github.com, then re-run."; exit 0
+          fi
+          cd "$RUNNER_TEMP/wiki"
+          rm -rf img && cp -r "$RUNNER_TEMP/pages/." .
+          git add -A
+          git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com \
+            commit -qm "Manual from ${GITHUB_SHA::7}" || { echo "no changes"; exit 0; }
+          git push -q
+  pages:
+    runs-on: ubuntu-latest
+    environment: { name: github-pages, url: '${{ steps.deploy.outputs.page_url }}' }
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install markdown && python3 scripts/manual/build.py html
+      - run: mkdir -p "$RUNNER_TEMP/site" && cp -r docs/manual/index.html docs/manual/img docs/manual/*.pdf "$RUNNER_TEMP/site/"
+      - uses: actions/upload-pages-artifact@v3
+        with: { path: '${{ runner.temp }}/site' }
+      - id: deploy
+        uses: actions/deploy-pages@v4

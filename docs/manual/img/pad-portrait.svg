@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 720" width="560" height="720">
+<rect width="560" height="720" fill="#fff"/>
+<rect x="0" y="0" width="360" height="720" rx="24" fill="#0b0c10"/>
+<rect x="10" y="40" width="340" height="255" fill="#2b3a55"/>
+<text x="180.0" y="175" text-anchor="middle" font-size="16" fill="#cfd6e4" font-family="Noto Sans CJK KR, Noto Sans KR, sans-serif">게임 화면 (4:3)</text>
+<rect x="210" y="52" width="64" height="28" rx="14" fill="#101217" stroke="#3a3f4d"/><text x="242" y="71" text-anchor="middle" font-size="12" fill="#e8eaf0" font-family="Noto Sans CJK KR, Noto Sans KR, sans-serif">회전</text>
+<rect x="280" y="52" width="64" height="28" rx="14" fill="#101217" stroke="#3a3f4d"/><text x="312" y="71" text-anchor="middle" font-size="12" fill="#e8eaf0" font-family="Noto Sans CJK KR, Noto Sans KR, sans-serif">메뉴</text>
+<rect x="10" y="310" width="31.789473684210527" height="34" rx="6" fill="#262a35" stroke="#3a3f4d"/><text x="25.894736842105264" y="330.96" text-anchor="middle" font-size="11" fill="#e8eaf0" font-family="Noto Sans CJK KR, Noto Sans KR, sans-serif">F1</text>
+<rect x="45.78947368421053" y="310" width="31.789473684210527" height="34" rx="6" fill="#262a35" stroke="#3a3f4d"/><text x="61.684210526315795" y="330.96" text-anchor="middle" font-size="11" fill="#e8eaf0" font-family="Noto Sans CJK KR, Noto Sans KR, sans-serif">F2</text>
+<rect x="81.57894736842105" y="310" width="31.789473684210527" height="34" rx="6" fill="#262a35" stroke="#3a3f4d"/><text x="97.47368421052632" y="330.96" text-anchor="middle" font-size="11" fill="#e8eaf0" font-family="Noto Sans CJK KR, Noto Sans KR, sans-serif">F3</text>
+<rect x="117.36842105263159" y="310" width="31.789473684210527" height="34" rx="6" fill="#262a35" stroke="#3a3f4d"/><text x="133.26315789473685" y="330.96" text-anchor="middle" font-size="11" fill="#e8eaf0" font-family="Noto Sans CJK KR, Noto Sans KR, sans-serif">F4</text>
+<rect x="153.1578947368421" y="310" width="31.789473684210527" height="34" rx="6" fill="#262a35" stroke="#3a3f4d"/><text x="169.05263157894737" y="330.96" text-anchor="middle" font-size="11" fill="#e8eaf0" font-family="Noto Sans CJK KR, Noto Sans KR, sans-serif">F5</text>
+<rect x="188.94736842105263" y="310" width="31.789473684210527" height="34" rx="6" fill="#262a35" stroke="#3a3f4d"/><text x="204.8421052631579" y="330.96" text-anchor="middle" font-size="11" fill="#e8eaf0" font-family="Noto Sans CJK KR, Noto Sans KR, sans-serif">STOP</text>
+<rect x="224.73684210526315" y="310" width="31.789473684210527" height="34" rx="6" fill="#262a35" stroke="#3a3f4d"/><text x="240.6315789473684" y="330.96" text-anchor="middle" font-size="11" fill="#e8eaf0" font-family="Noto Sans CJK KR, Noto Sans KR, sans-serif">ESC</text>
+<rect x="260.5263157894737" y="310" width="31.789473684210527" height="34" rx="6" fill="#262a35" stroke="#3a3f4d"/><text x="276.42105263157896" y="330.96" text-anchor="middle" font-size="11" fill="#e8eaf0" font-family="Noto Sans CJK KR, Noto Sans KR, sans-serif">RET</text>
+<rect x="296.3157894736842" y="310" width="53.68421052631578" height="34" rx="6" fill="#262a35" stroke="#3a3f4d"/><text x="323.1578947368421" y="330.96" text-anchor="middle" font-size="11" fill="#e8eaf0" font-family="Noto Sans CJK KR, Noto Sans KR, sans-serif">⌨ 키보드</text>
+<rect x="69.5" y="437.5" width="55.0" height="165" rx="5" fill="#262a35" stroke="#3a3f4d"/><rect x="14.5" y="492.5" width="165" height="55.0" rx="5" fill="#262a35" stroke="#3a3f4d"/><text x="97" y="524" text-anchor="middle" font-size="11" fill="#9aa0ad" font-family="Noto Sans CJK KR, Noto Sans KR, sans-serif">방향</text>
+<circle cx="306" cy="500" r="34" fill="#3b2a12" stroke="#f0a020"/><text x="306" y="506" text-anchor="middle" font-size="17" font-weight="700" fill="#f0a020" font-family="Noto Sans CJK KR, Noto Sans KR, sans-serif">A</text>
+<circle cx="250" cy="560" r="34" fill="#3b2a12" stroke="#f0a020"/><text x="250" y="566" text-anchor="middle" font-size="17" font-weight="700" fill="#f0a020" font-family="Noto Sans CJK KR, Noto Sans KR, sans-serif">B</text>
+<text x="372" y="66" font-size="12" fill="#c33" text-anchor="start" font-family="Noto Sans CJK KR, Noto Sans KR, sans-serif">← 회전 · 메뉴 (길게 눌러 밀기)</text>
+<text x="372" y="328" font-size="12" fill="#c33" text-anchor="start" font-family="Noto Sans CJK KR, Noto Sans KR, sans-serif">← 빠른 키 줄</text>
+<text x="372" y="346" font-size="12" fill="#c33" text-anchor="start" font-family="Noto Sans CJK KR, Noto Sans KR, sans-serif">   (길게 눌러 F6~F10 등)</text>
+<text x="372" y="520" font-size="12" fill="#c33" text-anchor="start" font-family="Noto Sans CJK KR, Noto Sans KR, sans-serif">← A = 스페이스 / 1P 트리거 A</text>
+<text x="372" y="538" font-size="12" fill="#c33" text-anchor="start" font-family="Noto Sans CJK KR, Noto Sans KR, sans-serif">   B = M / 1P 트리거 B</text>
+</svg>
