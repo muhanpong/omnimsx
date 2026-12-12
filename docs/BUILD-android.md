@@ -35,6 +35,6 @@ Every debug APK must be signed with the same key, or Android refuses to
 install it over the previous one. Before building, run
 `scripts/use-shared-debug-key.sh` (it copies the shared key to
 `~/.android/debug.keystore`). In CI, store the keystore base64-encoded in the
-secret `OMNIMSX_DEBUG_KEYSTORE_B64` and decode it to `~/.android/debug.keystore`
-before the Gradle build. Check a build with
+secret `OMNIMSX_DEBUG_KEYSTORE` and decode it to `~/.android/debug.keystore`
+before the Gradle build (`.github/workflows/android.yml` does this). Check a build with
 `apksigner verify --print-certs <apk>`.
