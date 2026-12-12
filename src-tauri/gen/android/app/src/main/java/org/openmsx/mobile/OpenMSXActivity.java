@@ -649,6 +649,11 @@ public class OpenMSXActivity extends SDLActivity {
         /** On-screen controls: "pad" | "keys" | "hidden". */
         @JavascriptInterface
         public String controls() { return controls != null ? controls.mode() : GameControls.HIDDEN; }
+        /** Direction control: "dpad 45" / "stick 45" (style, diagonal width in degrees). */
+        @JavascriptInterface
+        public String padStyle() { return controls != null ? controls.padStyle() : "dpad 45"; }
+        @JavascriptInterface
+        public void setPadStyle(String style, int diag) { runOnUiThread(() -> { if (controls != null) controls.setPadStyle(style, diag); }); }
         /** The input tab plugged or unplugged something: the pad follows port 1 (JoyMega layout). */
         @JavascriptInterface
         public void portsChanged() { if (controls != null) controls.refreshPort(); }

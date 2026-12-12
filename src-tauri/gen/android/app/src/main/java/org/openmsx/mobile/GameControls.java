@@ -56,6 +56,10 @@ final class GameControls {
     private final Properties remap = new Properties();
     /** Pick mode: the keyboard is up to choose a key for this slot; null = off. */
     private String pickSlot;
+    /** Direction control: false = fixed D-pad, true = stick (centre where the thumb lands). */
+    private boolean stick;
+    /** Stick: width of each diagonal sector in degrees (45 = even 8-way split). */
+    private int diagDeg = 45;
 
     GameControls(Activity act, ViewGroup root, OpenMSXControl control) {
         this.act = act;
@@ -69,6 +73,7 @@ final class GameControls {
         root.addView(right);
         mode = readMode(act);
         loadRemap();
+        loadPadStyle();
         io.execute(() -> { if (bindJoystickKeys()) checkPort(); });
     }
 
@@ -80,6 +85,36 @@ final class GameControls {
         if (!r.ok) return;
         boolean m = r.text != null && r.text.contains("joymega");
         if (m != mega) { mega = m; act.runOnUiThread(() -> { releaseAll(); layout(lastW, lastH, true); }); }
+    }
+
+    // ---------- direction style (D-pad / stick), filesDir/ui/pad: "stick 45" ----------
+    private void loadPadStyle() {
+        try {
+            File f = new File(act.getFilesDir(), "ui/pad");
+            if (!f.exists()) return;
+            String[] v = new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8).trim().split("\\s+");
+            stick = "stick".equals(v[0]);
+            if (v.length > 1) diagDeg = Math.max(20, Math.min(70, Integer.parseInt(v[1])));
+        } catch (Exception ignored) { }
+    }
+    /** "stick 45" / "dpad 45" for the in-game menu. */
+    String padStyle() { return (stick ? "stick " : "dpad ") + diagDeg; }
+    void setPadStyle(String style, int diag) {
+        stick = "stick".equals(style);
+        diagDeg = Math.max(20, Math.min(70, diag));
+        try {
+            File f = new File(act.getFilesDir(), "ui/pad");
+            f.getParentFile().mkdirs();
+            Files.write(f.toPath(), padStyle().getBytes(StandardCharsets.UTF_8));
+        } catch (Exception ignored) { }
+        releaseAll();
+        layout(lastW, lastH, true);
+    }
+    /** The direction control: a D-pad in r, or a stick at rest in r that starts wherever the thumb lands in zone. */
+    private Btn direction(RectF r, RectF zone) {
+        Btn b = Btn.dpad(r);
+        if (stick) { b.stick = true; b.zone = zone; b.ox = r.centerX(); b.oy = r.centerY(); }
+        return b;
     }
 
     // ---------- quick-key remap ----------
@@ -301,12 +336,12 @@ final class GameControls {
         float cy = top + area / 2f;
         if (mega) {
             d = Math.min(area * 0.92f, w * 0.4f);
-            p.add(Btn.dpad(new RectF(w * 0.23f - d / 2, cy - d / 2, w * 0.23f + d / 2, cy + d / 2)));
+            p.add(direction(new RectF(w * 0.23f - d / 2, cy - d / 2, w * 0.23f + d / 2, cy + d / 2), new RectF(0, top, w * 0.45f, h)));
             megaButtons(p, w * 0.46f, top, w - g, h - g);
             p.invalidate();
             return;
         }
-        p.add(Btn.dpad(new RectF(w * 0.27f - d / 2, cy - d / 2, w * 0.27f + d / 2, cy + d / 2)));
+        p.add(direction(new RectF(w * 0.27f - d / 2, cy - d / 2, w * 0.27f + d / 2, cy + d / 2), new RectF(0, top, w * 0.58f, h)));
         float b = Math.min(d * 0.46f, w * 0.2f);
         float ax = w * 0.85f, ay = cy - b * 0.35f, bx = ax - b * 1.2f, by = cy + b * 0.45f;
         p.add(Btn.sdl(new RectF(ax - b / 2, ay - b / 2, ax + b / 2, ay + b / 2), "A", KeyEvent.KEYCODE_SPACE, true));
@@ -321,7 +356,7 @@ final class GameControls {
         p.add(quick(new RectF(w / 2f + g / 2, g + dp(56), w - g, g + dp(56) + k), "ESC", 7, 2));
         float d = Math.min(w - g * 2, h * 0.5f);
         float cx = w / 2f, cy = h - d / 2 - dp(24);
-        p.add(Btn.dpad(new RectF(cx - d / 2, cy - d / 2, cx + d / 2, cy + d / 2)));
+        p.add(direction(new RectF(cx - d / 2, cy - d / 2, cx + d / 2, cy + d / 2), new RectF(0, g + dp(56) + k + g, w, h)));
         p.invalidate();
     }
 
@@ -453,12 +488,14 @@ final class GameControls {
         int pointer = -1;
         boolean pending, holding; Runnable holdTimer; // press-and-hold state
         int dirs; // DPAD: bit0 up, bit1 down, bit2 left, bit3 right
+        boolean stick; RectF zone; float ox, oy, fx, fy; // stick: origin and finger
         Btn(RectF r, String label, int type) { this.r = r; this.label = label; this.type = type; }
         static Btn matrix(RectF r, String l, int row, int bit) { Btn b = new Btn(r, l, MATRIX); b.row = row; b.bit = bit; return b; }
         static Btn sdl(RectF r, String l, int keycode, boolean round) { Btn b = new Btn(r, l, SDL); b.keycode = keycode; b.round = round; return b; }
         static Btn dpad(RectF r) { Btn b = new Btn(r, "", DPAD); b.round = true; return b; }
         static Btn action(RectF r, String l, Runnable a) { Btn b = new Btn(r, l, ACTION); b.action = a; return b; }
         boolean hit(float x, float y) {
+            if (stick) return zone.contains(x, y);
             if (!round) return r.contains(x, y);
             float cx = r.centerX(), cy = r.centerY(), rad = r.width() / 2 * 1.15f;
             return (x - cx) * (x - cx) + (y - cy) * (y - cy) <= rad * rad;
@@ -493,7 +530,7 @@ final class GameControls {
             switch (b.type) {
                 case Btn.MATRIX: matrix(b.row, b.bit, down); break;
                 case Btn.SDL: sdlKey(b.keycode, down); break;
-                case Btn.DPAD: if (!down) setDirs(b, 0); break;
+                case Btn.DPAD: if (!down) { setDirs(b, 0); if (b.stick) { b.ox = b.r.centerX(); b.oy = b.r.centerY(); } } break;
                 case Btn.ACTION: if (down) post(b.action); break;
             }
         }
@@ -507,12 +544,33 @@ final class GameControls {
             b.dirs = dirs;
         }
         private int dirsAt(Btn b, float x, float y) {
+            int[] map = { 8, 8 | 2, 2, 2 | 4, 4, 4 | 1, 1, 1 | 8 }; // right, down-right, down, ...
+            if (b.stick) {
+                // The origin follows the thumb once it goes past the rim, so
+                // turning back never needs a long slide; a small dead zone.
+                float rad = b.r.width() / 2;
+                float dx = x - b.ox, dy = y - b.oy, dist = (float) Math.hypot(dx, dy);
+                if (dist > rad) { b.ox = x - dx / dist * rad; b.oy = y - dy / dist * rad; dx = x - b.ox; dy = y - b.oy; dist = rad; }
+                b.fx = x; b.fy = y;
+                if (dist < Math.max(dp(10), rad * 0.2f)) return 0;
+                double a = (Math.toDegrees(Math.atan2(dy, dx)) + 360) % 360; // 0 = right, 90 = down
+                int near = (int) Math.round(a / 45) % 8;
+                if (near % 2 == 1) { // diagonal: only within half its width of the diagonal
+                    double off = Math.abs(a - near * 45);
+                    if (off > 180) off = 360 - off;
+                    if (off > diagDeg / 2.0) near = (a > near * 45 ? near + 1 : near + 7) % 8;
+                } else { // cardinal, unless inside a (wide) neighbouring diagonal
+                    double off = a - near * 45;
+                    if (off > 180) off -= 360; if (off < -180) off += 360;
+                    if (Math.abs(off) > 45 - diagDeg / 2.0) near = (off > 0 ? near + 1 : near + 7) % 8;
+                }
+                return map[near];
+            }
             float dx = x - b.r.centerX(), dy = y - b.r.centerY();
             float rad = b.r.width() / 2;
             if (dx * dx + dy * dy < rad * rad * 0.04f) return 0;
             double a = Math.toDegrees(Math.atan2(dy, dx)); // 0 = right, 90 = down
             int sector = (int) Math.floor(((a + 360 + 22.5) % 360) / 45); // 0 right, 1 down-right, ...
-            int[] map = { 8, 8 | 2, 2, 2 | 4, 4, 4 | 1, 1, 1 | 8 };
             return map[sector];
         }
 
@@ -562,7 +620,10 @@ final class GameControls {
                             invalidate();
                             return true;
                         }
-                        if (b.type == Btn.DPAD) setDirs(b, dirsAt(b, x, y));
+                        if (b.type == Btn.DPAD) {
+                            if (b.stick) { b.ox = x; b.oy = y; b.fx = x; b.fy = y; }
+                            setDirs(b, dirsAt(b, x, y));
+                        }
                         else { press(b, true); performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP); }
                         invalidate();
                         return true;
@@ -619,6 +680,7 @@ final class GameControls {
             if (opaque) c.drawColor(0xFF101217);
             float rad = getResources().getDisplayMetrics().density * 8;
             for (Btn b : btns) {
+                if (b.stick) { drawStick(c, b); continue; }
                 boolean on = b.pointer >= 0 || b.latched || (b.type == Btn.DPAD && b.dirs != 0);
                 fill.setColor(on && b.type != Btn.DPAD ? 0xFFF2A93B : b.note ? 0xFF3A2E14 : (opaque ? 0xFF262A34 : 0x88262A34));
                 if (b.round) c.drawOval(b.r, fill); else c.drawRoundRect(b.r, rad, rad, fill);
@@ -628,6 +690,24 @@ final class GameControls {
                 text.setTextSize(size);
                 c.drawText(b.label, b.r.centerX(), b.r.centerY() - (text.descent() + text.ascent()) / 2, text);
             }
+        }
+        /** Stick: a ring where the thumb landed (at rest: in its home spot) and a knob under the thumb. */
+        private void drawStick(Canvas c, Btn b) {
+            float rad = b.r.width() / 2;
+            boolean held = b.pointer >= 0;
+            fill.setStyle(Paint.Style.FILL);
+            fill.setColor(opaque ? 0xFF1C1F27 : 0x661C1F27);
+            c.drawCircle(b.ox, b.oy, rad, fill);
+            fill.setStyle(Paint.Style.STROKE);
+            fill.setStrokeWidth(getResources().getDisplayMetrics().density * 2);
+            fill.setColor(held ? 0xFFF2A93B : 0xFF3A3F4B);
+            c.drawCircle(b.ox, b.oy, rad, fill);
+            fill.setStyle(Paint.Style.FILL);
+            float kx = held ? b.fx : b.ox, ky = held ? b.fy : b.oy;
+            float dx = kx - b.ox, dy = ky - b.oy, dist = (float) Math.hypot(dx, dy);
+            if (dist > rad) { kx = b.ox + dx / dist * rad; ky = b.oy + dy / dist * rad; }
+            fill.setColor(b.dirs != 0 ? 0xFFF2A93B : 0xFF4A505E);
+            c.drawCircle(kx, ky, rad * 0.42f, fill);
         }
         private void drawPad(Canvas c, Btn b) {
             float cx = b.r.centerX(), cy = b.r.centerY(), r = b.r.width() / 2;

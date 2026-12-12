@@ -1177,6 +1177,16 @@ function renderInput(body) {
     body.append(block('화면 조작', chips(CONTROLS, m, (v) => { bridge.setControls(v); render(); }),
       note(m === 'hidden' ? '화면 조작을 숨겼습니다. 블루투스 패드·키보드를 쓸 때 좋습니다.'
         : '세로는 게임 화면 아래, 가로는 양옆(키보드는 아래)에 붙습니다. 조이패드의 ⌨, 키보드의 🎮로도 바꿉니다.')));
+    if (bridge.padStyle && m !== 'hidden') {
+      const [style, diag] = bridge.padStyle().split(' ');
+      const kids = [chips([['dpad', 'D-pad'], ['stick', '스틱']], style, (v) => { bridge.setPadStyle(v, Number(diag)); render(); }),
+        note(style === 'stick' ? '엄지가 닿은 곳이 중심이 됩니다. 떼지 않고 밀면 방향이 바뀌고, 가운데 근처는 멈춤입니다.'
+          : '고정된 십자 키입니다. 대각선은 두 방향 사이를 누릅니다.')];
+      if (style === 'stick') kids.push(label('대각선 범위'), chips([[30, '좁게'], [45, '보통'], [60, '넓게']], Number(diag),
+        (v) => { bridge.setPadStyle('stick', v); render(); }),
+        note('넓게: 대각선이 잘 들어갑니다(퍼즐·슈팅). 좁게: 상하좌우가 정확합니다(액션·RPG).'));
+      body.append(block('방향 입력', ...kids));
+    }
   }
   const conns = readConnectors();
   const ports = conns.filter((x) => PORT_LABEL[x.c]);
@@ -1446,6 +1456,8 @@ function mockBridge() {
     setOrientation(v) { localStorage.setItem('mockOrient', v); },
     controls() { return localStorage.getItem('mockControls') || 'pad'; },
     setControls(v) { localStorage.setItem('mockControls', v); },
+    padStyle() { return localStorage.getItem('mockPad') || 'dpad 45'; },
+    setPadStyle(st, d) { localStorage.setItem('mockPad', st + ' ' + d); },
     home() { status('(미리보기) 라이브러리로'); },
     romType() { return localStorage.getItem('mockRomType') || ''; },
     systemBars() { return localStorage.getItem('mockBars') || '{"hide":true,"cutout":false,"launcher":false}'; },
