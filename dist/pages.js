@@ -19,10 +19,10 @@ const Pages = (() => {
 
   // ---------- machines ----------
   const CBIOS = [
-    { id: 'C-BIOS_MSX1', mf: 'C-BIOS', code: 'MSX1', type: 'MSX', region: 'int', year: '', roms: [] },
-    { id: 'C-BIOS_MSX2', mf: 'C-BIOS', code: 'MSX2', type: 'MSX2', region: 'int', year: '', roms: [] },
-    { id: 'C-BIOS_MSX2+', mf: 'C-BIOS', code: 'MSX2+', type: 'MSX2+', region: 'int', year: '', roms: [] },
-    { id: 'C-BIOS_MSX2+_JP', mf: 'C-BIOS', code: 'MSX2+ 일본판', type: 'MSX2+', region: 'jp', year: '', roms: [] },
+    { id: 'C-BIOS_MSX1', mf: 'C-BIOS', code: 'MSX1', type: 'MSX', region: 'int', year: '', roms: [], slots: 2, has: [] },
+    { id: 'C-BIOS_MSX2', mf: 'C-BIOS', code: 'MSX2', type: 'MSX2', region: 'int', year: '', roms: [], slots: 2, has: [] },
+    { id: 'C-BIOS_MSX2+', mf: 'C-BIOS', code: 'MSX2+', type: 'MSX2+', region: 'int', year: '', roms: [], slots: 2, has: ['fm'] },
+    { id: 'C-BIOS_MSX2+_JP', mf: 'C-BIOS', code: 'MSX2+ 일본판', type: 'MSX2+', region: 'jp', year: '', roms: [], slots: 2, has: ['fm'] },
   ];
   let machines = CBIOS.slice();
   let romSet = null;          // Set of sha1 in share/systemroms, null until read
@@ -106,30 +106,28 @@ const Pages = (() => {
   }
 
   // ---------- page stack ----------
+  // Every page is one step in Nav (app.js), so the ← button and the Android
+  // back button take the same way back, to the same scroll position.
   const stack = [];
-  let returnTo = 'library';
   function push(title, fill, foot) {
-    if (!stack.length) returnTo = currentScreen();
+    Nav.enter(() => { stack.pop(); });
     stack.push({ title, fill, foot });
     draw();
   }
-  function replaceTop(title, fill, foot) { stack[stack.length - 1] = { title, fill, foot }; draw(); }
-  function pop() {
-    stack.pop();
-    if (stack.length) draw();
-    else { show(returnTo); if (returnTo === 'settings') renderSettings(); if (returnTo === 'library') renderList(); }
-  }
-  function redraw() { if (stack.length) draw(); }
-  function currentScreen() { return ['library', 'settings', 'bios', 'page'].find((s) => !el(s).hidden) || 'library'; }
-  function draw() {
+  function replaceTop(title, fill, foot) { stack[stack.length - 1] = { title, fill, foot }; draw(true); }
+  const pop = () => Nav.back();
+  // Redraw in place (a chip was tapped): keep the scroll position.
+  function redraw() { if (stack.length) draw(true); }
+  function draw(keep) {
     const top = stack[stack.length - 1];
+    const y = window.scrollY;
     el('pageTitle').textContent = top.title;
     const body = el('pageBody'); body.textContent = ''; top.fill(body);
     const foot = el('pageFoot'); foot.textContent = '';
     foot.hidden = !top.foot; if (top.foot) top.foot(foot);
-    show('page'); window.scrollTo(0, 0);
+    show('page'); window.scrollTo(0, keep ? y : 0);
   }
-  el('pageBack').onclick = pop;
+  el('pageBack').onclick = () => Nav.back();
 
   const label = (t) => h('h2', { class: 'label' }, t);
   const hint = (t) => h('p', { class: 'hint' }, t);
@@ -154,8 +152,10 @@ const Pages = (() => {
       if (p.machine && !opts.some(([v]) => v === p.machine)) opts.push([p.machine, machineLabel(p.machine)]);
       body.append(chips(opts, p.machine || '', (v) => { p.machine = v || null; saveProfile(entry, p); redraw(); }),
         navRow('다른 기종 고르기', '', () => openPicker('이 게임의 기종', p.machine || def, (id) => {
-          p.machine = id === def ? null : id; saveProfile(entry, p); noteRecent(id); pop();
+          p.machine = id === def ? null : id; saveProfile(entry, p); noteRecent(id);
         })));
+
+      extSection(body, entry, p);
 
       body.append(label('화면 스타일'),
         chips([['', '기본값'], ['pixel', '픽셀'], ['crt', 'CRT'], ['tv', 'TV'], ['smooth', '부드럽게']], p.video || '', (v) => { p.video = v; saveProfile(entry, p); redraw(); }));
@@ -168,14 +168,196 @@ const Pages = (() => {
         body.append(h('div', { class: 'stack' }, h('button', { class: 'ghost wide', onclick: () => { saveProfile(entry, {}); redraw(); } }, '이 게임 설정 지우기')));
       }
     }, (foot) => {
-      foot.append(h('button', { class: 'primary', onclick: () => { stack.length = 0; launch(entry); show('library'); } }, '▶ 시작'));
+      foot.append(h('button', { class: 'primary', onclick: () => { Nav.home(); launch(entry); } }, '▶ 시작'));
+    });
+  }
+
+  // ---------- extensions (확장기기) ----------
+  // extensions.json: the extensions shipped in share/extensions, with the
+  // cartridge slot they take (slot 0 = I/O only) and the ROMs they need.
+  // Stored per game as profile.ext = [ids]; launch passes them as -ext.
+  let exts = [];
+  let extLoaded = false;
+  const extReady = fetch('extensions.json').then((r) => r.json()).then((l) => { exts = l; }).catch(() => {}).then(() => { extLoaded = true; });
+  let machinesLoaded = false; ready.then(() => { machinesLoaded = true; });
+  const extById = (id) => exts.find((e) => e.id === id);
+  const EXT_NAME = {
+    fmpac: 'Panasonic FM-PAC', Checkmark_FM_Stereo_PAK: 'Checkmark FM Stereo PAK', scc: 'Konami SCC 카트리지', 'scc+': 'Konami SCC+',
+    audio: 'MSX-AUDIO (BIOS 없이)', Philips_NMS_1205: 'Philips Music Module', 'Panasonic_FS-CA1': 'Panasonic FS-CA1',
+    moonsound: 'MoonSound (OPL4)', gfx9000: 'GFX9000 (V9990)', MIDI_Interface_3: 'MIDI 인터페이스', slotexpander: '슬롯 확장기 (4슬롯)',
+    ram4mb: '메모리 매퍼 4MB', ram2mb: '메모리 매퍼 2MB', ram1mb: '메모리 매퍼 1MB', ram512k: '메모리 매퍼 512KB',
+    ide: 'Sunrise IDE', SunriseIDE_Nextor: 'Sunrise IDE (Nextor)', Beer_IDE: 'Beer IDE', nowind: 'Nowind',
+  };
+  const extLabel = (e) => EXT_NAME[e.id] || ((e.mf && e.mf !== 'openMSX Team' ? e.mf + ' ' : '') + (e.code || e.id.replace(/_/g, ' ')));
+  function extOk(e) { return !e.roms.length || (!!romSet && e.roms.every(([, shas]) => shas.some((x) => romSet.has(x)))); }
+  // Uses first; each picks the first model whose ROMs are present.
+  const USES = [
+    { key: 'disk', name: '디스크 드라이브', sub: '디스크 게임에 필요', has: 'fdc', ids: ['Panasonic_FS-FD1A', 'Sony_HBD-F1', 'Philips_VY_0010', 'Sony_HBD-50', 'Yamaha_FD-05', 'Toshiba_HX-F101PE'] },
+    { key: 'fm', name: 'FM 음원 (MSX-MUSIC)', sub: '많은 일본 게임의 FM 음악', has: 'fm', ids: ['fmpac', 'Checkmark_FM_Stereo_PAK'] },
+    { key: 'scc', name: 'SCC 음원', sub: '코나미 SCC 음악 (디스크판·개조판)', ids: ['scc', 'scc+'] },
+    { key: 'audio', name: 'MSX-AUDIO', sub: 'Y8950 · 일부 게임과 음악 소프트', has: 'audio', ids: ['Philips_NMS_1205', 'Panasonic_FS-CA1', 'audio'] },
+    { key: 'moon', name: 'MoonSound', sub: 'OPL4 · 자작 게임과 음악 디스크', ids: ['moonsound'] },
+    { key: 'ram', name: '메모리 확장', sub: '메모리 매퍼 4MB', ids: ['ram4mb'] },
+    { key: 'hdd', name: '하드디스크 (IDE)', sub: 'Nextor 하드디스크 이미지', ids: ['SunriseIDE_Nextor', 'ide', 'Beer_IDE'] },
+    { key: 'midi', name: 'MIDI', sub: 'MIDI 인터페이스', ids: ['MIDI_Interface_3'] },
+    { key: 'gfx', name: 'GFX9000', sub: 'V9990 그래픽 카드', ids: ['gfx9000'] },
+  ];
+  const CAT = [['all', '전체'], ['sound', '소리'], ['storage', '디스크·저장'], ['mem', '메모리'], ['gfx', '그래픽'], ['jp', '일본어'], ['etc', '기타']];
+  function catOf(e) {
+    const t = e.type;
+    if (/sound|MIDI/i.test(t)) return 'sound';
+    if (/disk|Flash|SRAM|SD Mapper|hard/i.test(t) || e.id === 'nowind') return 'storage';
+    if (/RAM|memory/i.test(t)) return 'mem';
+    if (/graphics/i.test(t)) return 'gfx';
+    if (/kanji|word/i.test(t)) return 'jp';
+    return 'etc';
+  }
+  const machineOf = (p) => byId((p && p.machine) || state.machine) || { slots: 2, has: [] };
+  // Cartridge slots: the machine's external slots (+3 with a slot expander)
+  // minus the game cartridge and every extension that takes a slot.
+  function slots(m, entry, ids) {
+    const list = ids.map(extById).filter(Boolean);
+    const total = (m.slots === undefined ? 2 : m.slots) + list.reduce((a, e) => a + (e.adds ? e.adds - 1 : 0), 0);
+    const cart = entry && entry.kind === 'ROM' ? 1 : 0;
+    const used = cart + list.reduce((a, e) => a + e.slot, 0);
+    return { total, used, free: total - used, cart };
+  }
+  // A disk game on a machine without a drive gets the first usable drive.
+  function autoDisk(m, entry, ids) {
+    if (!entry || entry.kind !== 'DSK' || (m.has || []).includes('fdc')) return null;
+    if (ids.some((id) => USES[0].ids.includes(id) || /disk drive|disk interface/.test((extById(id) || {}).type || ''))) return null;
+    return USES[0].ids.map(extById).find((e) => e && extOk(e)) || null;
+  }
+  async function profileExts(p, entry, machine) {
+    await Promise.all([ready, extReady, loadRoms()]);
+    const m = byId(machine) || { slots: 2, has: [] };
+    const ids = ((p && p.ext) || []).filter((id) => { const e = extById(id); return e && extOk(e); });
+    const d = autoDisk(m, entry, ids);
+    if (d) ids.unshift(d.id);
+    return ids;
+  }
+
+  function extSection(body, entry, p) {
+    const box = h('div');
+    body.append(label('확장기기'), box);
+    // fill now when the data is in, so a redraw keeps the page height (and
+    // the scroll position the back step restores)
+    if (extLoaded && machinesLoaded && romSet) fillExt(box, entry, p);
+    else { box.append(hint('불러오는 중…')); Promise.all([ready, extReady, loadRoms()]).then(() => fillExt(box, entry, p)); }
+  }
+  function setExt(entry, p, ids) { p.ext = ids.length ? ids : null; saveProfile(entry, p); redraw(); }
+  function fillExt(box, entry, p) {
+    box.textContent = '';
+    const m = machineOf(p);
+    const ids = (p.ext || []).filter(extById);
+    const sl = slots(m, entry, ids);
+    box.append(h('div', { class: 'row' }, '카트리지 슬롯',
+      h('span', { class: 'sub ' + (sl.free < 0 ? 'bad' : '') }, sl.total + '개 중 ' + Math.max(sl.free, 0) + '개 남음' + (sl.cart ? ' (게임 카트 1)' : ''))));
+    const ad = autoDisk(m, entry, ids);
+    if (entry && entry.kind === 'DSK' && !(m.has || []).includes('fdc')) {
+      box.append(hint(ad ? '이 기종엔 디스크 드라이브가 없어서, 실행할 때 ' + extLabel(ad) + '를 자동으로 넣습니다.'
+        : '디스크 게임인데 이 기종엔 디스크 드라이브가 없고, 쓸 수 있는 외장 드라이브 ROM도 없습니다. 드라이브가 있는 기종을 고르거나 시스템 ROM을 가져오세요.'));
+    }
+    for (const u of USES) {
+      const built = u.has && (m.has || []).includes(u.has);
+      const onId = ids.find((id) => u.ids.includes(id));
+      const cands = u.ids.map(extById).filter(Boolean);
+      const usable = cands.filter(extOk);
+      let sub, cls = '', act;
+      if (built) { sub = '기종에 내장'; cls = 'ok'; act = null; }
+      else if (onId) { sub = extLabel(extById(onId)) + (extById(onId).slot ? ' · 슬롯 1' : ' · 슬롯 안 씀'); act = () => setExt(entry, p, ids.filter((x) => x !== onId)); }
+      else if (!usable.length) { sub = 'ROM 필요 ›'; cls = 'bad'; act = () => openUse(u, entry, p); }
+      else if (usable[0].slot && sl.free < 1) { sub = '빈 슬롯 없음'; cls = 'bad'; act = null; }
+      else { sub = (u.key === 'disk' && ad ? '자동으로 넣음 · ' : '') + extLabel(usable[0]); act = () => setExt(entry, p, ids.concat(usable[0].id)); }
+      const sw = h('span', { class: 'switch' + (onId || built ? ' on' : '') + (act ? '' : ' off'), role: 'switch', 'aria-checked': onId || built ? 'true' : 'false' });
+      box.append(h('button', { class: 'row rowbtn ext', disabled: !act, onclick: act || undefined },
+        h('span', { class: 'grow' }, h('span', { class: 'name' }, u.name), h('span', { class: 'sub ' + cls }, sub)), sw));
+      if (onId && usable.length > 1) {
+        box.append(chips(usable.map((e) => [e.id, extLabel(e)]), onId, (v) => setExt(entry, p, ids.map((x) => (x === onId ? v : x)))));
+      }
+    }
+    // extensions chosen from the full list that are not one of the uses
+    const others = ids.filter((id) => !USES.some((u) => u.ids.includes(id)));
+    for (const id of others) {
+      const e = extById(id);
+      box.append(h('button', { class: 'row rowbtn ext', onclick: () => openExt(e, entry, p) },
+        h('span', { class: 'grow' }, h('span', { class: 'name' }, extLabel(e)), h('span', { class: 'sub ' + (extOk(e) ? '' : 'bad') }, (extOk(e) ? '' : 'ROM 필요 · ') + (e.slot ? '슬롯 1' : '슬롯 안 씀'))),
+        h('span', { class: 'switch on', role: 'switch', 'aria-checked': 'true' })));
+    }
+    if (sl.free < 1 && !ids.includes('slotexpander')) {
+      box.append(hint('슬롯이 모자라면 슬롯 확장기를 넣으세요. 슬롯 하나가 넷으로 늘어납니다.'),
+        h('div', { class: 'seg' }, h('button', { onclick: () => setExt(entry, p, ids.concat('slotexpander')) }, '+ 슬롯 확장기')));
+    }
+    box.append(navRow('모든 확장기기', exts.length + '개', () => openExtList(entry, p)));
+  }
+  // A use whose models all need ROMs: list the models with their ROM state.
+  function openUse(u, entry, p) {
+    push(u.name, (body) => {
+      body.append(hint(u.sub + '. 아래 기기 중 하나의 ROM을 가져오면 켤 수 있습니다. 파일 이름은 상관없고 내용(sha1)으로 찾습니다.'));
+      for (const e of u.ids.map(extById).filter(Boolean)) body.append(extRow(e, entry, p));
+    }, (foot) => foot.append(h('button', { class: 'primary', onclick: () => openBios() }, '시스템 ROM 가져오기')));
+  }
+  function extRow(e, entry, p) {
+    const on = (p.ext || []).includes(e.id);
+    const sub = [catName(catOf(e)), e.slot ? '슬롯 1' : '슬롯 안 씀', extOk(e) ? null : 'ROM 필요', on ? '켜짐' : null].filter(Boolean).join(' · ');
+    return h('button', { class: 'item' + (on ? ' on' : ''), onclick: () => openExt(e, entry, p) },
+      h('div', { class: 'thumb ' + (extOk(e) ? 'SYS' : 'NEED') }, e.slot ? 'CART' : 'I/O'),
+      h('div', { class: 'grow' }, h('div', { class: 'name' }, extLabel(e)), h('div', { class: 'sub' }, sub)));
+  }
+  const catName = (c) => (CAT.find(([k]) => k === c) || ['', ''])[1];
+  const extPick = { q: '', cat: 'all' };
+  function openExtList(entry, p) {
+    extPick.q = '';
+    push('모든 확장기기', (body) => {
+      const search = h('input', { type: 'search', placeholder: '이름 검색 (예: FM-PAC, SCC, IDE)', value: extPick.q });
+      const list = h('div', { class: 'list' });
+      const drawList = () => {
+        list.textContent = '';
+        const q = extPick.q.trim().toLowerCase();
+        const items = exts.filter((e) => (extPick.cat === 'all' || catOf(e) === extPick.cat)
+          && (!q || (extLabel(e) + ' ' + e.id + ' ' + e.type).toLowerCase().includes(q)));
+        const on = items.filter((e) => (p.ext || []).includes(e.id));
+        const ok = items.filter((e) => !on.includes(e) && extOk(e));
+        const need = items.filter((e) => !on.includes(e) && !extOk(e));
+        if (on.length) { list.append(label('이 게임에 켠 것 (' + on.length + ')')); on.forEach((e) => list.append(extRow(e, entry, p))); }
+        list.append(label('바로 쓸 수 있음 (' + ok.length + ')')); ok.forEach((e) => list.append(extRow(e, entry, p)));
+        if (need.length) { list.append(label('ROM 필요 (' + need.length + ')')); need.forEach((e) => list.append(extRow(e, entry, p))); }
+      };
+      search.oninput = () => { extPick.q = search.value; drawList(); };
+      body.append(h('label', { class: 'search' }, search), chips(CAT, extPick.cat, (v) => { extPick.cat = v; redraw(); }), list);
+      drawList();
+    });
+  }
+  function openExt(e, entry, p) {
+    push(extLabel(e), (body) => {
+      body.append(h('div', { class: 'row' }, '종류', h('span', { class: 'sub' }, e.type || catName(catOf(e)))),
+        e.mf ? h('div', { class: 'row' }, '제조사', h('span', { class: 'sub' }, e.mf + (e.year ? ' · ' + e.year : ''))) : null,
+        h('div', { class: 'row' }, '카트리지 슬롯', h('span', { class: 'sub' }, e.adds ? '1개 써서 ' + e.adds + '개로 늘림' : e.slot ? '1개 씀' : '안 씀 (I/O 장치)')),
+        h('div', { class: 'row' }, 'openMSX 이름', h('span', { class: 'sub' }, e.id)));
+      if (e.roms.length) {
+        body.append(label('필요한 ROM'));
+        for (const [dev, shas] of e.roms) {
+          const ok = romSet && shas.some((x) => romSet.has(x));
+          body.append(h('div', { class: 'row' }, dev, h('span', { class: 'sub ' + (ok ? 'ok' : 'bad') }, ok ? '있음' : '없음')));
+        }
+      }
+      const ids = p.ext || [];
+      if (!ids.includes(e.id) && extOk(e) && e.slot && slots(machineOf(p), entry, ids).free < 1) body.append(hint('빈 카트리지 슬롯이 없습니다. 다른 확장기기를 빼거나 슬롯 확장기를 넣으세요.'));
+    }, (foot) => {
+      const ids = p.ext || [];
+      if (ids.includes(e.id)) foot.append(h('button', { class: 'ghost wide', onclick: () => setExt(entry, p, ids.filter((x) => x !== e.id)) }, '이 게임에서 빼기'));
+      else if (!extOk(e)) foot.append(h('button', { class: 'primary', onclick: () => openBios() }, '시스템 ROM 가져오기'));
+      else if (e.slot && slots(machineOf(p), entry, ids).free < 1) foot.append(h('button', { class: 'primary', disabled: true }, '빈 슬롯 없음'));
+      else foot.append(h('button', { class: 'primary', onclick: () => { setExt(entry, p, ids.concat(e.id)); Nav.back(); } }, '이 게임에 넣기'));
     });
   }
 
   // ---------- machine picker ----------
   const pick = { q: '', gen: 'all', region: 'all', showNeed: false };
-  function openPicker(title, current, onPick) {
+  function openPicker(title, current, onPicked) {
     pick.q = ''; pick.showNeed = false;
+    const base = Nav.depth();
+    const onPick = (id) => { onPicked(id); Nav.back(Nav.depth() - base); };
     push(title, (body) => { body.append(h('p', { class: 'hint' }, '불러오는 중…')); });
     Promise.all([ready, loadRoms()]).then(() => replaceTop(title, (body) => fillPicker(body, current, onPick)));
   }
@@ -217,8 +399,9 @@ const Pages = (() => {
     drawList();
   }
   function openMachine(m, onPick) {
-    const st = status(m);
+    let st = status(m);
     push(machineLabel(m.id), (body) => {
+      st = status(m);
       body.append(h('div', { class: 'row' }, '세대', h('span', { class: 'sub' }, m.type.replace('MSXturboR', 'MSX turbo R'))),
         h('div', { class: 'row' }, '지역', h('span', { class: 'sub' }, REGION_NAME[regionOf(m.region)] + (m.region ? ' (' + m.region + ')' : ''))),
         m.year ? h('div', { class: 'row' }, '출시', h('span', { class: 'sub' }, m.year)) : null,
@@ -233,8 +416,8 @@ const Pages = (() => {
         if (!st.usable) body.append(hint('없는 ROM은 직접 가진 기기에서 덤프한 파일을 가져와야 합니다. 파일 이름은 상관없고 내용(sha1)으로 찾습니다.'));
       }
     }, (foot) => {
-      if (st.usable) foot.append(h('button', { class: 'primary', onclick: () => { pop(); onPick(m.id); } }, '이 기종 사용'));
-      else foot.append(h('button', { class: 'primary', onclick: () => { stack.length = 0; openBios(); } }, '시스템 ROM 가져오기'));
+      if (st.usable) foot.append(h('button', { class: 'primary', onclick: () => onPick(m.id) }, '이 기종 사용'));
+      else foot.append(h('button', { class: 'primary', onclick: () => openBios() }, '시스템 ROM 가져오기'));
     });
   }
 
@@ -259,7 +442,7 @@ const Pages = (() => {
       const real = machines.filter((m) => m.roms.length);
       const ok = real.filter((m) => status(m).usable);
       body.append(h('div', { class: 'bignum' }, ok.length + ' / ' + real.length), hint('실기 기종 중 지금 켤 수 있는 수입니다. share/systemroms 파일 ' + romCount + '개를 확인했습니다. C-BIOS 기종 4개는 항상 켜집니다.'));
-      body.append(h('div', { class: 'stack' }, h('button', { class: 'primary', onclick: () => { stack.length = 0; openBios(); } }, '시스템 ROM 가져오기'),
+      body.append(h('div', { class: 'stack' }, h('button', { class: 'primary', onclick: () => openBios() }, '시스템 ROM 가져오기'),
         h('button', { class: 'ghost wide', onclick: () => openPicker('기종 둘러보기', state.machine, (id) => setDefault(id)) }, '기종별로 보기')));
       if (ok.length) { body.append(label('켤 수 있는 실기 기종')); ok.forEach((m) => body.append(h('div', { class: 'row' }, machineLabel(m.id), h('span', { class: 'sub' }, m.type)))); }
     }));
@@ -343,6 +526,6 @@ const Pages = (() => {
     function afterImportRedraw() { for (const b of seg.children) b.className = b.textContent === machineLabel(state.machine) ? 'on' : ''; }
   }
 
-  return { machineLabel, profileFor, profileCommands, openGame, renderSettings, noteRecent, beforeImport, afterImport, usableReal };
+  return { machineLabel, profileFor, profileCommands, profileExts, openGame, renderSettings, noteRecent, beforeImport, afterImport, usableReal, redraw };
 })();
 window.Pages = Pages;

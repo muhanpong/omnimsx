@@ -77,3 +77,9 @@ h2 { margin:0; font-size:15px; font-weight:600; }
 .diag { margin:4px 20px; padding:12px; border-radius:10px; background:#0A0B0F; border:1px solid var(--line); font:12px/1.5 ui-monospace, monospace; white-space:pre-wrap; word-break:break-all; user-select:text; }
 .newmachines { display:flex; flex-direction:column; gap:6px; }
 .seg.flush { padding:6px 0; }
+/* extension rows: name + status on the left, switch on the right */
+.row.ext { padding: 8px 0; }
+.row.ext .grow { display:flex; flex-direction:column; align-items:flex-start; gap:2px; text-align:left; }
+.row.ext .grow .sub { text-align:left; }
+.row.ext[disabled] { opacity:.75; }
+.switch.off { opacity:.5; }

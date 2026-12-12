@@ -21,6 +21,9 @@ pub struct LaunchArgs {
     /// chosen in the launcher. Applied before the machine powers on.
     #[serde(default)]
     pub commands: Vec<String>,
+    /// Extensions to plug in (openMSX `-ext`), from the game profile.
+    #[serde(default)]
+    pub exts: Vec<String>,
     /// Load the game's auto save (<game>_auto) after start-up.
     #[serde(default)]
     pub resume: bool,

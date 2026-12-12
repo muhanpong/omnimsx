@@ -331,6 +331,15 @@ public class OpenMSXActivity extends SDLActivity {
         String machine = getIntent().getStringExtra("machine");
         args.add("-machine");
         args.add(machine != null ? machine : "C-BIOS_MSX2+");
+        // Extensions before the media: a disk drive extension must exist
+        // before -diska. Names are checked against share/extensions so a
+        // stale profile can't stop openMSX from starting.
+        String[] exts = getIntent().getStringArrayExtra("exts");
+        if (exts != null) for (String e : exts) {
+            if (e == null || !e.matches("[A-Za-z0-9_+.-]+")) continue;
+            if (!new File(getFilesDir(), "share/extensions/" + e + ".xml").exists()) continue;
+            args.add("-ext"); args.add(e);
+        }
         String cart = resolve(getIntent().getStringExtra("cart"));
         if (cart != null) { args.add("-cart"); args.add(cart); }
         String disk = workCopy(resolve(getIntent().getStringExtra("disk")));

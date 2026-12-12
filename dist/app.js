@@ -55,7 +55,8 @@ async function launch(entry, resume) {
   const prof = window.Pages ? Pages.profileFor(entry) : null;
   const machine = (prof && prof.machine) || state.machine;
   const commands = startupCommands().concat(window.Pages ? Pages.profileCommands(prof) : []);
-  const args = { machine, cart: null, disk: null, commands, resume: !!resume };
+  const exts = window.Pages ? await Pages.profileExts(prof, entry, machine) : [];
+  const args = { machine, cart: null, disk: null, commands, exts, resume: !!resume };
   if (window.Pages) Pages.noteRecent(machine);
   if (entry && entry.kind === 'ROM') args.cart = entry.path;
   if (entry && entry.kind === 'DSK') args.disk = entry.path;
@@ -137,6 +138,34 @@ function show(id) {
   for (const s of ['library', 'settings', 'bios', 'page']) $(s).hidden = id !== s;
 }
 
+// Screen history. Each step forward (settings, BIOS import, a launcher page)
+// is a browser history entry, so the Android back button (the WebView goes
+// back while it can) and the on-screen ← buttons do the same thing: return
+// to the previous screen, redrawn with what changed, at its scroll position.
+const Nav = (() => {
+  const steps = [];
+  history.replaceState({ d: 0 }, '');
+  window.addEventListener('popstate', (ev) => {
+    const d = (ev.state && ev.state.d) || 0;
+    let last = null;
+    while (steps.length > d) { last = steps.pop(); if (last.undo) last.undo(); }
+    if (last) { restore(last.screen); window.scrollTo(0, last.y); }
+  });
+  return {
+    enter(undo) { steps.push({ undo, screen: current, y: window.scrollY }); history.pushState({ d: steps.length }, ''); },
+    back(n = 1) { n = Math.min(n, steps.length); if (n > 0) history.go(-n); },
+    home() { if (steps.length) history.go(-steps.length); },
+    depth: () => steps.length,
+  };
+})();
+function go(id) { if (current !== id) Nav.enter(null); show(id); }
+function restore(id) {
+  show(id);
+  if (id === 'library') { renderBoot(); renderList(); }
+  if (id === 'settings') { renderPrefs(); if (window.Pages) Pages.renderSettings(); }
+  if (id === 'page' && window.Pages) Pages.redraw();
+}
+
 // Folder status from storage_status / request_storage. When the system ROM
 // folder is empty, the BIOS page opens once (until skipped or filled).
 function applyStatus(st) {
@@ -148,7 +177,9 @@ function applyStatus(st) {
     '. 필요한 파일을 원래 폴더로 옮긴 뒤 이 폴더를 지워 주세요. 빈 중복 폴더는 앱이 자동으로 정리했습니다.' : '';
   $('romFolder').textContent = st.granted ? (st.root || 'Documents/OmniMSX') : '연결 안 됨';
   $('biosState').textContent = st.needsBios ? '비어 있음 ›' : '›';
-  if (st.granted && st.needsBios && !localStorage.getItem('biosSkipped') && current === 'library') openBios();
+  if (st.granted && st.needsBios && !localStorage.getItem('biosSkipped') && current === 'library' && !state.biosShown) {
+    state.biosShown = true; openBios();
+  }
 }
 
 function openBios() {
@@ -157,7 +188,8 @@ function openBios() {
   $('biosLead').textContent = st.needsBios
     ? 'share/systemroms 폴더가 비어 있습니다. 직접 가진 MSX 시스템 ROM(BIOS)을 가져올까요?'
     : '시스템 ROM을 더 가져올 수 있습니다. 같은 이름의 파일은 새 파일로 바뀝니다.';
-  show('bios');
+  $('biosNew').hidden = true;
+  go('bios'); window.scrollTo(0, 0);
 }
 
 async function importBios(cmd) {
@@ -196,25 +228,25 @@ function renderPrefs() {
 $('volume').oninput = (e) => { prefs.volume = Number(e.target.value); $('volumeVal').textContent = prefs.volume; savePrefs(); };
 $('reverse').onclick = () => { prefs.reverse = !prefs.reverse; savePrefs(); renderPrefs(); };
 
-$('toSettings').onclick = () => { renderPrefs(); if (window.Pages) Pages.renderSettings(); show('settings'); };
-$('back').onclick = () => { renderBoot(); renderList(); show('library'); };
+$('toSettings').onclick = () => { renderPrefs(); if (window.Pages) Pages.renderSettings(); go('settings'); window.scrollTo(0, 0); };
+$('back').onclick = () => Nav.back();
 $('bootBtn').onclick = () => launch(null);
 $('refreshBtn').onclick = refresh;
 async function connectFolder() {
   try {
     const st = await invoke('request_storage');
     if (!st.granted) { toast('폴더가 연결되지 않았습니다. Documents 안의 OmniMSX 폴더를 골라 주세요.'); return; }
-    show('library');
+    Nav.home();
     await refresh();
   } catch (e) { toast('폴더 선택 화면을 열지 못했습니다: ' + e); }
 }
 $('storageBtn').onclick = connectFolder;
 $('relink').onclick = connectFolder;
 $('toBios').onclick = openBios;
-$('biosBack').onclick = () => { renderBoot(); renderList(); show('library'); };
+$('biosBack').onclick = () => Nav.back();
 $('biosFolder').onclick = () => importBios('import_bios_folder');
 $('biosFiles').onclick = () => importBios('import_bios_files');
-$('biosSkip').onclick = () => { localStorage.setItem('biosSkipped', '1'); renderBoot(); show('library'); };
+$('biosSkip').onclick = () => { localStorage.setItem('biosSkipped', '1'); Nav.back(); };
 // 이어하기: same game, then its auto save (<game>_auto) once openMSX is up.
 $('resumeBtn').onclick = () => {
   const l = state.last;
