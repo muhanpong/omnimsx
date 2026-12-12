@@ -141,12 +141,18 @@ const Pages = (() => {
   const navRow = (text, sub, onclick) => h('button', { class: 'row rowbtn', onclick }, text, h('span', { class: 'sub' }, (sub ? sub + ' ' : '') + '›'));
 
   // ---------- game page ----------
+  // Design v1 C: title = the game's name (file name in the head card); first
+  // screen = machine, style, usable extensions; the rest under 더 보기.
   function openGame(entry) {
-    push(entry.name, (body) => {
+    const title = window.titleOf ? titleOf(entry.name) : entry.name;
+    push(title, (body) => {
       const p = profileFor(entry);
       const def = state.machine;
-      body.append(h('div', { class: 'gamehead' }, h('div', { class: 'thumb big ' + entry.kind }, entry.kind),
-        h('div', { class: 'grow' }, h('div', { class: 'title' }, entry.name), h('div', { class: 'sub' }, machineLabel(p.machine || def) + (p.machine ? '' : ' (기본 기종)')))));
+      const th = window.mediaThumb ? mediaThumb(entry.kind, 'big') : h('div', { class: 'thumb big ' + entry.kind }, entry.kind);
+      body.append(h('div', { class: 'gamehead' }, th,
+        h('div', { class: 'grow' }, h('div', { class: 'title' }, title),
+          h('div', { class: 'sub' }, entry.disks && entry.disks.length > 1 ? entry.disks.map((d) => d.name).join(', ') : entry.name),
+          h('div', { class: 'sub' }, machineLabel(p.machine || def) + (p.machine ? '' : ' (기본 기종)')))));
 
       body.append(label('기종'));
       const opts = [['', '기본 (' + machineLabel(def) + ')']];
@@ -157,21 +163,31 @@ const Pages = (() => {
           p.machine = id === def ? null : id; saveProfile(entry, p); noteRecent(id);
         })));
 
+      // No 기본값 chip: nothing selected = the app default; tap again to clear.
+      body.append(label('화면 스타일'),
+        chips([['pixel', '선명'], ['crt', 'CRT'], ['tv', 'TV'], ['smooth', '부드럽게']], p.video || '', (v) => { p.video = p.video === v ? '' : v; saveProfile(entry, p); redraw(); }));
+
       extSection(body, entry, p);
 
-      body.append(label('화면 스타일'),
-        chips([['', '기본값'], ['pixel', '픽셀'], ['crt', 'CRT'], ['tv', 'TV'], ['smooth', '부드럽게']], p.video || '', (v) => { p.video = v; saveProfile(entry, p); redraw(); }));
+      const more = [p.reverse ? '되감기 ' + (p.reverse === 'on' ? '켬' : '끔') : '', p.clock ? 'CPU ' + (CLOCK.find(([v]) => v === p.clock) || ['', p.clock])[1] : ''].filter(Boolean).join(' · ');
+      body.append(navRow('더 보기', more || '되감기 · 절전 · CPU 클럭', () => openGameMore(entry, title)));
+      if (Object.keys(p).length) {
+        body.append(h('div', { class: 'stack' }, h('button', { class: 'ghost wide', onclick: () => { saveProfile(entry, {}); redraw(); } }, '이 게임 설정 지우기')));
+      }
+    }, (foot) => {
+      foot.append(h('button', { class: 'primary', onclick: () => { Nav.home(); launch(entry); } }, '▶ 시작'));
+    });
+  }
+
+  function openGameMore(entry, title) {
+    push(title + ' · 더 보기', (body) => {
+      const p = profileFor(entry);
       body.append(label('되감기 기록'),
         chips([['', '기본값'], ['on', '켬'], ['off', '끔']], p.reverse || '', (v) => { p.reverse = v; saveProfile(entry, p); redraw(); }));
       powerSection(body, entry, p);
       body.append(label('CPU 클럭'),
         chips(CLOCK, p.clock || '', (v) => { p.clock = v; saveProfile(entry, p); redraw(); }),
         hint('기본 3.58MHz보다 빠르게 하면 느린 게임이 부드러워지지만, 음악 속도나 타이밍이 틀어지는 게임도 있습니다.'));
-      if (Object.keys(p).length) {
-        body.append(h('div', { class: 'stack' }, h('button', { class: 'ghost wide', onclick: () => { saveProfile(entry, {}); redraw(); } }, '이 게임 설정 지우기')));
-      }
-    }, (foot) => {
-      foot.append(h('button', { class: 'primary', onclick: () => { Nav.home(); launch(entry); } }, '▶ 시작'));
     });
   }
 
@@ -241,6 +257,7 @@ const Pages = (() => {
     return ids;
   }
 
+  let showNeedRom = false;
   function extSection(body, entry, p) {
     const box = h('div');
     body.append(label('확장기기'), box);
@@ -262,6 +279,7 @@ const Pages = (() => {
       box.append(hint(ad ? '이 기종엔 디스크 드라이브가 없어서, 실행할 때 ' + extLabel(ad) + '를 자동으로 넣습니다.'
         : '디스크 게임인데 이 기종엔 디스크 드라이브가 없고, 쓸 수 있는 외장 드라이브 ROM도 없습니다. 드라이브가 있는 기종을 고르거나 시스템 ROM을 가져오세요.'));
     }
+    const needRom = [];
     for (const u of USES) {
       const built = u.has && (m.has || []).includes(u.has);
       const onId = ids.find((id) => u.ids.includes(id));
@@ -270,7 +288,7 @@ const Pages = (() => {
       let sub, cls = '', act;
       if (built) { sub = '기종에 내장'; cls = 'ok'; act = null; }
       else if (onId) { sub = extLabel(extById(onId)) + (extById(onId).slot ? ' · 슬롯 1' : ' · 슬롯 안 씀'); act = () => setExt(entry, p, ids.filter((x) => x !== onId)); }
-      else if (!usable.length) { sub = 'ROM 필요 ›'; cls = 'bad'; act = () => openUse(u, entry, p); }
+      else if (!usable.length) { needRom.push(u); continue; }
       else if (usable[0].slot && sl.free < 1) { sub = '빈 슬롯 없음'; cls = 'bad'; act = null; }
       else { sub = (u.key === 'disk' && ad ? '자동으로 넣음 · ' : '') + extLabel(usable[0]); act = () => setExt(entry, p, ids.concat(usable[0].id)); }
       const sw = h('span', { class: 'switch' + (onId || built ? ' on' : '') + (act ? '' : ' off'), role: 'switch', 'aria-checked': onId || built ? 'true' : 'false' });
@@ -278,6 +296,15 @@ const Pages = (() => {
         h('span', { class: 'grow' }, h('span', { class: 'name' }, u.name), h('span', { class: 'sub ' + cls }, sub)), sw));
       if (onId && usable.length > 1) {
         box.append(chips(usable.map((e) => [e.id, extLabel(e)]), onId, (v) => setExt(entry, p, ids.map((x) => (x === onId ? v : x)))));
+      }
+    }
+    // Uses whose ROMs are missing: one folded row, opened in place.
+    if (needRom.length) {
+      box.append(h('button', { class: 'row rowbtn', 'aria-expanded': String(!!showNeedRom), onclick: () => { showNeedRom = !showNeedRom; redraw(); } },
+        'ROM이 없어 못 쓰는 확장 ' + needRom.length + '개', h('span', { class: 'sub' }, showNeedRom ? '접기' : '보기 ›')));
+      if (showNeedRom) for (const u of needRom) {
+        box.append(h('button', { class: 'row rowbtn ext', onclick: () => openUse(u, entry, p) },
+          h('span', { class: 'grow' }, h('span', { class: 'name' }, u.name), h('span', { class: 'sub bad' }, 'ROM 필요 ›'))));
       }
     }
     // extensions chosen from the full list that are not one of the uses

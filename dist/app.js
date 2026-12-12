@@ -72,7 +72,8 @@ async function launch(entry, resume, machineOnce) {
     }
     args.tape = entry.path;
   }
-  state.last = { name: entry ? entry.name : 'C-BIOS 부팅', entry: entry || null, machine };
+  notePlayed(entry);
+  state.last = { name: entry ? (entry.title || titleOf(entry.name)) : 'C-BIOS 부팅', entry: entry || null, machine };
   localStorage.setItem('last', JSON.stringify(state.last));
   renderResume();
   if (!invoke) { toast('Tauri 밖에서는 실행할 수 없습니다'); return; }
@@ -92,33 +93,117 @@ function renderChips() {
   }
 }
 
+// Library rows (design v1 C): titles without extensions, one row per disk
+// set, most recently played first, a media icon or the last picture.
+const MEDIA_ICON = { ROM: 'cart', DSK: 'floppy', CAS: 'tape' };
+const played = () => JSON.parse(localStorage.getItem('played') || '{}');
+function notePlayed(entry) {
+  if (!entry) return;
+  const m = played(); m[entry.path] = Math.floor(Date.now() / 1000);
+  localStorage.setItem('played', JSON.stringify(m));
+}
+const DISK_TAIL = /[\s_-]*[\[(]?\s*(disk|disc|side)\s*[\s_-]*([0-9]+|[a-d])\s*(of\s*[0-9]+)?[\])]?$/i;
+const SET_TAIL = /[\s_-]*[\[(]?\s*(disk|disc|side|d)?\s*[\s_-]*([0-9]+|[a-d])\s*(of\s*[0-9]+)?[\])]?$/i;
+function titleOf(name) {
+  return name.replace(/\.[^.]*$/, '').replace(DISK_TAIL, '').replace(/[_]+/g, ' ').trim() || name;
+}
+function agoText(t) {
+  if (!t) return '';
+  const m = Math.max(0, Math.round((Date.now() / 1000 - t) / 60));
+  return m < 1 ? '방금' : m < 60 ? m + '분 전' : m < 1440 ? Math.round(m / 60) + '시간 전' : Math.round(m / 1440) + '일 전';
+}
+// Groups disk sets (same name apart from a disk number) into one row.
+function libraryRows(list) {
+  const rows = [], sets = new Map();
+  for (const r of list) {
+    if (r.kind === 'DSK') {
+      const stem = r.name.replace(/\.[^.]*$/, '').replace(SET_TAIL, '').toLowerCase();
+      if (stem) {
+        if (!sets.has(stem)) { const row = { ...r, disks: [] }; sets.set(stem, row); rows.push(row); }
+        sets.get(stem).disks.push(r); continue;
+      }
+    }
+    rows.push({ ...r, disks: null });
+  }
+  for (const row of rows) {
+    if (row.disks) {
+      row.disks.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+      Object.assign(row, row.disks[0], { disks: row.disks });
+      row.title = row.disks.length > 1 ? titleOf(row.disks[0].name.replace(/\.[^.]*$/, '').replace(SET_TAIL, '')) : titleOf(row.name);
+    } else row.title = titleOf(row.name);
+    const pm = played();
+    row.played = Math.max(...(row.disks || [row]).map((d) => pm[d.path] || 0));
+  }
+  rows.sort((a, b) => (b.played - a.played) || a.title.localeCompare(b.title));
+  return rows;
+}
+function mediaThumb(kind, cls) {
+  const th = document.createElement('div'); th.className = 'thumb ' + kind + (cls ? ' ' + cls : '');
+  th.append(omniIcon(MEDIA_ICON[kind] || 'chip'));
+  return th;
+}
+async function rowPicture(th, r) {
+  if (!invoke || !r.played) return;
+  try {
+    const p = await invoke('auto_thumb', { name: r.name });
+    if (p && p.url) { th.style.backgroundImage = 'url(' + p.url + ')'; th.classList.add('shot'); }
+  } catch (e) { /* no picture: keep the icon */ }
+}
+
 function renderList() {
   const ul = $('list'); ul.textContent = '';
   const q = state.query.trim().toLowerCase();
-  const items = state.roms.filter((r) =>
-    (!state.filter || r.kind === state.filter) && (!q || r.name.toLowerCase().includes(q)));
+  const items = libraryRows(state.roms.filter((r) =>
+    (!state.filter || r.kind === state.filter) && (!q || r.name.toLowerCase().includes(q))));
   $('count').textContent = items.length + '개';
+  renderEmpty(!state.roms.length);
   for (const r of items) {
     const li = document.createElement('li');
     const b = document.createElement('button');
     b.className = 'item';
-    const th = document.createElement('div'); th.className = 'thumb ' + r.kind; th.textContent = r.kind;
+    const th = mediaThumb(r.kind);
+    rowPicture(th, r);
     const g = document.createElement('div'); g.className = 'grow';
-    const n = document.createElement('div'); n.className = 'name'; n.textContent = r.name;
+    const n = document.createElement('div'); n.className = 'name'; n.textContent = r.title;
     const s = document.createElement('div'); s.className = 'sub';
     const pm = window.Pages ? Pages.profileFor(r).machine : null;
-    s.textContent = Math.round(r.size / 1024) + 'KB · ' + machineName(pm || state.machine) + (pm ? '' : ' (기본)');
+    s.textContent = [machineName(pm || state.machine), r.disks && r.disks.length > 1 ? '디스크 ' + r.disks.length + '장' : '', agoText(r.played)]
+      .filter(Boolean).join(' · ');
     g.append(n, s); b.append(th, g);
     b.onclick = () => launch(r);
     const more = document.createElement('button');
-    // per-game settings: sliders (the gear is the app settings in the header)
-    more.className = 'more'; more.setAttribute('aria-label', r.name + ' 게임 설정');
-    more.innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></svg>';
+    more.className = 'more'; more.setAttribute('aria-label', r.title + ' 게임 설정');
+    more.append(omniIcon('more'));
     more.onclick = () => Pages.openGame(r);
     if (window.holdable) holdable(b, () => gameHoldItems(r));
     li.className = 'itemrow';
     li.append(b, more); ul.appendChild(li);
   }
+}
+
+// First run / empty library: what this is and the two ways to start.
+function renderEmpty(empty) {
+  let box = $('empty');
+  const granted = !!(state.storage && state.storage.granted);
+  if (!empty || !granted) { if (box) box.remove(); $('library').classList.remove('isempty'); return; }
+  $('library').classList.add('isempty');
+  if (!box) { box = document.createElement('section'); box.id = 'empty'; box.className = 'empty'; $('list').before(box); }
+  box.textContent = '';
+  const icons = document.createElement('div'); icons.className = 'emptyicons';
+  for (const k of ['ROM', 'DSK', 'CAS']) icons.append(mediaThumb(k));
+  const t = document.createElement('div'); t.className = 'emptytitle'; t.textContent = '아직 소프트웨어가 없어요';
+  const s = document.createElement('div'); s.className = 'sub'; s.textContent = '다운로드한 ROM·디스크·테이프·zip을 열면 여기에 쌓입니다.';
+  const open = document.createElement('button'); open.className = 'primary'; open.textContent = '파일 열기'; open.onclick = openFile;
+  const boot = document.createElement('button'); boot.className = 'ghost wide'; boot.textContent = 'C-BIOS로 켜 보기'; boot.onclick = () => launch(null);
+  const steps = document.createElement('div'); steps.className = 'steps';
+  const step = (done, text, onclick) => {
+    const r = document.createElement(onclick ? 'button' : 'div'); r.className = 'step' + (done ? ' done' : '');
+    r.append(omniIcon(done ? 'check' : 'chev'), Object.assign(document.createElement('span'), { textContent: text }));
+    if (onclick) r.onclick = onclick; return r;
+  };
+  steps.append(step(true, 'OmniMSX 폴더 연결됨'),
+    step(!(state.storage && state.storage.needsBios), (state.storage && state.storage.needsBios) ? '시스템 ROM 가져오기 (실기 기종용, 선택)' : '시스템 ROM 있음', state.storage && state.storage.needsBios ? openBios : null));
+  box.append(icons, t, s, open, boot, steps);
 }
 
 // Hold a game: start it, pick up where it was left, try it on another recent
@@ -133,13 +218,15 @@ function gameHoldItems(r) {
   return l;
 }
 
-function renderBoot() { $('bootBtn').textContent = machineName(state.machine) + '로 부팅'; }
+function renderBoot() { $('bootBtn').textContent = machineName(state.machine) + '로 켜기'; }
 
 function renderResume() {
   const l = state.last; $('resume').hidden = !l;
   if (!l) return;
   $('resumeName').textContent = l.name;
   $('resumeMeta').textContent = machineName(l.machine);
+  const th = $('resumeShot');
+  if (!th.classList.contains('shot')) { th.textContent = ''; th.className = 'thumb big ' + ((l.entry && l.entry.kind) || ''); th.append(omniIcon(MEDIA_ICON[(l.entry && l.entry.kind) || ''] || 'chip')); }
   resumeThumb(l);
 }
 // The scene the game was left at (its last auto save picture).
@@ -148,7 +235,7 @@ async function resumeThumb(l) {
   if (!invoke || !th) return;
   let r = {};
   try { r = await invoke('auto_thumb', { name: (l.entry && l.entry.name) || l.machine || '' }); } catch (e) { return; }
-  if (!r.url) { th.style.backgroundImage = ''; th.textContent = 'MSX'; return; }
+  if (!r.url) { th.style.backgroundImage = ''; th.classList.remove('shot'); th.textContent = ''; th.append(omniIcon(MEDIA_ICON[(l.entry && l.entry.kind) || ''] || 'chip')); return; }
   th.style.backgroundImage = 'url(' + r.url + ')'; th.classList.add('shot'); th.textContent = '';
   const mins = Math.max(0, Math.round((Date.now() / 1000 - r.time) / 60));
   $('resumeMeta').textContent = machineName(l.machine) + ' · ' + (mins < 1 ? '방금' : mins < 60 ? mins + '분 전' : Math.round(mins / 60) + '시간 전');
@@ -164,8 +251,7 @@ async function refresh() {
       $('hint').textContent = '';
     } else {
       state.roms = await invoke('list_roms');
-      $('hint').textContent = state.roms.length ? '' :
-        '아직 소프트웨어가 없습니다. 위의 "파일 열기"로 다운로드한 파일을 고르거나, Documents/OmniMSX/share/software 폴더에 넣고 새로고침하세요.';
+      $('hint').textContent = '';
     }
   } catch (e) { $('hint').textContent = '목록을 읽지 못했습니다: ' + e; }
   renderList();
@@ -291,7 +377,18 @@ $('reverse').onclick = () => { prefs.reverse = !prefs.reverse; savePrefs(); rend
 $('toSettings').onclick = () => { renderPrefs(); if (window.Pages) Pages.renderSettings(); go('settings'); window.scrollTo(0, 0); };
 $('back').onclick = () => Nav.back();
 $('bootBtn').onclick = () => launch(null);
-$('refreshBtn').onclick = refresh;
+// Pull down at the top of the library to read the folder again (it is also
+// read whenever the app comes back to the front).
+(() => {
+  let y0 = null, pulled = false;
+  const lib = $('library'), hint = $('pullHint');
+  lib.addEventListener('touchstart', (e) => { y0 = window.scrollY <= 0 ? e.touches[0].clientY : null; pulled = false; }, { passive: true });
+  lib.addEventListener('touchmove', (e) => {
+    if (y0 === null) return;
+    pulled = e.touches[0].clientY - y0 > 90; hint.hidden = !pulled;
+  }, { passive: true });
+  lib.addEventListener('touchend', () => { if (pulled) { hint.textContent = '새로 고치는 중…'; refresh().finally(() => { hint.hidden = true; hint.textContent = '놓으면 새로 고칩니다'; }); } y0 = null; pulled = false; });
+})();
 async function connectFolder() {
   try {
     const st = await invoke('request_storage');
@@ -380,6 +477,7 @@ for (const p of document.querySelectorAll('p.hint[data-info]')) {
   const sw = host.querySelector('.switch');
   if (sw) { host.insertBefore(b, sw); sw.style.marginLeft = '8px'; } else host.append(b);
 }
+$('resumeBtn').append(omniIcon('play'));
 renderChips(); renderResume(); renderBoot(); refresh();
 
 // Design v1: a switch row is one touch target. A tap anywhere on the row

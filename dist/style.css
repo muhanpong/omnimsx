@@ -128,3 +128,32 @@ input[type=range] { -webkit-appearance:none; appearance:none; background:transpa
 input[type=range]::-webkit-slider-runnable-track { height:6px; border-radius:3px; background:var(--line-strong); }
 input[type=range]::-webkit-slider-thumb { -webkit-appearance:none; width:28px; height:28px; margin-top:-11px; border-radius:50%; background:var(--fg); border:0; }
 .holdable.held { outline-color:var(--accent); }
+
+/* ---- design v1 C: launcher ---- */
+svg.i { width:24px; height:24px; fill:none; stroke:currentColor; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round; flex:none; }
+.top { padding:8px 4px 8px 16px; }
+.cap1 { font-size:var(--t-cap); color:var(--accent); font-weight:600; letter-spacing:.02em; }
+.thumb { color:var(--fg); }
+.thumb svg.i { width:26px; height:26px; }
+.thumb.shot svg.i { display:none; }
+.item { min-height:68px; }
+.resume { flex-direction:column; align-items:stretch; padding:0; overflow:hidden; border:1px solid var(--line); border-radius:var(--r-card); background:var(--surface-1); }
+.resume .thumb.big { width:100%; height:auto; aspect-ratio:4 / 3; max-height:42vh; border-radius:0; background-color:var(--media-sys); }
+.resume .thumb.big svg.i { width:48px; height:48px; opacity:.8; }
+.resumerow { display:flex; gap:12px; align-items:center; padding:12px 12px 12px 16px; }
+.play svg.i { width:22px; height:22px; fill:currentColor; }
+.bottom .ghost, .bottom .primary { flex:1 1 0; width:auto; }
+.bottom #openFileBtn { color:var(--fg); }
+.pullhint { margin:4px 20px; text-align:center; font-size:var(--t-cap); color:var(--mute); }
+.empty { margin:16px 20px; padding:20px 16px; border-radius:var(--r-card); background:var(--surface-1); border:1px solid var(--line); display:flex; flex-direction:column; gap:10px; align-items:stretch; text-align:center; }
+.emptyicons { display:flex; justify-content:center; gap:10px; }
+.emptytitle { font-size:var(--t-title); font-weight:700; }
+.empty .primary { flex:none; }
+.steps { display:flex; flex-direction:column; gap:0; margin-top:6px; text-align:left; }
+.step { display:flex; align-items:center; gap:10px; min-height:var(--hit); border:0; border-top:1px solid var(--line); background:transparent; color:var(--fg-2); font-size:var(--t-small); padding:0 4px; text-align:left; }
+.step.done { color:var(--mute); } .step.done svg.i { color:var(--ok); }
+/* An empty library shows the empty card's buttons instead of the footer and header search. */
+#library.isempty .bottom, #library.isempty .search, #library.isempty .chips, #library.isempty .sectionhead { display:none; }
+.thumb.big.ROM { background-color:var(--media-rom); } .thumb.big.DSK { background-color:var(--media-dsk); } .thumb.big.CAS { background-color:var(--media-cas); }
+.resume .thumb.big:not(.shot) { aspect-ratio:auto; height:88px; }
+#library.isempty #resume { display:none; }

@@ -22,15 +22,15 @@
   <div class="chips" id="chips"></div>
 
   <section class="resume" id="resume" hidden>
-    <div class="thumb big">MSX</div>
-    <div class="grow">
-      <div class="sub">이어하기</div>
-      <div class="title" id="resumeName"></div>
-      <div class="sub" id="resumeMeta"></div>
+    <div class="thumb big" id="resumeShot"></div>
+    <div class="resumerow">
+      <div class="grow">
+        <div class="cap1">이어하기</div>
+        <div class="title" id="resumeName"></div>
+        <div class="sub" id="resumeMeta"></div>
+      </div>
+      <button class="play" id="resumeBtn" aria-label="이어하기"></button>
     </div>
-    <button class="play" id="resumeBtn" aria-label="이어하기">
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4v16l13-8z"/></svg>
-    </button>
   </section>
 
   <section class="storage" id="storage" hidden>
@@ -48,20 +48,16 @@
     </div>
   </section>
 
-  <button class="openfile" id="openFileBtn">
-    <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 11v5M9.5 13.5 12 16l2.5-2.5"/></svg>
-    <span class="grow"><span class="title" id="openFileTitle">파일 열기</span><span class="sub">다운로드한 ROM·디스크·테이프·zip을 골라 바로 실행</span></span>
-    <span class="chev">›</span>
-  </button>
 
   <div class="sectionhead"><h2>내 소프트웨어</h2><span class="sub" id="count"></span></div>
+  <div class="pullhint" id="pullHint" hidden>놓으면 새로 고칩니다</div>
   <ul class="list" id="list"></ul>
   <p class="hint" id="hint"></p>
 
   <div class="toast" id="toast" role="status" hidden></div>
   <footer class="bottom">
-    <button class="primary" id="bootBtn">C-BIOS로 부팅</button>
-    <button class="ghost" id="refreshBtn">새로고침</button>
+    <button class="ghost wide2" id="openFileBtn"><span id="openFileTitle">파일 열기</span></button>
+    <button class="primary" id="bootBtn">C-BIOS로 켜기</button>
   </footer>
 </main>
 
@@ -131,6 +127,7 @@
   <div id="pageFoot" class="pagefoot" hidden></div>
 </main>
 
+<script src="icons.js"></script>
 <script src="hold.js"></script>
 <script src="app.js"></script>
 <script src="pages.js"></script>
