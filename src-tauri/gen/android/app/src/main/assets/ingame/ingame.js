@@ -1,11 +1,12 @@
-// openMSX in-game menu. Runs in a WebView on top of the game screen and drives
+// OmniMSX in-game menu. Runs in a WebView on top of the game screen and drives
 // openMSX through window.MSX (OpenMSXActivity.Bridge -> openMSX control socket).
-// This is the mobile re-design of the openMSX ImGui menu bar: only what makes
-// sense while playing on a phone is here; machine choice and defaults live in
-// the launcher, debugger and developer tools are left out.
-// No drop-down menus and no floating windows (Arthur, 2026-12-12): choices are
-// chips or full-width lists, and deeper screens open as pages inside the
-// docked panel with a back arrow.
+//
+// The openMSX ImGui menu bar re-designed for touch, following the nine menu
+// panel proposals (2026-12-12). Rules from Arthur: no drop-down menus and no
+// floating windows. Choices are chips or full-width lists; deeper screens open
+// as pages inside the docked panel with a back arrow; confirmations happen in
+// place (press again) instead of dialogs; messages show in a status line under
+// the header instead of a floating toast.
 'use strict';
 
 const $ = (id) => document.getElementById(id);
@@ -34,8 +35,8 @@ function tcl(cmd) {
 function tclOk(cmd, fallback = '') { const r = tcl(cmd); return r.ok ? r.result : fallback; }
 function run(cmd, okMsg) {
   const r = tcl(cmd);
-  if (!r.ok) toast('실패: ' + r.result.split('\n')[0]);
-  else if (okMsg) toast(okMsg);
+  if (!r.ok) status('실패: ' + r.result.split('\n')[0], true);
+  else if (okMsg) status(okMsg);
   return r;
 }
 
@@ -74,9 +75,12 @@ function tclList(s) {
   }
   return out;
 }
+function tclDict(s) { const l = tclList(s); const m = {}; for (let i = 0; i + 1 < l.length; i += 2) m[l[i]] = l[i + 1]; return m; }
 const baseName = (p) => (p || '').split('/').pop();
+const isOn = (v) => v === 'true' || v === 'on' || v === '1';
 
 // Helper procs installed once in openMSX, so each screen needs one round trip.
+// mobileui::autosave is also meant for the activity's onPause.
 const HELPERS = `namespace eval mobileui {
 proc media {} {
   set r {}
@@ -103,10 +107,9 @@ proc connectors {} {
   return $r
 }
 proc states {} {
-  set r {}
   catch {list_savestates}
-  catch {savestate::list_savestates_raw} raw
-  if {[catch {llength $raw}]} {set raw {}}
+  set r {}
+  if {[catch {savestate::list_savestates_raw} raw]} {set raw {}}
   foreach s $raw {lappend r [list [lindex $s 0] [lindex $s 1]]}
   return $r
 }
@@ -121,14 +124,16 @@ proc settings {names} {
 proc chips {} {
   set r {}
   foreach d [machine_info sounddevice] {
-    if {[info exists ::\${d}_volume]} {lappend r [list $d [set ::\${d}_volume]]}
+    set v ""; set b ""
+    catch {set v [set ::\${d}_volume]}
+    catch {set b [set ::\${d}_balance]}
+    if {$v ne ""} {lappend r [list $d $v $b]}
   }
   return $r
 }
 proc trainers {} {
   catch {trainer}
-  set t [trainer::load_trainers]
-  return [lsort -dictionary [dict keys $t]]
+  return [lsort -dictionary [dict keys [trainer::load_trainers]]]
 }
 proc trainer_items {name} {
   set t [trainer::load_trainers]
@@ -143,290 +148,627 @@ proc trainer_items {name} {
   }
   return $r
 }
+proc tape {} {
+  if {[info commands ::cassetteplayer] eq ""} {return {}}
+  set pos 0; set len 0
+  catch {set pos [cassetteplayer getpos]}
+  catch {set len [cassetteplayer getlength]}
+  return [list $pos $len]
+}
+proc freq {} {
+  if {[catch {set f [expr {([vdpreg 9] & 2) ? 50 : 60}]}]} {return ""}
+  return $f
+}
+proc autosave {base} {
+  if {[catch {savestate \${base}_auto}]} {return ""}
+  return ok
+}
+proc analysis {} {
+  set r ""
+  catch {append r [cpuregs] "\\n"}
+  catch {append r [disasm [reg pc] 10]}
+  return $r
+}
 }`;
 
 // ---------- state ----------
 const launch = JSON.parse(bridge.launchInfo ? bridge.launchInfo() : '{}');
-const ui = { tab: 'game', wasPaused: false, title: '', consoleLog: [] };
-const pauseOnMenu = () => localStorage.getItem('pauseOnMenu') !== 'off';
+const ui = { tab: 'game', gameSeg: 'save', page: null, wasPaused: false, title: '', subtitle: '', consoleLog: [],
+  armed: null, undo: false, saveScope: 'game', advSeg: 'console' };
+const pref = (k, d) => { const v = localStorage.getItem(k); return v === null ? d : v; };
+const setPref = (k, v) => localStorage.setItem(k, v);
+const pauseOnMenu = () => pref('pauseOnMenu', 'on') !== 'off';
+const showAdvanced = () => pref('advanced', 'off') === 'on';
 
 function gameBase() {
   const f = baseName(launch.cart || launch.disk || '') || (launch.machine || 'msx');
   return f.replace(/\.[^.]*$/, '').replace(/[^A-Za-z0-9가-힣_-]+/g, '_').slice(0, 40) || 'msx';
 }
 
-function toast(msg) {
-  const t = $('toast'); t.textContent = msg; t.hidden = false;
-  clearTimeout(toast.timer); toast.timer = setTimeout(() => { t.hidden = true; }, 2600);
+// Status line under the header (in place of a floating toast).
+function status(msg, bad) {
+  const s = $('status'); s.textContent = msg; s.hidden = !msg; s.classList.toggle('bad', !!bad);
+  clearTimeout(status.timer); if (msg) status.timer = setTimeout(() => { s.hidden = true; }, 6000);
 }
 
 function closeMenu() { ui.page = null; bridge.close(); }
 
 // Called by OpenMSXActivity when the menu opens/closes.
 window.onMenuOpen = () => {
-  if (!ui.helpers) { ui.helpers = tcl(HELPERS).ok; }
-  ui.wasPaused = tclOk('set pause', 'false') === 'true';
+  if (!ui.helpers) ui.helpers = tcl(HELPERS).ok;
+  ui.wasPaused = isOn(tclOk('set pause', 'false'));
   if (pauseOnMenu()) tcl('set pause on');
-  ui.title = tclOk('guess_title', '') || baseName(launch.cart || launch.disk || '') || 'openMSX';
-  ui.subtitle = tclOk('machine_info config_name', launch.machine || '') +
-    (pauseOnMenu() ? ' · 일시정지됨' : '');
-  ui.page = null;
+  if (pref('autosave', 'on') === 'on') tcl('mobileui::autosave ' + q(gameBase()));
+  if (pref('reverseAlways', 'off') === 'on' || pref('reverse:' + gameBase(), 'off') === 'on') {
+    const st = tclDict(tclOk('reverse status'));
+    if (st.status === 'disabled') tcl('reverse start');
+  }
+  ui.title = tclOk('guess_title', '') || baseName(launch.cart || launch.disk || '') || 'OmniMSX';
+  ui.subtitle = tclOk('machine_info config_name', launch.machine || '') + (pauseOnMenu() ? ' · 일시정지됨' : '');
+  ui.page = null; ui.armed = null;
   render();
 };
 window.onMenuClose = () => {
-  ui.page = null;
+  ui.page = null; ui.armed = null;
   if (pauseOnMenu() && !ui.wasPaused) tcl('set pause off');
 };
 
 // ---------- tabs ----------
-const TABS = [
-  ['game', '게임', renderGame],
-  ['media', '미디어', renderMedia],
-  ['video', '화면', renderVideo],
-  ['sound', '소리', renderSound],
-  ['input', '입력', renderInput],
-  ['speed', '속도', renderSpeed],
-  ['ext', '확장', renderExt],
-  ['cheat', '치트', renderCheat],
-  ['console', '콘솔', renderConsole],
-];
+function tabs() {
+  const t = [
+    ['game', '게임', renderGame],
+    ['media', '미디어', renderMedia],
+    ['video', '화면', renderVideo],
+    ['sound', '소리', renderSound],
+    ['input', '입력', renderInput],
+    ['speed', '속도', renderSpeed],
+    ['ext', '확장', renderExt],
+    ['cheat', '치트' + (ui.cheatCount ? ' ' + ui.cheatCount : ''), renderCheat],
+  ];
+  if (showAdvanced()) t.push(['adv', '고급', renderAdvanced]);
+  return t;
+}
 
 function render() {
   const nav = $('tabs'); nav.textContent = '';
+  const body = $('body'); body.textContent = ''; body.scrollTop = 0;
+  // Portrait 화면 tab: the panel takes the bottom 60% so the picture stays visible.
+  $('panel').classList.toggle('half', !ui.page && ui.tab === 'video');
   if (ui.page) {
-    nav.hidden = true;
-    $('backBtn').hidden = false;
-    $('title').textContent = ui.page.title;
-    $('subtitle').textContent = ui.title;
-    const body = $('body'); body.textContent = ''; body.scrollTop = 0;
+    nav.hidden = true; $('backBtn').hidden = false;
+    $('title').textContent = ui.page.title; $('subtitle').textContent = ui.title;
     ui.page.fill(body);
     return;
   }
-  nav.hidden = false;
-  $('backBtn').hidden = true;
-  $('title').textContent = ui.title;
-  $('subtitle').textContent = ui.subtitle || '';
-  for (const [id, label] of TABS) {
+  nav.hidden = false; $('backBtn').hidden = true;
+  $('title').textContent = ui.title; $('subtitle').textContent = ui.subtitle;
+  const list = tabs();
+  if (!list.find((t) => t[0] === ui.tab)) ui.tab = 'game';
+  for (const [id, text] of list) {
     nav.append(h('button', { class: 'tab' + (ui.tab === id ? ' on' : ''), role: 'tab',
-      'aria-selected': ui.tab === id ? 'true' : 'false', onclick: () => { ui.tab = id; render(); } }, label));
+      'aria-selected': ui.tab === id ? 'true' : 'false', onclick: () => { ui.tab = id; ui.armed = null; render(); } }, text));
   }
-  const body = $('body'); body.textContent = ''; body.scrollTop = 0;
-  const tab = TABS.find((t) => t[0] === ui.tab);
-  tab[2](body);
+  if (ui.undo) body.append(undoBanner());
+  list.find((t) => t[0] === ui.tab)[2](body);
 }
 
+function openPage(title, fill) { ui.page = { title, fill }; ui.armed = null; render(); }
+function closePage() { ui.page = null; ui.armed = null; render(); }
+
+// ---------- widgets ----------
 const ICON = {
   play: '<path d="M7 4v16l13-8z" fill="currentColor" stroke="none"/>',
-  reset: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>',
-  rewind: '<path d="M11 19 2 12l9-7v14zM22 19l-9-7 9-7v14z"/>',
-  ff: '<path d="m13 19 9-7-9-7v14zM2 19l9-7-9-7v14z"/>',
-  shot: '<rect x="3" y="6" width="18" height="14" rx="2"/><circle cx="12" cy="13" r="4"/><path d="M8 6l2-3h4l2 3"/>',
   power: '<path d="M12 2v10"/><path d="M5.6 6.6a8 8 0 1 0 12.8 0"/>',
   save: '<path d="M5 3h11l3 3v15H5z"/><path d="M8 3v6h8V3M8 21v-7h8v7"/>',
-  exit: '<path d="M9 21H5V3h4M16 17l5-5-5-5M21 12H9"/>',
+  load: '<path d="M12 3v12M7 10l5 5 5-5"/><path d="M4 21h16"/>',
+  undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/>',
 };
-const svg = (name) => {
+function svg(name) {
   const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('fill', 'none'); s.setAttribute('stroke', 'currentColor');
   s.setAttribute('stroke-width', '2'); s.setAttribute('stroke-linecap', 'round'); s.setAttribute('aria-hidden', 'true');
   s.innerHTML = ICON[name]; return s;
-};
-const act = (icon, label, onclick, cls = '') => h('button', { class: 'act ' + cls, onclick }, svg(icon), label);
-
-function settingsMap(names) {
-  const l = tclList(tclOk('mobileui::settings {' + names.join(' ') + '}'));
-  const m = {}; for (let i = 0; i + 1 < l.length; i += 2) m[l[i]] = l[i + 1]; return m;
 }
+const label = (t) => h('div', { class: 'label' }, t);
+const note = (t) => h('p', { class: 'note' }, t);
 
-// ---------- 게임: quick actions + save slots ----------
-function renderGame(body) {
-  const s = settingsMap(['fastforward']);
-  const ff = s.fastforward === 'true' || s.fastforward === 'on';
-  body.append(h('div', { class: 'label' }, '빠른 메뉴'),
-    h('div', { class: 'actions' },
-      act('play', '계속하기', closeMenu),
-      act('rewind', '5초 되감기', () => {
-        let r = tcl('reverse goback 5');
-        if (!r.ok) {
-          tcl('reverse start');
-          toast('되감기 기록을 켰습니다. 이제부터 되감을 수 있어요');
-        } else toast('5초 전으로 돌아갔습니다');
-      }),
-      act('ff', ff ? '빨리감기 끄기' : '빨리감기', () => {
-        run('set fastforward ' + (ff ? 'off' : 'on'));
-        if (!ff) closeMenu(); else render();
-      }, ff ? 'on' : ''),
-      act('reset', '리셋', () => { run('reset', '리셋했습니다'); closeMenu(); }),
-      act('shot', '스크린샷', () => {
-        const r = run('screenshot -prefix ' + q(gameBase() + '_'));
-        if (r.ok) toast('저장: ' + baseName(r.result));
-      }),
-      act('exit', '게임 종료', () => bridge.quit(), 'warn')));
-
-  body.append(h('div', { class: 'label' }, '상태 저장 · 불러오기 (' + gameBase() + ')'));
-  const states = {};
-  for (const e of tclList(tclOk('mobileui::states'))) { const [n, t] = tclList(e); states[n] = Number(t); }
-  const box = h('div', { class: 'slots' });
-  const slotName = (i) => i === 0 ? 'quicksave' : gameBase() + '_' + i;
-  for (let i = 0; i <= 3; i++) {
-    const name = slotName(i);
-    const t = states[name];
-    const when = t ? new Date(t * 1000).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '비어 있음';
-    box.append(h('div', { class: 'slot' },
-      h('b', null, i === 0 ? '빠른 저장' : '슬롯 ' + i),
-      h('div', { class: 'sub' }, when),
-      h('div', { class: 'btns' },
-        h('button', { class: 'btn', onclick: () => { run('savestate ' + q(name), '저장했습니다'); render(); } }, '저장'),
-        h('button', { class: 'btn primary', disabled: !t, onclick: () => {
-          if (run('loadstate ' + q(name)).ok) { toast('불러왔습니다'); closeMenu(); }
-        } }, '불러오기'))));
+// Two-step button: the first press arms it (its label changes in place), the
+// second press within 4 s does the action. Replaces confirmation dialogs.
+function confirmBtn(key, text, armedText, action, cls = 'btn') {
+  const armed = ui.armed === key;
+  return h('button', { class: cls + (armed ? ' armed' : ''), onclick: () => {
+    if (ui.armed === key) { ui.armed = null; action(); return; }
+    ui.armed = key; render();
+    clearTimeout(confirmBtn.timer);
+    confirmBtn.timer = setTimeout(() => { if (ui.armed === key) { ui.armed = null; render(); } }, 4000);
+  } }, armed ? armedText : text);
+}
+function chips(options, current, onpick, cls = '') {
+  const seg = h('div', { class: 'seg ' + cls });
+  for (const [v, l] of options) {
+    seg.append(h('button', { class: 'btn' + (String(v) === String(current) ? ' on' : ''), onclick: () => onpick(v) }, l));
   }
-  body.append(box,
-    h('div', { class: 'row' }, '메뉴를 열면 일시정지',
-      toggle(pauseOnMenu(), (on) => localStorage.setItem('pauseOnMenu', on ? 'on' : 'off'))));
+  return seg;
+}
+function block(title, ...kids) { return h('div', { class: 'block' }, h('div', { class: 'blocklabel' }, title), ...kids); }
+function navRow(text, sub, onclick) {
+  return h('button', { class: 'navrow', onclick }, h('div', { class: 'grow' }, h('div', { class: 'name' }, text), sub ? h('div', { class: 'sub' }, sub) : null), h('span', { class: 'chev' }, '›'));
+}
+function toggle(on, onchange) {
+  const b = h('button', { class: 'switch' + (on ? ' on' : ''), role: 'switch', 'aria-checked': on ? 'true' : 'false' });
+  b.onclick = () => { on = !on; b.classList.toggle('on', on); b.setAttribute('aria-checked', on ? 'true' : 'false'); onchange(on); };
+  return b;
+}
+function switchRow(text, setting, value, sub) {
+  if (value === undefined) return null;
+  return h('div', { class: 'row' }, h('div', { class: 'grow' }, h('span', null, text), sub ? h('div', { class: 'sub' }, sub) : null),
+    toggle(isOn(value), (v) => run('set ' + setting + ' ' + (v ? 'on' : 'off'))));
+}
+// Slider with −/+ steppers (fine steps are hard to hit with a thumb).
+function slider(text, setting, value, min, max, step, unit) {
+  if (value === undefined) return null;
+  let v = Number(value);
+  const out = h('span', { class: 'val' }, fmt(v, step) + unit);
+  const r = h('input', { type: 'range', min, max, step, value: v, 'aria-label': text });
+  const apply = (nv) => { v = Math.min(max, Math.max(min, nv)); r.value = v; out.textContent = fmt(v, step) + unit; run('set ' + q(setting) + ' ' + v); };
+  r.oninput = () => { out.textContent = fmt(Number(r.value), step) + unit; };
+  r.onchange = () => apply(Number(r.value));
+  return h('div', { class: 'row slider' }, h('span', null, text),
+    h('button', { class: 'step', 'aria-label': text + ' 줄이기', onclick: () => apply(v - step) }, '−'), r,
+    h('button', { class: 'step', 'aria-label': text + ' 늘리기', onclick: () => apply(v + step) }, '+'), out);
+}
+function fmt(v, step) { return step < 1 ? v.toFixed(2) : String(Math.round(v)); }
+function settingsMap(names) { return tclDict(tclOk('mobileui::settings {' + names.join(' ') + '}')); }
+
+function ago(t) {
+  if (!t) return '';
+  const s = Math.max(0, Date.now() / 1000 - t);
+  if (s < 60) return '방금';
+  if (s < 3600) return Math.floor(s / 60) + '분 전';
+  if (s < 86400) return Math.floor(s / 3600) + '시간 전';
+  return new Date(t * 1000).toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' });
 }
 
-// ---------- 미디어 ----------
+// ---------- 게임: machine + save state + rewind ----------
+function readStates() {
+  const m = {};
+  for (const e of tclList(tclOk('mobileui::states'))) { const [n, t] = tclList(e); m[n] = Number(t); }
+  return m;
+}
+// loadstate replaces the machine (the rewind history goes with it), so the
+// current state is saved as <game>_undo first; the banner loads it back.
+function backupThen(action) {
+  tcl('savestate ' + q(gameBase() + '_undo'));
+  action();
+  ui.undo = true;
+}
+function loadState(name, text) {
+  backupThen(() => {
+    if (run('loadstate ' + q(name)).ok) status((text || name) + ' 불러옴. 위의 띠로 되돌릴 수 있습니다');
+  });
+  render();
+}
+function undoBanner() {
+  return h('div', { class: 'banner' }, svg('undo'), h('div', { class: 'grow' }, '불러오기·재시작 전으로 돌아갈 수 있습니다'),
+    h('button', { class: 'btn primary', onclick: () => {
+      if (run('loadstate ' + q(gameBase() + '_undo')).ok) status('되돌렸습니다');
+      ui.undo = false; render();
+    } }, '되돌리기'),
+    h('button', { class: 'icon small', 'aria-label': '띠 닫기', onclick: () => { ui.undo = false; render(); } }, '✕'));
+}
+
+function renderGame(body) {
+  // Machine (from the Machine panel: no separate tab, no pause button).
+  const s = settingsMap(['firmwareswitch']);
+  body.append(h('div', { class: 'bigrow' },
+    h('button', { class: 'big', onclick: closeMenu }, svg('play'), '계속하기'),
+    h('button', { class: 'big', onclick: () => {
+      backupThen(() => { tcl('set power off'); tcl('set power on'); });
+      status('전원을 껐다 켰습니다'); closeMenu();
+    } }, svg('power'), '전원 껐다 켜기')),
+  chips([['reset', 'RESET'], ['quit', '게임 종료']], '', (v) => {
+    if (v === 'reset') { backupThen(() => run('reset')); status('리셋했습니다'); closeMenu(); }
+    else bridge.quit();
+  }, 'wide'));
+  if (s.firmwareswitch !== undefined) {
+    body.append(h('div', { class: 'row' }, h('div', { class: 'grow' }, '펌웨어 스위치', h('div', { class: 'sub' }, '전원을 껐다 켜면 적용')),
+      toggle(isOn(s.firmwareswitch), (v) => run('set firmwareswitch ' + (v ? 'on' : 'off')))));
+  }
+
+  body.append(chips([['save', '저장'], ['rewind', '되감기']], ui.gameSeg, (v) => { ui.gameSeg = v; render(); }, 'segtop'));
+  if (ui.gameSeg === 'rewind') renderRewind(body); else renderSaves(body);
+
+  body.append(label('메뉴'),
+    h('div', { class: 'row' }, '메뉴를 열면 일시정지', toggle(pauseOnMenu(), (on) => setPref('pauseOnMenu', on ? 'on' : 'off'))),
+    h('div', { class: 'row' }, h('div', { class: 'grow' }, '자동 저장', h('div', { class: 'sub' }, '메뉴를 열 때 저장합니다')),
+      toggle(pref('autosave', 'on') === 'on', (on) => setPref('autosave', on ? 'on' : 'off'))),
+    h('div', { class: 'row' }, h('div', { class: 'grow' }, '고급 기능 보기', h('div', { class: 'sub' }, '콘솔과 분석 탭')),
+      toggle(showAdvanced(), (on) => { setPref('advanced', on ? 'on' : 'off'); render(); })));
+}
+
+const STATE_LABEL = { quick: '빠른 저장', auto: '자동 저장', undo: '불러오기 전 상태' };
+function stateLabel(name) {
+  const g = gameBase() + '_';
+  if (!name.startsWith(g)) return name;
+  const k = name.slice(g.length);
+  return STATE_LABEL[k] || ('저장 ' + k);
+}
+
+function renderSaves(body) {
+  const st = readStates();
+  const g = gameBase();
+  const quick = g + '_quick', auto = g + '_auto';
+  if (st[auto]) body.append(h('div', { class: 'sub autoline' }, '마지막 자동 저장 · ' + ago(st[auto])));
+  body.append(h('div', { class: 'bigrow' },
+    h('button', { class: 'big', onclick: () => { run('savestate ' + q(quick), '빠른 저장 완료'); render(); } },
+      svg('save'), '빠른 저장', h('span', { class: 'sub' }, st[quick] ? ago(st[quick]) : '비어 있음')),
+    h('button', { class: 'big', disabled: !st[quick], onclick: () => { loadState(quick, '빠른 저장'); closeMenu(); } },
+      svg('load'), '빠른 불러오기', h('span', { class: 'sub' }, st[quick] ? ago(st[quick]) : ''))));
+  body.append(h('button', { class: 'btn wide', onclick: () => {
+    let n = 1; while (st[g + '_' + n]) n++;
+    run('savestate ' + q(g + '_' + n), '저장 ' + n + ' 만들었습니다'); render();
+  } }, '+ 새로 저장'));
+
+  body.append(chips([['game', '이 게임'], ['all', '모든 게임']], ui.saveScope, (v) => { ui.saveScope = v; render(); }));
+  const names = Object.keys(st).filter((n) => ui.saveScope === 'all' || n.startsWith(g + '_')).sort((a, b) => st[b] - st[a]);
+  if (!names.length) body.append(note('저장된 상태가 없습니다.'));
+  for (const n of names) {
+    body.append(h('button', { class: 'navrow', onclick: () => openState(n) },
+      h('div', { class: 'badge SAV' }, 'SAVE'),
+      h('div', { class: 'grow' }, h('div', { class: 'name' }, ui.saveScope === 'all' ? n : stateLabel(n)), h('div', { class: 'sub' }, ago(st[n]))),
+      h('span', { class: 'chev' }, '›')));
+  }
+}
+
+function openState(name) {
+  openPage(stateLabel(name), (body) => {
+    const t = readStates()[name];
+    body.append(h('div', { class: 'card' }, h('div', { class: 'badge SAV' }, 'SAVE'),
+      h('div', { class: 'grow' }, h('div', { class: 'name' }, name), h('div', { class: 'sub' }, t ? ago(t) : '없음'))));
+    body.append(h('div', { class: 'stack' },
+      confirmBtn('load:' + name, '불러오기', '한 번 더 누르면 불러옵니다', () => { ui.page = null; loadState(name, stateLabel(name)); closeMenu(); }, 'btn primary wide'),
+      confirmBtn('over:' + name, '지금 상태로 덮어쓰기', '한 번 더 누르면 덮어씁니다', () => { run('savestate ' + q(name), '덮어썼습니다'); render(); }, 'btn wide'),
+      confirmBtn('del:' + name, '삭제', '한 번 더 누르면 삭제합니다', () => { run('delete_savestate ' + q(name), '삭제했습니다'); closePage(); }, 'btn wide danger')));
+    body.append(note('불러오기 전에 지금 상태를 "불러오기 전 상태"로 자동 백업합니다.'));
+  });
+}
+
+function renderRewind(body) {
+  const st = tclDict(tclOk('reverse status'));
+  if (!st.status || st.status === 'disabled') {
+    const g = gameBase();
+    body.append(h('div', { class: 'card col' },
+      h('div', { class: 'name' }, '되감기 기록이 꺼져 있습니다'),
+      h('div', { class: 'sub' }, '켜면 지난 플레이로 돌아갈 수 있습니다. 메모리와 배터리를 조금 더 씁니다.'),
+      chips([['game', '이 게임만 켜기'], ['always', '항상 켜기']], '', (v) => {
+        if (v === 'always') setPref('reverseAlways', 'on'); else setPref('reverse:' + g, 'on');
+        run('reverse start', '되감기 기록을 켰습니다'); render();
+      })));
+    return;
+  }
+  const begin = Number(st.begin), end = Number(st.end), cur = Number(st.current);
+  const pos = h('span', { class: 'val' }, '-' + Math.round(end - cur) + '초');
+  const r = h('input', { type: 'range', class: 'scrub', min: begin, max: end, step: 0.1, value: cur, 'aria-label': '되감기 위치' });
+  r.oninput = () => { pos.textContent = '-' + Math.round(end - Number(r.value)) + '초'; };
+  r.onchange = () => { run('reverse goto ' + r.value); status('되감았습니다'); };
+  body.append(h('div', { class: 'scrubbox' },
+    h('div', { class: 'scrubhead' }, h('span', { class: 'sub' }, '처음 (' + Math.round(end - begin) + '초 전)'), pos, h('span', { class: 'sub' }, '지금')), r));
+  body.append(chips([[5, '−5초'], [15, '−15초'], [30, '−30초']], '', (v) => {
+    if (run('reverse goback ' + v).ok) { status(v + '초 되감았습니다'); render(); }
+  }, 'wide'));
+  body.append(h('div', { class: 'row' }, h('div', { class: 'grow' }, '되감기 기록', h('div', { class: 'sub' }, '끄면 쌓인 기록이 지워집니다')),
+    toggle(true, () => { setPref('reverse:' + gameBase(), 'off'); setPref('reverseAlways', 'off'); run('reverse stop', '되감기 기록을 껐습니다'); render(); })));
+}
+
+// ---------- 미디어: device rack ----------
 const MEDIA_LABEL = { carta: ['카트리지 A', 'ROM'], cartb: ['카트리지 B', 'ROM'], diska: ['디스크 A', 'DSK'],
   diskb: ['디스크 B', 'DSK'], cassetteplayer: ['테이프', 'CAS'], hda: ['하드디스크', 'DSK'], laserdiscplayer: ['레이저디스크', 'CAS'] };
 
-function renderMedia(body) {
-  const slots = tclList(tclOk('mobileui::media')).map(tclList);
-  if (!slots.length) body.append(h('p', { class: 'note' }, '이 기종에는 교체할 수 있는 미디어 슬롯이 없습니다.'));
-  body.append(h('div', { class: 'label' }, '삽입된 미디어'));
-  for (const [slot, path] of slots) {
-    const [label, kind] = MEDIA_LABEL[slot] || [slot, 'ROM'];
-    const btns = h('div', { class: 'btns' });
-    if (slot !== 'hda') btns.append(h('button', { class: 'btn primary', onclick: () => pickMedia(slot, kind, label) }, path ? '교체' : '넣기'));
-    if (path && slot !== 'hda') btns.append(h('button', { class: 'btn', onclick: () => {
-      run(slot + ' eject', label + ' 꺼냄'); render();
-    } }, '꺼내기'));
-    if (slot === 'cassetteplayer' && path) btns.append(h('button', { class: 'btn', onclick: () => run('cassetteplayer rewind', '테이프를 처음으로') }, '처음'));
-    body.append(h('div', { class: 'card' },
-      h('div', { class: 'badge ' + kind }, kind === 'ROM' ? 'CART' : kind),
-      h('div', { class: 'grow' }, h('div', { class: 'sub' }, label), h('div', { class: 'name' }, path ? baseName(path) : '비어 있음')),
-      btns));
+function mediaFiles(kind) { return JSON.parse(bridge.listMedia ? bridge.listMedia() : '[]').filter((f) => !kind || f.kind === kind); }
+// "Game (Disk 2).dsk", "game-2.dsk", "game_side_b.dsk" -> "game"
+function setStem(name) {
+  return name.replace(/\.[^.]*$/, '').toLowerCase()
+    .replace(/[\s_-]*[\[(]?\s*(disk|disc|side|d)?\s*[\s_-]*([0-9]+|[a-d])\s*(of\s*[0-9]+)?[\])]?$/i, '').trim();
+}
+function insertMedia(slot, kind, f) {
+  const r = run(slot + ' ' + q(f.path));
+  if (r.ok) {
+    if (kind === 'ROM') tcl('reset');
+    status((MEDIA_LABEL[slot] || [slot])[0] + ': ' + f.name + (kind === 'ROM' ? ' · 리셋함' : ''));
   }
-  body.append(h('p', { class: 'note' }, '카트리지를 바꾸면 MSX를 리셋합니다. 디스크·테이프는 바로 바뀝니다. 목록은 라이브러리의 ROM 폴더에서 가져옵니다.'));
+  return r.ok;
 }
 
-function pickMedia(slot, kind, label) {
-  const files = JSON.parse(bridge.listMedia ? bridge.listMedia() : '[]').filter((f) => f.kind === kind);
-  openPage(label + ' 넣기', (box) => {
-    if (!files.length) { box.append(h('p', { class: 'note' }, 'ROM 폴더에 ' + kind + ' 파일이 없습니다.')); return; }
-    for (const f of files) {
-      box.append(h('button', { class: 'pick', onclick: () => {
-        const r = run(slot + ' ' + q(f.path));
-        if (r.ok) {
-          if (kind === 'ROM') tcl('reset');
-          toast(label + ': ' + f.name);
-          closePage();
+function renderMedia(body) {
+  const slots = tclList(tclOk('mobileui::media')).map(tclList);
+  if (!slots.length) { body.append(note('이 기종에는 교체할 수 있는 미디어 슬롯이 없습니다.')); return; }
+  const used = slots.filter(([, p]) => p), empty = slots.filter(([s, p]) => !p && s !== 'hda');
+
+  // Disk set chips: the other disks of the inserted disk's set, one tap to swap.
+  const disk = slots.find(([s, p]) => s === 'diska' && p);
+  if (disk) {
+    const stem = setStem(baseName(disk[1]));
+    const set = mediaFiles('DSK').filter((f) => setStem(f.name) === stem);
+    if (set.length > 1) {
+      body.append(block('디스크 세트 (드라이브 A)', chips(set.map((f, i) => [f.path, '디스크 ' + (i + 1)]), disk[1], (p) => {
+        const f = set.find((x) => x.path === p);
+        if (isOn(tclOk('set led_FDD', 'off')) && ui.armed !== 'swap:' + p) {
+          ui.armed = 'swap:' + p; status('드라이브가 읽는 중입니다. 같은 칩을 한 번 더 누르면 지금 바꿉니다');
+          return;
         }
-      } }, h('div', { class: 'badge ' + kind }, kind === 'ROM' ? 'CART' : kind), h('div', { class: 'name' }, f.name)));
+        ui.armed = null; insertMedia('diska', 'DSK', f); render();
+      })));
     }
+  }
+
+  // Tape progress.
+  const tape = slots.find(([s, p]) => s === 'cassetteplayer' && p);
+  if (tape) {
+    const [pos, len] = tclList(tclOk('mobileui::tape')).map(Number);
+    const pct = len ? Math.min(100, Math.round(pos / len * 100)) : 0;
+    const fast = isOn(tclOk('set fullspeedwhenloading', 'off'));
+    body.append(block('테이프 · ' + baseName(tape[1]),
+      h('div', { class: 'bar' }, h('div', { style: 'width:' + pct + '%' })),
+      h('div', { class: 'sub' }, Math.round(pos || 0) + ' / ' + Math.round(len || 0) + '초' + (fast ? ' · 로딩 가속 켜짐' : '')),
+      chips([['rewind', '처음으로']], '', () => { run('cassetteplayer rewind', '테이프를 처음으로 감았습니다'); render(); })));
+  }
+
+  // Devices in use: big rows.
+  for (const [slot, path] of used) {
+    const [lab, kind] = MEDIA_LABEL[slot] || [slot, 'ROM'];
+    const btns = h('div', { class: 'btns' });
+    if (slot !== 'hda') {
+      btns.append(slot.startsWith('cart')
+        ? confirmBtn('eject:' + slot, '⏏', '리셋됨 · 한 번 더', () => { run(slot + ' eject'); tcl('reset'); status(lab + ' 꺼냄 · 리셋'); render(); })
+        : h('button', { class: 'btn', 'aria-label': lab + ' 꺼내기', onclick: () => { run(slot + ' eject', lab + ' 꺼냄'); render(); } }, '⏏'));
+    }
+    body.append(h('div', { class: 'card' },
+      h('div', { class: 'badge ' + kind }, kind === 'ROM' ? 'CART' : kind),
+      h('button', { class: 'grow plain', onclick: () => { if (slot !== 'hda') openDevice(slot, kind, lab); } },
+        h('div', { class: 'sub' }, lab + ' · 눌러서 바꾸기'), h('div', { class: 'name' }, baseName(path))),
+      btns));
+  }
+  // Empty devices: one chip row.
+  if (empty.length) {
+    body.append(block('비어 있음', chips(empty.map(([s]) => [s, (MEDIA_LABEL[s] || [s])[0] + ' 넣기']), '', (s) => {
+      const [lab, kind] = MEDIA_LABEL[s] || [s, 'ROM'];
+      openDevice(s, kind, lab);
+    })));
+  }
+  body.append(note('카트리지를 바꾸거나 빼면 MSX를 리셋합니다. 디스크·테이프는 바로 바뀝니다.'));
+}
+
+function openDevice(slot, kind, lab) {
+  ui.devScope = null;
+  openPage(lab, (body) => {
+    const cur = tclList(tclOk('mobileui::media')).map(tclList).find(([s]) => s === slot);
+    if (cur && cur[1]) body.append(h('div', { class: 'card' }, h('div', { class: 'badge ' + kind }, kind === 'ROM' ? 'CART' : kind),
+      h('div', { class: 'grow' }, h('div', { class: 'sub' }, '지금 꽂힘'), h('div', { class: 'name' }, baseName(cur[1])))));
+    const files = mediaFiles(kind);
+    const stem = setStem(baseName((cur && cur[1]) || launch.cart || launch.disk || ''));
+    const mine = files.filter((f) => stem && setStem(f.name) === stem);
+    ui.devScope = ui.devScope || (mine.length ? 'game' : 'all');
+    body.append(chips([['game', '이 게임 (' + mine.length + ')'], ['all', '전체 (' + files.length + ')']], ui.devScope, (v) => { ui.devScope = v; render(); }));
+    const search = h('input', { class: 'search', type: 'search', placeholder: '파일 이름 검색' });
+    const list = h('div');
+    const draw = () => {
+      list.textContent = '';
+      const f = search.value.trim().toLowerCase();
+      const src = ui.devScope === 'game' ? mine : files;
+      const items = src.filter((x) => !f || x.name.toLowerCase().includes(f)).slice(0, 100);
+      if (!items.length) list.append(note('파일이 없습니다. 라이브러리에서 가져오세요.'));
+      for (const it of items) {
+        const pick = () => { if (insertMedia(slot, kind, it)) closePage(); };
+        list.append(kind === 'ROM' && cur && cur[1]
+          ? confirmBtn('ins:' + it.path, it.name, it.name + ' · 리셋됩니다, 한 번 더', pick, 'pick')
+          : h('button', { class: 'pick', onclick: pick }, h('div', { class: 'badge ' + kind }, kind === 'ROM' ? 'CART' : kind), h('div', { class: 'name' }, it.name)));
+      }
+    };
+    search.oninput = draw;
+    if (ui.devScope === 'all') body.append(search);
+    body.append(list); draw();
   });
 }
 
 // ---------- 화면 ----------
 const VIDEO_PRESETS = [
-  ['픽셀', { scale_algorithm: 'simple', scanline: 0, blur: 0, glow: 0 }],
+  ['선명', { scale_algorithm: 'simple', scanline: 0, blur: 0, glow: 0 }],
   ['CRT', { scale_algorithm: 'simple', scanline: 35, blur: 40, glow: 15 }],
   ['TV', { scale_algorithm: 'TV', scanline: 20, blur: 0, glow: 0 }],
   ['부드럽게', { scale_algorithm: 'hq', scanline: 0, blur: 0, glow: 0 }],
 ];
+const MONITORS = [['normal', '컬러'], ['monochrome_white', '흑백'], ['monochrome_green', '녹색'], ['monochrome_amber', '호박']];
+
 function renderVideo(body) {
-  const names = ['scale_algorithm', 'scale_factor', 'scanline', 'blur', 'glow', 'noise', 'brightness', 'contrast', 'gamma', 'deinterlace', 'deflicker', 'horizontal_stretch'];
-  const s = settingsMap(names);
-  const seg = h('div', { class: 'seg' });
-  for (const [label, p] of VIDEO_PRESETS) {
-    const on = Object.entries(p).every(([k, v]) => String(s[k]) === String(v) || Number(s[k]) === v);
-    seg.append(h('button', { class: 'btn' + (on ? ' on' : ''), onclick: () => {
-      for (const [k, v] of Object.entries(p)) tcl('set ' + k + ' ' + v);
-      render();
-    } }, label));
-  }
-  body.append(h('div', { class: 'label' }, '스타일'), seg,
-    h('div', { class: 'label' }, '세부 조정'),
-    chipsRow('스케일러', 'scale_algorithm', s.scale_algorithm, [['simple', '기본'], ['ScaleNx', 'ScaleNx'], ['hq', 'hq'], ['RGBtriplet', 'RGB'], ['TV', 'TV']]),
-    slider('스캔라인', 'scanline', s.scanline, 0, 100, 1, '%'),
-    slider('번짐', 'blur', s.blur, 0, 100, 1, '%'),
-    slider('잔광', 'glow', s.glow, 0, 100, 1, '%'),
-    slider('노이즈', 'noise', s.noise, 0, 100, 1, '%'),
-    slider('밝기', 'brightness', s.brightness, -100, 100, 1, ''),
-    slider('대비', 'contrast', s.contrast, -100, 100, 1, ''),
-    slider('감마', 'gamma', s.gamma, 0.1, 5, 0.05, ''),
-    slider('가로 폭', 'horizontal_stretch', s.horizontal_stretch, 250, 320, 1, ''),
-    switchRow('인터레이스 제거', 'deinterlace', s.deinterlace),
-    switchRow('깜박임 줄이기', 'deflicker', s.deflicker));
+  const s = settingsMap(['scale_algorithm', 'scanline', 'blur', 'glow', 'brightness']);
+  const preset = VIDEO_PRESETS.find(([, p]) => Object.entries(p).every(([k, v]) => Number(s[k]) === v || String(s[k]) === String(v)));
+  body.append(block('스타일', chips(VIDEO_PRESETS.map(([l]) => [l, l]), preset ? preset[0] : '', (l) => {
+    for (const [k, v] of Object.entries(VIDEO_PRESETS.find((p) => p[0] === l)[1])) tcl('set ' + k + ' ' + v);
+    render();
+  })));
+  const mon = tclOk('monitor_type', 'normal').trim();
+  body.append(block('색', chips(MONITORS, mon, (v) => { run('monitor_type ' + v); render(); })));
+  const f = tclOk('mobileui::freq');
+  if (f) body.append(block('주사율', chips([['50', '50Hz'], ['60', '60Hz']], f, (v) => { if (v !== f) { run('toggle_freq'); render(); } })));
+  body.append(slider('밝기', 'brightness', s.brightness, -100, 100, 5, ''),
+    navRow('세부 조정', '주사선, 번짐, 잔광, 노이즈, 대비, 감마', openVideoDetail),
+    navRow('호환성 · 성능', '스프라이트 깜박임, 절전 모드', openCompat));
+}
+function openVideoDetail() {
+  openPage('화면 세부 조정', (body) => {
+    const s = settingsMap(['scale_algorithm', 'scanline', 'blur', 'glow', 'noise', 'contrast', 'gamma', 'horizontal_stretch', 'deinterlace', 'deflicker']);
+    body.append(block('스케일러', chips([['simple', '기본'], ['ScaleNx', 'ScaleNx'], ['hq', 'hq'], ['RGBtriplet', 'RGB'], ['TV', 'TV']], s.scale_algorithm,
+      (v) => { run('set scale_algorithm ' + v); render(); })));
+    const simple = s.scale_algorithm === 'simple';
+    body.append(
+      slider('주사선', 'scanline', s.scanline, 0, 100, 5, '%'),
+      simple ? slider('번짐', 'blur', s.blur, 0, 100, 5, '%') : null,
+      slider('잔광', 'glow', s.glow, 0, 100, 5, '%'),
+      slider('노이즈', 'noise', s.noise, 0, 100, 5, '%'),
+      slider('대비', 'contrast', s.contrast, -100, 100, 5, ''),
+      slider('감마', 'gamma', s.gamma, 0.1, 5, 0.05, ''),
+      slider('가로 폭', 'horizontal_stretch', s.horizontal_stretch, 250, 320, 2, ''),
+      switchRow('인터레이스 제거', 'deinterlace', s.deinterlace),
+      switchRow('깜박임 줄이기', 'deflicker', s.deflicker));
+  });
+}
+function openCompat() {
+  openPage('호환성 · 성능', (body) => {
+    const s = settingsMap(['limitsprites', 'accuracy', 'resampler', 'maxframeskip']);
+    const saving = s.accuracy === 'line' && s.resampler === 'fast';
+    body.append(
+      h('div', { class: 'row' }, h('div', { class: 'grow' }, '스프라이트 깜박임 없애기', h('div', { class: 'sub' }, '한 줄 스프라이트 제한을 풉니다. 일부 게임은 화면이 달라질 수 있습니다')),
+        toggle(s.limitsprites !== undefined && !isOn(s.limitsprites), (on) => run('set limitsprites ' + (on ? 'off' : 'on')))),
+      h('div', { class: 'row' }, h('div', { class: 'grow' }, '절전 모드', h('div', { class: 'sub' }, '그리기 정확도·소리 품질을 낮추고 프레임을 건너뜁니다')),
+        toggle(saving, (on) => {
+          if (on) { tcl('set accuracy line'); tcl('set resampler fast'); tcl('set maxframeskip 6'); status('절전 모드 켬'); }
+          else { tcl('set accuracy pixel'); tcl('set resampler blip'); tcl('set maxframeskip 3'); status('절전 모드 끔'); }
+        })));
+  });
 }
 
 // ---------- 소리 ----------
 function renderSound(body) {
   const s = settingsMap(['master_volume', 'mute']);
-  body.append(h('div', { class: 'label' }, '전체'),
-    slider('음량', 'master_volume', s.master_volume, 0, 100, 1, ''),
-    switchRow('음소거', 'mute', s.mute));
-  const chips = tclList(tclOk('mobileui::chips')).map(tclList);
-  if (chips.length) {
-    body.append(h('div', { class: 'label' }, '음원 칩별 음량'));
-    for (const [d, v] of chips) body.append(slider(d, d + '_volume', v, 0, 100, 1, ''));
-  }
+  body.append(slider('음량', 'master_volume', s.master_volume, 0, 100, 5, ''),
+    switchRow('음소거', 'mute', s.mute),
+    navRow('음원 칩', '칩별 음량과 좌우 위치', openChips));
+}
+function openChips() {
+  openPage('음원 칩', (body) => {
+    const list = tclList(tclOk('mobileui::chips')).map(tclList);
+    if (!list.length) body.append(note('음원 칩 정보를 읽지 못했습니다.'));
+    for (const [d, v, b] of list) {
+      body.append(block(d, slider('음량', d + '_volume', v, 0, 100, 5, ''),
+        b !== '' && b !== undefined ? chips([[-100, '왼쪽'], [0, '가운데'], [100, '오른쪽']], Number(b), (nv) => { run('set ' + q(d + '_balance') + ' ' + nv); render(); }) : null));
+    }
+  });
 }
 
-// ---------- 입력 · 연결 ----------
-const CONNECTOR_LABEL = { joyporta: '조이스틱 포트 A', joyportb: '조이스틱 포트 B', printerport: '프린터 포트',
-  'msx-midi-in': 'MIDI 입력', 'msx-midi-out': 'MIDI 출력', cassetteport: '카세트 포트', 'audio-knight': '오디오' };
+// ---------- 입력 ----------
+const PORT_LABEL = { joyporta: ['1P', '포트 A'], joyportb: ['2P', '포트 B'] };
+const QUICK_DEVICES = [['msxjoystick', '가상 패드'], ['mouse', '마우스'], ['touchpad', '터치패드'], ['gunstick', '광선총'], ['', '비움']];
+const DEVICE_NOTE = { mouse: '화면을 문지르면 커서가 움직입니다', touchpad: '화면을 누른 위치가 그대로 입력됩니다',
+  gunstick: '화면을 눌러 조준하고 쏩니다', msxjoystick1: '화면 조이패드', msxjoystick2: '화면 조이패드 (2P)' };
+
+function readConnectors() {
+  return tclList(tclOk('mobileui::connectors')).map(tclList).map(([c, cls, cur, opts]) => ({ c, cls, cur, opts: tclList(opts || '').map(tclList) }));
+}
+
 function renderInput(body) {
-  body.append(h('div', { class: 'label' }, '텍스트 입력 (BASIC 명령 등)'));
+  const conns = readConnectors();
+  const ports = conns.filter((x) => PORT_LABEL[x.c]);
+  const cards = h('div', { class: 'portcards' });
+  for (const p of ports) {
+    const [who, where] = PORT_LABEL[p.c];
+    cards.append(h('button', { class: 'portcard', onclick: () => openPort(p.c) },
+      h('div', { class: 'who' }, who), h('div', { class: 'name' }, p.cur || '비움'),
+      h('div', { class: 'sub' }, where + ' · ' + (DEVICE_NOTE[p.cur] || '눌러서 바꾸기'))));
+  }
+  if (ports.length) body.append(cards);
+
+  const s = settingsMap(['renshaturbo']);
+  if (s.renshaturbo !== undefined) {
+    const lv = [[0, '끔'], [30, '약'], [60, '중'], [100, '강']];
+    const cur = lv.reduce((a, b) => (Math.abs(b[0] - s.renshaturbo) < Math.abs(a[0] - s.renshaturbo) ? b : a))[0];
+    body.append(block('연사', chips(lv, cur, (v) => { run('set renshaturbo ' + v, '연사 ' + lv.find((x) => x[0] === v)[1]); render(); })));
+  }
+
   const inp = h('input', { class: 'search', placeholder: '예: RUN"GAME.BAS"', autocapitalize: 'characters', spellcheck: 'false' });
-  const form = h('form', { class: 'seg', onsubmit: (e) => {
+  body.append(block('텍스트 입력 (BASIC 명령 등)', h('form', { class: 'seg', onsubmit: (e) => {
     e.preventDefault();
     if (!inp.value) return;
-    if (run('type ' + q(inp.value + '\r')).ok) { toast('입력했습니다'); inp.value = ''; closeMenu(); }
-  } }, inp, h('button', { class: 'btn primary', type: 'submit' }, '입력 후 Enter'));
-  body.append(form);
+    if (run('type ' + q(inp.value + '\r')).ok) { status('입력했습니다'); inp.value = ''; closeMenu(); }
+  } }, inp, h('button', { class: 'btn primary', type: 'submit' }, '입력 후 Enter'))));
 
-  body.append(h('div', { class: 'label' }, '포트에 꽂힌 장치'));
-  for (const [c, , cur, opts] of tclList(tclOk('mobileui::connectors')).map(tclList)) {
-    const options = [['', '(비어 있음)']].concat(tclList(opts).map(tclList).map(([p, desc]) => [p, p + (desc ? ' · ' + desc.split('\n')[0].slice(0, 40) : '')]));
-    const seg = h('div', { class: 'seg' });
-    for (const [v, l] of options) {
-      seg.append(h('button', { class: 'btn' + (v === cur ? ' on' : ''), title: l, onclick: () => {
-        if (run(v ? 'plug ' + c + ' ' + q(v) : 'unplug ' + c).ok) {
-          toast((CONNECTOR_LABEL[c] || c) + ': ' + (v || '비움')); render();
-        }
-      } }, v || '비움'));
+  const others = conns.filter((x) => !PORT_LABEL[x.c] && x.c !== 'cassetteport' && !/midi|rs232|audio/i.test(x.c));
+  if (others.length) body.append(navRow('기타 포트', others.map((x) => x.c).join(', '), () => openOtherPorts(others.map((x) => x.c))));
+  body.append(navRow('조작 안내', '화면 조이패드, F1~F5, STOP, GRAPH', openHelp));
+}
+
+function openPort(port) {
+  const [who, where] = PORT_LABEL[port];
+  openPage(who + ' 장치 (' + where + ')', (body) => {
+    const conns = readConnectors();
+    const me = conns.find((x) => x.c === port);
+    if (!me) return;
+    const usedBy = {};
+    for (const x of conns) if (x.c !== port && x.cur) usedBy[x.cur] = x.c;
+    const n = port === 'joyportb' ? '2' : '1';
+    const quick = QUICK_DEVICES.map(([v, l]) => [v === 'msxjoystick' ? 'msxjoystick' + n : v, l])
+      .filter(([v]) => v === '' || me.opts.some(([p]) => p === v));
+    const plug = (v) => {
+      if (v && usedBy[v]) tcl('unplug ' + usedBy[v]);
+      if (run(v ? 'plug ' + port + ' ' + q(v) : 'unplug ' + port).ok) status(who + ': ' + (v || '비움'));
+      render();
+    };
+    body.append(chips(quick, me.cur, plug));
+    const groups = [['특수 컨트롤러', /paddle|arkanoid|vaus|handle|mega|coleco|trackball|magic/i],
+      ['멀티탭', /tap/i], ['동글', /dongle/i], ['그 밖의 장치', /./]];
+    const rest = me.opts.filter(([p]) => !quick.some(([v]) => v === p));
+    const shown = new Set();
+    for (const [title, re] of groups) {
+      const items = rest.filter(([p, d]) => !shown.has(p) && (re.test(p) || re.test(d || '')));
+      if (!items.length) continue;
+      body.append(label(title));
+      for (const [p, d] of items) {
+        shown.add(p);
+        body.append(h('button', { class: 'pick' + (p === me.cur ? ' on' : ''), onclick: () => plug(p) },
+          h('div', { class: 'grow' }, h('div', { class: 'name' }, p),
+            h('div', { class: 'sub' }, usedBy[p] ? (PORT_LABEL[usedBy[p]] || [usedBy[p]])[0] + '에서 사용 중 · 누르면 옮김' : (d || '').split('\n')[0].slice(0, 70)))));
+      }
     }
-    body.append(h('div', { class: 'block' }, h('div', { class: 'blocklabel' }, CONNECTOR_LABEL[c] || c), seg));
-  }
-  body.append(h('p', { class: 'note' }, '화면 조이패드·키보드는 joystick1 / keyjoystick1 로 들어갑니다. 게임이 조이스틱을 못 읽으면 포트 A에 다른 장치를 꽂아 보세요.'));
+  });
+}
+function openOtherPorts(names) {
+  openPage('기타 포트', (body) => {
+    for (const x of readConnectors().filter((y) => names.includes(y.c))) {
+      body.append(block(x.c === 'printerport' ? '프린터 포트' : x.c,
+        chips([['', '비움']].concat(x.opts.map(([p]) => [p, p])), x.cur, (v) => { run(v ? 'plug ' + x.c + ' ' + q(v) : 'unplug ' + x.c); render(); })));
+    }
+  });
+}
+function openHelp() {
+  openPage('조작 안내', (body) => {
+    body.append(
+      block('화면 조이패드', note('방향과 A·B 버튼은 MSX 조이스틱(1P)으로 들어갑니다. 키보드로만 움직이는 게임은 화면 키보드의 방향키와 스페이스를 쓰세요.')),
+      block('F1~F5, STOP, GRAPH', note('화면 키보드 윗줄에 있습니다. 시작할 때 F1이나 F5를 누르라는 게임이 많습니다.')),
+      block('디스크 여러 장', note('미디어 탭 맨 위 "디스크 세트" 칩으로 한 번에 바꿉니다.')),
+      block('저장', note('게임 탭에서 빠른 저장·불러오기를 씁니다. 불러오기 전 상태는 자동으로 백업되어 되돌릴 수 있습니다.')));
+  });
 }
 
 // ---------- 속도 ----------
 function renderSpeed(body) {
-  const s = settingsMap(['speed', 'fastforward_speed', 'minframeskip', 'maxframeskip', 'fastforward']);
-  body.append(h('div', { class: 'label' }, '에뮬레이션 속도'),
-    slider('기본 속도', 'speed', s.speed, 10, 300, 5, '%'),
-    slider('빨리감기 속도', 'fastforward_speed', s.fastforward_speed, 100, 1000, 25, '%'),
-    switchRow('빨리감기', 'fastforward', s.fastforward),
-    h('div', { class: 'label' }, '느린 기기용'),
-    slider('최소 프레임 건너뛰기', 'minframeskip', s.minframeskip, 0, 10, 1, ''),
-    slider('최대 프레임 건너뛰기', 'maxframeskip', s.maxframeskip, 0, 30, 1, ''),
-    h('p', { class: 'note' }, '속도를 바꿔도 MSX 소프트웨어는 차이를 알 수 없습니다. 프레임 건너뛰기는 화면이 끊길 때만 올리세요.'));
+  const s = settingsMap(['speed', 'fastforward_speed', 'fastforward', 'fullspeedwhenloading']);
+  const ff = isOn(s.fastforward);
+  body.append(h('div', { class: 'bigrow' }, h('button', { class: 'big' + (ff ? ' on' : ''), onclick: () => {
+    run('set fastforward ' + (ff ? 'off' : 'on'));
+    if (!ff) closeMenu(); else render();
+  } }, ff ? '빨리감기 끄기' : '빨리감기 켜기')));
+  body.append(block('빨리감기 배속', chips([[200, '2배'], [400, '4배'], [1000, '최대']], Number(s.fastforward_speed), (v) => { run('set fastforward_speed ' + v); render(); })),
+    block('기본 속도', chips([[50, '50%'], [100, '100%']], Number(s.speed), (v) => { run('set speed ' + v); render(); })),
+    switchRow('로딩 최고속', 'fullspeedwhenloading', s.fullspeedwhenloading, '디스크·테이프를 읽는 동안 자동으로 최고속'),
+    navRow('느린 기기용', '프레임 건너뛰기', () => openPage('느린 기기용', (b) => {
+      const t = settingsMap(['minframeskip', 'maxframeskip']);
+      b.append(slider('최소 건너뛰기', 'minframeskip', t.minframeskip, 0, 10, 1, ''),
+        slider('최대 건너뛰기', 'maxframeskip', t.maxframeskip, 0, 30, 1, ''),
+        note('화면이 끊길 때만 올리세요.'));
+    })),
+    note('속도를 바꿔도 MSX 소프트웨어는 차이를 알 수 없습니다.'));
 }
 
 // ---------- 확장 ----------
 function renderExt(body) {
   const exts = tclList(tclOk('list_extensions'));
-  body.append(h('div', { class: 'label' }, '꽂힌 확장 기기'));
-  if (!exts.length) body.append(h('p', { class: 'note' }, '없음'));
+  if (!exts.length) body.append(note('꽂힌 확장 기기가 없습니다.'));
   for (const e of exts) {
     body.append(h('div', { class: 'card' }, h('div', { class: 'badge EXT' }, 'EXT'),
       h('div', { class: 'grow' }, h('div', { class: 'name' }, e)),
-      h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => { run('remove_extension ' + q(e), e + ' 제거'); render(); } }, '빼기'))));
+      h('div', { class: 'btns' }, confirmBtn('ext:' + e, '빼기', '한 번 더', () => { run('remove_extension ' + q(e), e + ' 뺐습니다'); render(); }))));
   }
-  body.append(h('button', { class: 'btn primary', style: 'width:100%;margin-top:8px', onclick: pickExtension }, '확장 기기 추가'),
-    h('p', { class: 'note' }, '실행 중에 꽂으면 리셋해야 인식하는 기기가 많습니다. 자주 쓰는 구성은 라이브러리의 머신 프로필에 저장하세요.'));
+  body.append(h('button', { class: 'btn primary wide', onclick: pickExtension }, '확장 기기 추가'),
+    note('실행 중에 꽂으면 리셋해야 인식하는 기기가 많습니다.'));
 }
 function pickExtension() {
   const all = tclList(tclOk('openmsx_info extensions'));
@@ -438,8 +780,7 @@ function pickExtension() {
       const f = search.value.trim().toLowerCase();
       for (const e of all.filter((x) => !f || x.toLowerCase().includes(f)).slice(0, 80)) {
         list.append(h('button', { class: 'pick', onclick: () => {
-          const r = run('ext ' + q(e));
-          if (r.ok) { toast(e + ' 추가 · 필요하면 리셋하세요'); closePage(); }
+          if (run('ext ' + q(e)).ok) { status(e + ' 추가함 · 필요하면 리셋하세요'); closePage(); }
         } }, h('div', { class: 'badge EXT' }, 'EXT'), h('div', { class: 'name' }, e)));
       }
     };
@@ -451,41 +792,46 @@ function pickExtension() {
 // ---------- 치트 (openMSX trainer) ----------
 function renderCheat(body) {
   const names = tclList(tclOk('mobileui::trainers'));
-  if (!names.length) { body.append(h('p', { class: 'note' }, '트레이너 목록을 읽지 못했습니다.')); return; }
+  if (!names.length) { body.append(note('트레이너 목록을 읽지 못했습니다.')); return; }
   const guess = (ui.title || '').toLowerCase();
-  const match = names.find((n) => guess && (n.toLowerCase() === guess || guess.includes(n.toLowerCase())));
-  if (match) {
-    body.append(h('div', { class: 'label' }, '지금 게임'),
-      h('button', { class: 'pick', onclick: () => openTrainer(match) }, h('div', { class: 'badge' }, 'CHEAT'), h('div', { class: 'name' }, match)));
+  ui.trainer = ui.trainer || names.find((n) => guess && (n.toLowerCase() === guess || guess.includes(n.toLowerCase()))) || '';
+  if (ui.trainer) {
+    body.append(h('div', { class: 'card' }, h('div', { class: 'badge' }, 'CHEAT'),
+      h('div', { class: 'grow' }, h('div', { class: 'sub' }, '지금 게임'), h('div', { class: 'name' }, ui.trainer))));
+    trainerItems(body, ui.trainer);
+  } else {
+    body.append(note('이 게임에 맞는 트레이너를 찾지 못했습니다.'));
   }
-  body.append(h('button', { class: 'btn', style: 'width:100%;margin-top:8px', onclick: () => { run('trainer deactivate', '치트 끔'); } }, '치트 모두 끄기'),
-    h('div', { class: 'label' }, '모든 게임 (' + names.length + '개)'));
-  const search = h('input', { class: 'search', type: 'search', placeholder: '게임 이름 검색' });
-  const list = h('div');
-  const draw = () => {
-    list.textContent = '';
-    const f = search.value.trim().toLowerCase();
-    for (const n of names.filter((x) => !f || x.toLowerCase().includes(f)).slice(0, 60)) {
-      list.append(h('button', { class: 'pick', onclick: () => openTrainer(n) }, h('div', { class: 'name' }, n)));
-    }
-  };
-  search.oninput = draw;
-  body.append(search, list); draw();
+  body.append(navRow('다른 게임 찾기', names.length + '개 게임', () => openPage('트레이너 고르기', (b) => {
+    const search = h('input', { class: 'search', type: 'search', placeholder: '게임 이름 검색' });
+    const list = h('div');
+    const draw = () => {
+      list.textContent = '';
+      const f = search.value.trim().toLowerCase();
+      for (const n of names.filter((x) => !f || x.toLowerCase().includes(f)).slice(0, 80)) {
+        list.append(h('button', { class: 'pick' + (n === ui.trainer ? ' on' : ''), onclick: () => { ui.trainer = n; closePage(); } }, h('div', { class: 'name' }, n)));
+      }
+    };
+    search.oninput = draw; b.append(search, list); draw();
+  })));
+  body.append(h('button', { class: 'btn wide', onclick: () => { run('trainer deactivate', '치트를 모두 껐습니다'); ui.cheatCount = 0; render(); } }, '치트 모두 끄기'));
 }
-function openTrainer(name) {
-  openPage('치트 · ' + name, (body) => {
-    const items = tclList(tclOk('mobileui::trainer_items ' + q(name))).map(tclList);
-    if (!items.length) body.append(h('p', { class: 'note' }, '항목이 없습니다.'));
-    items.forEach(([n, on], i) => {
-      body.append(h('div', { class: 'row' }, n, toggle(on === '1' || on === 'true', () => {
-        run('trainer ' + q(name) + ' ' + (i + 1));
-      })));
-    });
-    body.append(h('p', { class: 'note' }, 'openMSX 내장 트레이너입니다. 켜면 바로 적용됩니다.'));
+function trainerItems(body, name) {
+  const items = tclList(tclOk('mobileui::trainer_items ' + q(name))).map(tclList);
+  ui.cheatCount = items.filter(([, on]) => isOn(on)).length;
+  items.forEach(([n, on], i) => {
+    body.append(h('div', { class: 'row' }, n, toggle(isOn(on), (v) => {
+      run('trainer ' + q(name) + ' ' + (i + 1));
+      ui.cheatCount += v ? 1 : -1;
+    })));
   });
 }
 
-// ---------- 콘솔 ----------
+// ---------- 고급: console + analysis ----------
+function renderAdvanced(body) {
+  body.append(chips([['console', '콘솔'], ['analysis', '분석']], ui.advSeg, (v) => { ui.advSeg = v; render(); }, 'segtop'));
+  if (ui.advSeg === 'analysis') renderAnalysis(body); else renderConsole(body);
+}
 function renderConsole(body) {
   const pre = h('pre', null, ui.consoleLog.join('\n') || 'openMSX Tcl 콘솔. 예: help, machine_info config_name');
   const inp = h('input', { placeholder: '명령', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false' });
@@ -498,66 +844,50 @@ function renderConsole(body) {
     pre.textContent = ui.consoleLog.join('\n'); pre.scrollTop = pre.scrollHeight; inp.value = '';
   } }, inp, h('button', { class: 'btn primary', type: 'submit', style: 'flex:none;padding:0 16px' }, '실행'));
   body.append(h('div', { class: 'console' }, pre, form),
-    h('p', { class: 'note' }, '고급 사용자용입니다. 디버거·VDP 뷰어 같은 개발 도구는 모바일 메뉴에서 뺐고, 필요한 명령은 여기서 직접 실행할 수 있습니다.'),
-    h('div', { class: 'label' }, '정보'),
     h('div', { class: 'row' }, '기종', h('span', { class: 'val' }, tclOk('machine_info config_name'))),
     h('div', { class: 'row' }, 'openMSX', h('span', { class: 'val' }, tclOk('openmsx_info version'))));
   setTimeout(() => { pre.scrollTop = pre.scrollHeight; }, 0);
 }
-
-// ---------- widgets ----------
-function toggle(on, onchange) {
-  const b = h('button', { class: 'switch' + (on ? ' on' : ''), role: 'switch', 'aria-checked': on ? 'true' : 'false' });
-  b.onclick = () => { on = !on; b.classList.toggle('on', on); b.setAttribute('aria-checked', on ? 'true' : 'false'); onchange(on); };
-  return b;
-}
-function switchRow(label, setting, value) {
-  const on = value === 'true' || value === 'on';
-  return h('div', { class: 'row' }, label, toggle(on, (v) => run('set ' + setting + ' ' + (v ? 'on' : 'off'))));
-}
-function slider(label, setting, value, min, max, step, unit) {
-  if (value === undefined) return null;
-  const v = Number(value);
-  const out = h('span', { class: 'val' }, fmt(v, step) + unit);
-  const r = h('input', { type: 'range', min, max, step, value: v, 'aria-label': label });
-  r.oninput = () => { out.textContent = fmt(Number(r.value), step) + unit; };
-  r.onchange = () => run('set ' + q(setting) + ' ' + r.value);
-  return h('div', { class: 'row' }, h('span', null, label), r, out);
-}
-function fmt(v, step) { return step < 1 ? v.toFixed(2) : String(Math.round(v)); }
-function chipsRow(label, setting, value, options) {
-  if (value === undefined) return null;
-  const seg = h('div', { class: 'seg' });
-  for (const [v, l] of options) {
-    seg.append(h('button', { class: 'btn' + (v === value ? ' on' : ''), onclick: () => { run('set ' + setting + ' ' + q(v)); render(); } }, l));
-  }
-  return h('div', { class: 'block' }, h('div', { class: 'blocklabel' }, label), seg);
+function renderAnalysis(body) {
+  const broken = isOn(tclOk('debug breaked', '0'));
+  body.append(h('div', { class: 'sub autoline' }, broken ? 'CPU 정지 @ ' + tclOk('format %04X [reg pc]') : 'CPU 실행 중'));
+  body.append(h('pre', { class: 'mono' }, tclOk('mobileui::analysis', '레지스터를 읽지 못했습니다')));
+  body.append(chips([['break', '⏸ 정지'], ['cont', '▶ 계속'], ['step', '스텝'], ['over', '넘기기'], ['back', '⏪ 뒤로']], '', (v) => {
+    const cmd = { break: 'debug break', cont: 'debug cont', step: 'step_in', over: 'step_over', back: 'step_back' }[v];
+    run(cmd); render();
+  }, 'wide'));
+  body.append(note('CPU가 멈춘 채 메뉴를 닫으면 자동으로 계속합니다. "뒤로"는 되감기 기록이 켜져 있어야 합니다.'));
 }
 
-// A deeper screen replaces the panel's content (back arrow returns), instead
-// of opening another window on top.
-function openPage(title, fill) { ui.page = { title, fill }; render(); }
-function closePage() { ui.page = null; render(); }
-
-$('closeBtn').onclick = closeMenu;
-$('scrim').onclick = closeMenu;
+// ---------- header ----------
+$('closeBtn').onclick = () => { if (isOn(tclOk('debug breaked', '0'))) tcl('debug cont'); closeMenu(); };
+$('scrim').onclick = $('closeBtn').onclick;
 $('backBtn').onclick = closePage;
+$('shotBtn').onclick = () => {
+  const r = run('screenshot -prefix ' + q(gameBase() + '_'));
+  if (r.ok) status('스크린샷 저장: ' + baseName(r.result));
+};
 
 // ---------- browser preview (no openMSX) ----------
 function mockBridge() {
-  const settings = { pause: 'false', fastforward: 'false', scale_algorithm: 'simple', scale_factor: 3, scanline: 0, blur: 0, glow: 0,
+  const settings = { pause: 'false', fastforward: 'false', scale_algorithm: 'simple', scanline: 0, blur: 0, glow: 0,
     noise: 0, brightness: 0, contrast: 0, gamma: 1.1, deinterlace: 'true', deflicker: 'false', horizontal_stretch: 272,
-    master_volume: 75, mute: 'false', speed: 100, fastforward_speed: 400, minframeskip: 0, maxframeskip: 3 };
+    master_volume: 75, mute: 'false', speed: 100, fastforward_speed: 400, minframeskip: 0, maxframeskip: 3,
+    fullspeedwhenloading: 'true', renshaturbo: 0, limitsprites: 'true', accuracy: 'pixel', resampler: 'blip', firmwareswitch: 'false' };
+  const now = Math.floor(Date.now() / 1000);
   const replies = {
     'guess_title': 'Nemesis 2', 'machine_info config_name': 'Panasonic_FS-A1GT', 'openmsx_info version': 'openMSX 21.0-dev',
-    'mobileui::media': '{carta /sdcard/roms/nemesis2.rom} {cartb {}} {diska {}} {cassetteplayer {}}',
-    'mobileui::states': '{quicksave 1765500000} {nemesis2_1 1765400000}',
-    'mobileui::chips': '{PSG 21} {SCC 21} {MSX-MUSIC 21}',
-    'mobileui::connectors': '{joyporta {Joystick Port} keyjoystick1 {{joystick1 {MSX joystick}} {keyjoystick1 {Key-joystick}} {mouse {MSX mouse}}}} {joyportb {Joystick Port} {} {{joystick2 {MSX joystick}} {mouse {MSX mouse}}}} {printerport {Printer Port} {} {{msx-printer {MSX printer}}}}',
+    'mobileui::media': '{carta /x/roms/nemesis2.rom} {cartb {}} {diska /x/share/software/disks/sorcerian-1.dsk} {diskb {}} {cassetteplayer /x/t/game.cas}',
+    'mobileui::states': `{nemesis2_quick ${now - 180}} {nemesis2_auto ${now - 20}} {nemesis2_1 ${now - 7200}} {aleste_1 ${now - 90000}}`,
+    'mobileui::chips': '{PSG 21 0} {SCC 21 0} {MSX-MUSIC 21 0}',
+    'mobileui::connectors': '{joyporta {Joystick Port} msxjoystick1 {{msxjoystick1 {MSX joystick}} {msxjoystick2 {MSX joystick}} {mouse {MSX mouse}} {touchpad {Touchpad}} {gunstick {Gun stick}} {paddle {MSX paddle}} {ninjatap {Ninja Tap}} {simple-dongle {Dongle}}}} {joyportb {Joystick Port} msxjoystick2 {{msxjoystick1 {MSX joystick}} {msxjoystick2 {MSX joystick}} {mouse {MSX mouse}}}} {printerport {Printer Port} {} {{msx-printer {MSX printer}}}}',
+    'mobileui::tape': '34 120', 'mobileui::freq': '60', 'monitor_type': 'normal',
+    'reverse status': 'status enabled begin 0 end 95.5 current 95.5 snapshots {} last_event 0',
     'list_extensions': 'fmpac',
-    'openmsx_info extensions': 'fmpac scc scc+ ide gfx9000 moonsound Panasonic_FS-A1GT_Floppy msxdos2 megaflashromscc',
+    'openmsx_info extensions': 'fmpac scc scc+ ide gfx9000 moonsound msxdos2 megaflashromscc',
     'mobileui::trainers': '{Nemesis 2} {Nemesis 3} Aleste',
     'mobileui::trainer_items {Nemesis 2}': '{{lives} 1} {{power up} 0} {{invincible} 0}',
+    'mobileui::analysis': 'AF=0044 BC=0000 DE=1234 HL=C000\nIX=0000 IY=0000 PC=4010 SP=F380\n4010 ld a,(hl)\n4011 inc hl',
   };
   return {
     cmd(c) {
@@ -566,16 +896,21 @@ function mockBridge() {
       m = /^set (\S+)$/.exec(c);
       if (m) return JSON.stringify({ ok: true, result: String(settings[m[1]]) });
       if (c.startsWith('mobileui::settings')) {
-        const names = c.slice(c.indexOf('{') + 1, -1).split(' ');
+        const names = c.slice(c.indexOf('{') + 1, -1).split(' ').filter((n) => n in settings);
         return JSON.stringify({ ok: true, result: names.map((n) => n + ' ' + settings[n]).join(' ') });
       }
       if (c in replies) return JSON.stringify({ ok: true, result: replies[c] });
       return JSON.stringify({ ok: true, result: '' });
     },
-    close() { toast('(미리보기) 메뉴 닫기'); },
-    quit() { toast('(미리보기) 종료'); },
-    launchInfo() { return JSON.stringify({ machine: 'Panasonic_FS-A1GT', cart: '/sdcard/roms/nemesis2.rom' }); },
-    listMedia() { return JSON.stringify([{ name: 'nemesis2.rom', path: '/r/nemesis2.rom', kind: 'ROM' }, { name: 'aleste.dsk', path: '/r/aleste.dsk', kind: 'DSK' }]); },
+    close() { status('(미리보기) 메뉴 닫기'); },
+    quit() { status('(미리보기) 종료'); },
+    launchInfo() { return JSON.stringify({ machine: 'Panasonic_FS-A1GT', cart: 'share/software/roms/nemesis2.rom' }); },
+    listMedia() { return JSON.stringify([
+      { name: 'nemesis2.rom', path: '/x/roms/nemesis2.rom', kind: 'ROM' },
+      { name: 'sorcerian-1.dsk', path: '/x/share/software/disks/sorcerian-1.dsk', kind: 'DSK' },
+      { name: 'sorcerian-2.dsk', path: '/x/share/software/disks/sorcerian-2.dsk', kind: 'DSK' },
+      { name: 'sorcerian-3.dsk', path: '/x/share/software/disks/sorcerian-3.dsk', kind: 'DSK' },
+      { name: 'aleste.dsk', path: '/x/aleste.dsk', kind: 'DSK' }]); },
   };
 }
 if (!window.MSX) { document.body.style.background = '#2b3a55'; window.onMenuOpen(); }
