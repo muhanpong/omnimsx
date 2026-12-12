@@ -91,6 +91,16 @@ jobs:
           key: openmsx-3rdparty-${{ hashFiles('openMSX/build/3rdparty_libraries.py', 'openMSX/build/packages.py') }}
           restore-keys: openmsx-3rdparty-
 
+      # zlib.net answers CI runners with an HTML page; zlib publishes the
+      # same tarball (checked by openMSX's checksum) as a GitHub release asset.
+      - name: Fetch zlib from GitHub
+        if: steps.cache-openmsx.outputs.cache-hit != 'true'
+        run: |
+          v=$(python3 -c "import sys; sys.path.insert(0, 'openMSX/build'); import packages; print(packages.ZLib.version)")
+          f=openMSX/derived/3rdparty/download/zlib-$v.tar.gz
+          mkdir -p "$(dirname "$f")"
+          [ -s "$f" ] || curl -fsSL -o "$f" "https://github.com/madler/zlib/releases/download/v$v/zlib-$v.tar.gz"
+
       - name: Build openMSX for Android
         if: steps.cache-openmsx.outputs.cache-hit != 'true'
         run: scripts/build-openmsx-android.sh "$GITHUB_WORKSPACE/openMSX" 2>&1 | tee "$RUNNER_TEMP/logs/openmsx.log"
