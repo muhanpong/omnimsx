@@ -1,0 +1,10 @@
+node_modules/
+src-tauri/target/
+src-tauri/gen/android/app/build/
+src-tauri/gen/android/.gradle/
+src-tauri/gen/android/buildSrc/build/
+android-sdlonly/
+
+# Built from the openMSX fork (see docs/BUILD-android.md), not committed:
+src-tauri/gen/android/openmsx-libs/**/*.so
+src-tauri/gen/android/app/src/main/assets/share.zip
