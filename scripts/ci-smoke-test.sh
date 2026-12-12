@@ -46,8 +46,11 @@ if grep -qE 'FATAL EXCEPTION|SIGSEGV|SIGABRT|UnsatisfiedLinkError' "$OUT/logcat.
 fi
 grep -iE 'openMSX' "$OUT/logcat.txt" | tail -40
 if [ -n "${game_dead:-}" ]; then
-  grep -E ' (openMSX|SDL|SDLActivity|libc|DEBUG|AndroidRuntime|ActivityManager|ActivityTaskManager|linker|nativeloader)\b' "$OUT/logcat.txt" \
-    | grep -vE 'Displayed|startActivity' | tail -12 | cut -c1-300 | while IFS= read -r l; do note "$l" warning; done
+  # Only what concerns the game process: its own lines, its start, its death.
+  gpids=$(grep -oE 'Start proc ([0-9]+):'"$PKG"':game' "$OUT/logcat.txt" | grep -oE '[0-9]+' | tr '\n' '|')
+  grep -E "${gpids:+ (${gpids%|}) +[0-9]+ [VDIWEF] |}(Fatal signal|Abort message|#0[0-5] pc|has died|died:|Process $PKG:game)" "$OUT/logcat.txt" \
+    | grep -vE 'nativeloader|Access denied' | grep -E ' [IWEF] |Fatal|Abort|#0|died' | tail -9 | cut -c1-300 \
+    | while IFS= read -r l; do note "$l" warning; done
 fi
 
 exit $fail
