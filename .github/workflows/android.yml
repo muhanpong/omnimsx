@@ -129,10 +129,13 @@ jobs:
       - name: Report failure
         if: failure()
         run: |
-          for f in $(ls -t "$RUNNER_TEMP"/logs/*.log 2>/dev/null | head -1); do
-            msg=$({ grep -iE 'error|fail|denied|not found' "$f" | tail -15; echo '--- last lines:'; grep -v '^\s*$' "$f" | tail -25; } | cut -c1-300 | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g')
-            echo "::error title=$(basename "$f")::$msg"
-          done
+          f=$(ls -t "$RUNNER_TEMP"/logs/*.log 2>/dev/null | head -1)
+          [ -n "$f" ] || exit 0
+          esc() { cut -c1-400 | sed 's/%/%25/g'; }
+          # One annotation per line (10 errors + 10 warnings per step), errors first.
+          grep -E 'error:|Error [0-9]|\*\*\*|No such file|not found|CMake Error|FAILED|Could not|Exception' "$f" \
+            | grep -vE '^\S*(clang|gcc|g\+\+|ar) ' | head -10 | esc | while IFS= read -r l; do echo "::error title=$(basename "$f")::$l"; done
+          grep -v '^\s*$' "$f" | tail -10 | esc | while IFS= read -r l; do echo "::warning title=tail $(basename "$f")::$l"; done
 
       - name: Name artifact
         id: names
