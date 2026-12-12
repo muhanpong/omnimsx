@@ -1380,3 +1380,12 @@ function mockBridge() {
 if (bridge.setAutoSave) bridge.setAutoSave(pref('autosave', 'on') === 'on');
 if (bridge.setPauseOnMenu && pref('pauseOnMenu', 'on') === 'off') bridge.setPauseOnMenu(false);
 if (!window.MSX) { document.body.style.background = '#2b3a55'; window.onMenuOpen(); }
+
+// Design v1: a switch row is one touch target. A tap anywhere on the row
+// (not on another control in it) flips its switch.
+document.addEventListener('click', (e) => {
+  const row = e.target.closest && e.target.closest('.row');
+  if (!row || e.target.closest('button, input, a, select, textarea, .switch')) return;
+  const sws = row.querySelectorAll('.switch');
+  if (sws.length === 1 && !sws[0].disabled) sws[0].click();
+});

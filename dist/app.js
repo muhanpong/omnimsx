@@ -381,3 +381,12 @@ for (const p of document.querySelectorAll('p.hint[data-info]')) {
   if (sw) { host.insertBefore(b, sw); sw.style.marginLeft = '8px'; } else host.append(b);
 }
 renderChips(); renderResume(); renderBoot(); refresh();
+
+// Design v1: a switch row is one touch target. A tap anywhere on the row
+// (not on another control in it) flips its switch.
+document.addEventListener('click', (e) => {
+  const row = e.target.closest && e.target.closest('.row');
+  if (!row || e.target.closest('button, input, a, select, textarea, .switch')) return;
+  const sws = row.querySelectorAll('.switch');
+  if (sws.length === 1 && !sws[0].disabled) sws[0].click();
+});

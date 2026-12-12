@@ -1,0 +1,20 @@
+/* OmniMSX design tokens (design v1, visual system A).
+   One source for the launcher (dist/style.css) and the in-game menu
+   (assets/ingame/ingame.css). Edit dist/tokens.css and run
+   scripts/sync-tokens.sh; the in-game copy must stay identical. */
+:root {
+  --bg:#101217; --surface-1:#171A21; --surface-2:#1F232C; --surface-press:#262A35;
+  --line:#2A2E3A; --line-strong:#3A3F4D;
+  --fg:#E8EAF0; --fg-2:#C4C8D4; --mute:#9AA0AE;
+  --accent:#F2A93B; --on-accent:#101217; --accent-tint:#2A2416; --accent-line:#F2A93B66;
+  --danger:#E5604D; --danger-tint:#3A1E1B; --danger-fg:#F4C3BB; --danger-line:#5A2E29;
+  --ok:#8FD18A; --ok-tint:#1F2A1F; --warn-tint:#2B2418; --warn-fg:#F1D9A8; --warn-line:#5C4A1C;
+  --media-rom:#7A3B8F; --media-dsk:#1F6F78; --media-cas:#8A5A1F; --media-sys:#2F4A9A;
+  --media-joy:#3C6E3C; --media-sav:#2F5D8A; --code-bg:#0A0B0F;
+  --t-cap:12px; --t-small:14px; --t-body:16px; --t-title:20px; --t-display:28px;
+  --r-ctl:10px; --r-card:14px; --r-pill:999px;
+  --s1:4px; --s2:8px; --s3:12px; --s4:16px; --s5:20px; --s6:24px;
+  --hit:48px;
+  /* older names still used in markup */
+  --card:var(--surface-1);
+}
