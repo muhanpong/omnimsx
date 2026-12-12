@@ -615,6 +615,19 @@ public class OpenMSXActivity extends SDLActivity {
         /** Mapper chosen for this game's cartridge, "" = openMSX guesses. */
         @JavascriptInterface
         public String romType() { return readRomType(); }
+        /** This game's remembered menu settings (JSON), see gameMemoryFile. */
+        @JavascriptInterface
+        public String gameMemory() { return readGameMemory().toString(); }
+        @JavascriptInterface
+        public void setGameMemory(String json) {
+            File f = gameMemoryFile(OpenMSXActivity.this, gameBase());
+            try {
+                org.json.JSONObject o = new org.json.JSONObject(json);
+                if (o.length() == 0) { f.delete(); return; }
+                f.getParentFile().mkdirs();
+                java.nio.file.Files.write(f.toPath(), o.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            } catch (Exception e) { Log.w(TAG, "game memory", e); }
+        }
         @JavascriptInterface
         public void setRomType(String t) {
             File f = romTypeFile();
@@ -771,6 +784,19 @@ public class OpenMSXActivity extends SDLActivity {
      * Same rule as gameBase() in assets/ingame/ingame.js.
      */
     private File romTypeFile() { return new File(getFilesDir(), "ui/romtype/" + gameBase()); }
+
+    // ---------- settings changed in the game menu, remembered per game ----------
+    // filesDir/ui/game/<game>.json: {"settings": {name: value}, "exts": [..]},
+    // written by the menu when it closes (ingame.js rememberChanges), applied
+    // on the next start after the library's commands, so it wins over them.
+    static File gameMemoryFile(android.content.Context c, String base) { return new File(c.getFilesDir(), "ui/game/" + base + ".json"); }
+    private org.json.JSONObject readGameMemory() {
+        try {
+            File f = gameMemoryFile(this, gameBase());
+            if (!f.exists()) return new org.json.JSONObject();
+            return new org.json.JSONObject(new String(java.nio.file.Files.readAllBytes(f.toPath()), java.nio.charset.StandardCharsets.UTF_8));
+        } catch (Exception e) { return new org.json.JSONObject(); }
+    }
     private String readRomType() {
         try {
             File f = romTypeFile();
@@ -911,6 +937,12 @@ public class OpenMSXActivity extends SDLActivity {
         // before -diska. Names are checked against share/extensions so a
         // stale profile can't stop openMSX from starting.
         String[] exts = getIntent().getStringArrayExtra("exts");
+        org.json.JSONObject mem = readGameMemory();
+        org.json.JSONArray memExts = mem.optJSONArray("exts");
+        if (memExts != null) { // the extensions last used in the game menu
+            exts = new String[memExts.length()];
+            for (int n = 0; n < exts.length; n++) exts[n] = memExts.optString(n);
+        }
         if (exts != null) for (String e : exts) {
             if (e == null || !e.matches("[A-Za-z0-9_+.-]+")) continue;
             if (!new File(getFilesDir(), "share/extensions/" + e + ".xml").exists()) continue;
@@ -934,6 +966,13 @@ public class OpenMSXActivity extends SDLActivity {
         }
         String[] commands = getIntent().getStringArrayExtra("commands");
         if (commands != null) for (String c : commands) { args.add("-command"); args.add(c); }
+        org.json.JSONObject memSet = mem.optJSONObject("settings");
+        if (memSet != null) for (java.util.Iterator<String> it = memSet.keys(); it.hasNext(); ) {
+            String k = it.next();
+            String v = memSet.optString(k).replace("{", "").replace("}", "").replace("\\", "");
+            if (!k.matches("[A-Za-z0-9_]{1,60}")) continue;
+            args.add("-command"); args.add("catch {set " + k + " {" + v + "}}");
+        }
         return args.toArray(new String[0]);
     }
 

@@ -154,6 +154,16 @@ const Pages = (() => {
           h('div', { class: 'sub' }, entry.disks && entry.disks.length > 1 ? entry.disks.map((d) => d.name).join(', ') : entry.name),
           h('div', { class: 'sub' }, machineLabel(p.machine || def) + (p.machine ? '' : ' (기본 기종)')))));
 
+      // Settings changed in the game menu are remembered per game (ingame.js
+      // rememberChanges) and win over the ones here; say so, and offer to forget.
+      const memBox = h('div');
+      body.append(memBox);
+      if (invoke) invoke('game_memory', { name: entry.path }).then((m) => {
+        if (!m || !m.count) return;
+        memBox.append(h('div', { class: 'row' }, h('div', { class: 'grow' }, '게임 중 바꾼 설정 ' + m.count + '개 기억됨',
+          h('div', { class: 'sub' }, '화면·소리·확장. 아래 설정보다 우선합니다')),
+          h('button', { class: 'ghost', onclick: async () => { await invoke('game_memory', { name: entry.path, clear: true }); memBox.textContent = ''; } }, '지우기')));
+      }).catch(() => {});
       body.append(label('기종'));
       const opts = [['', '기본 (' + machineLabel(def) + ')']];
       for (const id of recent()) if (id !== def && opts.length < 4) opts.push([id, machineLabel(id)]);

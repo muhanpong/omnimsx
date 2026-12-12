@@ -225,6 +225,35 @@ function closeMenu() { ui.stack = []; bridge.close(); }
 // Back to the library; onPause saves <game>_auto first, so 이어하기 continues.
 function goHome() { if (bridge.home) bridge.home(); else bridge.quit(); }
 
+// ---------- 게임별 기억: settings changed in the menu stick to this game ----------
+// The menu notes the screen, sound and extension settings when it opens and,
+// when it closes, stores what changed in the game's memory (OpenMSXActivity
+// applies it on the next start, after the library's commands). Arthur's
+// choice: remember automatically; 게임 탭 › 이 게임에 기억한 설정 forgets.
+const MEM_KEYS = ['scale_algorithm', 'scanline', 'blur', 'glow', 'gamma', 'brightness', 'contrast', 'noise',
+  'horizontal_stretch', 'deinterlace', 'deflicker', 'limitsprites', 'videosource', 'master_volume', 'mute', 'resampler'];
+function memSnapshot() {
+  const keys = MEM_KEYS.slice();
+  for (const c of tclList(tclOk('mobileui::chips'))) { const d = tclList(c)[0]; if (d) keys.push(d + '_volume', d + '_balance'); }
+  const settings = settingsMap(keys);
+  const exts = tclList(tclOk('list_extensions')).map((e) => e.split(' ')[0]).sort();
+  return { settings, exts };
+}
+function readMemory() { try { return JSON.parse(bridge.gameMemory ? bridge.gameMemory() : '{}') || {}; } catch (e) { return {}; } }
+function memoryCount(m) { return Object.keys(m.settings || {}).length + (m.exts ? 1 : 0); }
+function rememberChanges() {
+  if (!bridge.setGameMemory || !ui.memBase) return;
+  const now = memSnapshot(), base = ui.memBase;
+  const mem = readMemory(); mem.settings = mem.settings || {};
+  let changed = false;
+  for (const [k, v] of Object.entries(now.settings)) {
+    if (base.settings[k] !== undefined && base.settings[k] !== v) { mem.settings[k] = v; changed = true; }
+  }
+  if (now.exts.join(' ') !== base.exts.join(' ')) { mem.exts = now.exts; changed = true; }
+  if (changed) bridge.setGameMemory(JSON.stringify(mem));
+  ui.memBase = now;
+}
+
 // Called by OpenMSXActivity when the menu opens/closes.
 window.onMenuOpen = () => {
   if (!ui.helpers) ui.helpers = tcl(HELPERS).ok;
@@ -237,6 +266,7 @@ window.onMenuOpen = () => {
     const st = tclDict(tclOk('reverse status'));
     if (st.status === 'disabled') tcl('reverse start');
   }
+  try { ui.memBase = memSnapshot(); } catch (e) { ui.memBase = null; }
   ui.title = tclOk('guess_title', '') || baseName(launch.cart || launch.disk || '') || 'OmniMSX';
   ui.subtitle = tclOk('machine_info config_name', launch.machine || '') + (paused ? ' · 일시정지됨' : ' · 게임 진행 중');
   // Reopen: keep the last tab, start from its first screen.
@@ -246,6 +276,7 @@ window.onMenuOpen = () => {
   perfNotice();
 };
 window.onMenuClose = () => {
+  try { rememberChanges(); } catch (e) { /* keep closing */ }
   ui.stack = []; ui.armed = null;
   if (!bridge.setPauseOnMenu && pauseOnMenu() && !ui.wasPaused) tcl('set pause off');
 };
@@ -661,6 +692,13 @@ function renderGame(body) {
       toggle(isOn(s.firmwareswitch), (v) => run('set firmwareswitch ' + (v ? 'on' : 'off')))));
   }
 
+  if (bridge.gameMemory) {
+    const n = memoryCount(readMemory());
+    body.append(label('이 게임에 기억'),
+      h('div', { class: 'row' }, h('div', { class: 'grow' }, n ? '기억한 설정 ' + n + '개' : '기억한 설정 없음',
+        h('div', { class: 'sub' }, '화면·소리·확장을 메뉴에서 바꾸면 이 게임에 저장돼 다음에도 그대로 시작합니다')),
+        n ? confirmBtn('mem:clear', '지우기', '한 번 더', () => { bridge.setGameMemory('{}'); ui.memBase = memSnapshot(); status('다음 시작부터 기본 설정을 씁니다'); render(); }, 'btn small') : ''));
+  }
   body.append(label('메뉴'),
     h('div', { class: 'row' }, '메뉴를 열면 일시정지', toggle(pauseOnMenu(), (on) => { setPref('pauseOnMenu', on ? 'on' : 'off'); if (bridge.setPauseOnMenu) bridge.setPauseOnMenu(on); })),
     h('div', { class: 'row' }, h('div', { class: 'grow' }, '자동 저장', h('div', { class: 'sub' }, '메뉴를 열 때와 앱을 벗어날 때 저장합니다')),

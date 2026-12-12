@@ -38,6 +38,12 @@ class SystemBarsArgs {
 }
 
 @InvokeArg
+class GameMemoryArgs {
+    var name: String? = null
+    var clear: Boolean? = null
+}
+
+@InvokeArg
 class OutsideArgs {
     var path: String? = null
     var action: String? = null
@@ -448,6 +454,17 @@ class OpenMSXPlugin(private val activity: Activity) : Plugin(activity) {
             Received.repoint(activity, id, uri)
             invoke.resolve(JSObject().put("done", true))
         }
+    }
+
+    /** Settings remembered from the game menu for one game: {count, settings, exts}; clear = forget them. */
+    @Command
+    fun gameMemory(invoke: Invoke) {
+        val args = invoke.parseArgs(GameMemoryArgs::class.java)
+        val f = OpenMSXActivity.gameMemoryFile(activity, OpenMSXActivity.baseOf(args.name ?: ""))
+        if (args.clear == true) f.delete()
+        val o = try { if (f.exists()) JSObject(f.readText()) else JSObject() } catch (e: Exception) { JSObject() }
+        val n = (o.optJSONObject("settings")?.length() ?: 0) + (if (o.has("exts")) 1 else 0)
+        invoke.resolve(JSObject().put("count", n).put("memory", o))
     }
 
     /** Pick system ROM files (zip too) and copy them into share/systemroms. */

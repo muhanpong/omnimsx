@@ -401,6 +401,23 @@ async fn received_files(app: tauri::AppHandle, mode: Option<String>, keep: Optio
     }
 }
 
+/// Settings the game menu remembered for one game (name = its file); clear forgets them.
+#[tauri::command]
+async fn game_memory(app: tauri::AppHandle, name: String, clear: Option<bool>) -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "android")]
+    {
+        native(&app)
+            .0
+            .run_mobile_plugin("gameMemory", serde_json::json!({ "name": name, "clear": clear }))
+            .map_err(|e| e.to_string())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (&app, &name, &clear);
+        Ok(serde_json::json!({ "count": 0, "memory": {} }))
+    }
+}
+
 /// App version (tauri.conf.json), git short sha and build date (build.rs).
 #[tauri::command]
 fn build_info(app: tauri::AppHandle) -> serde_json::Value {
@@ -521,6 +538,7 @@ pub fn run() {
             open_file,
             orientation,
             build_info,
+            game_memory,
             received_files,
             outside_file,
             system_bars,
