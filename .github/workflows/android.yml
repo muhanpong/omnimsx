@@ -181,6 +181,8 @@ jobs:
           apk=$(find src-tauri/gen/android/app/build/outputs/apk -name '*.apk' | head -1)
           echo "Built $apk"
           ls -l "$apk"
+          # What the game screen needs, as a notice on the PR checks.
+          echo "::notice title=APK contents::$(unzip -l "$apk" | grep -E 'share\.zip|\.so$' | awk '{print $4"="$1}' | tr '\n' ' ')"
           mkdir -p out
           # On a PR, name it after the branch head, not GitHub's merge commit.
           sha=${HEAD_SHA::7}

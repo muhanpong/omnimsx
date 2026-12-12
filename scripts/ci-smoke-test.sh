@@ -55,6 +55,8 @@ if [ -n "${game_dead:-}" ]; then
     { echo '### Game process log'; echo '```'; tail -150 "$OUT/game.txt" | cut -c1-250; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
   fi
   # openMSX's own output (NativeLog) says why it stopped; else the start.
+  grep -E ' openMSX *: ' "$OUT/game.txt" | grep -iE 'could not|error|exception' | head -3 | cut -c1-300 \
+    | while IFS= read -r l; do note "$l" error; done
   # (The emulator's GL driver prints s_gl... lines there too; skip those.)
   { grep ' openMSX-out' "$OUT/game.txt" | grep -v 's_gl' || head -9 "$OUT/game.txt"; } | tail -9 | cut -c1-300 | while IFS= read -r l; do note "$l" notice; done
   tail -9 "$OUT/game.txt" | cut -c1-300 | while IFS= read -r l; do note "$l" warning; done
