@@ -544,9 +544,17 @@ const Pages = (() => {
       }
     });
   }
+  // "0.19.4 (abc1234, 2026-12-12)": version from tauri.conf.json, build stamp from build.rs.
+  async function versionText() {
+    try {
+      const b = await invoke('build_info');
+      return b.version + ' (' + b.sha + ', ' + b.date + ')';
+    } catch (e) {
+      try { return await window.__TAURI__.app.getVersion(); } catch (e2) { return '?'; }
+    }
+  }
   async function diagnostics() {
-    let ver = '';
-    try { ver = await window.__TAURI__.app.getVersion(); } catch (e) { ver = '?'; }
+    const ver = await versionText();
     await Promise.all([ready, loadRoms()]);
     let d = {};
     if (invoke) { try { d = await invoke('diagnostics'); } catch (e) { d = {}; } }
@@ -644,6 +652,9 @@ const Pages = (() => {
           if (act) body.append(h('div', { class: 'seg' }, h('button', { onclick: act[1] }, act[0])));
         }
       });
+      const verSub = h('span', { class: 'sub' }, '…');
+      body.append(label('버전'), h('div', { class: 'row' }, 'OmniMSX', verSub));
+      versionText().then((t) => { verSub.textContent = t; });
       body.append(label('진단 정보'));
       const pre = h('pre', { class: 'diag' }, '읽는 중…');
       const copy = h('button', { class: 'ghost wide', onclick: async () => {
