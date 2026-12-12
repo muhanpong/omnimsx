@@ -886,6 +886,14 @@ function renderVideo(body) {
     body.append(block('화면 방향', chips(ORIENT, o, (v) => { bridge.setOrientation(v); status(v === 'auto' ? '휴대폰 방향을 따라 돌아갑니다' : (v === 'portrait' ? '세로' : '가로') + '로 고정했습니다'); render(); }),
       note('게임 화면 오른쪽 위 ⟳ 회전 버튼으로도 바꿉니다. 세로에서는 아래에 조이패드와 키보드가 나옵니다.')));
   }
+  if (bridge.systemBars) {
+    const sb = JSON.parse(bridge.systemBars());
+    body.append(block('상태 표시줄 · 내비게이션 바',
+      h('div', { class: 'row' }, h('div', { class: 'grow' }, '숨기기', h('div', { class: 'sub' }, '가장자리에서 쓸어 넘기면 잠깐 나타납니다')),
+        toggle(sb.hide, (v) => { bridge.setSystemBars(v, sb.cutout); status(v ? '바를 숨겼습니다' : '바를 보입니다'); render(); })),
+      h('div', { class: 'row' }, h('div', { class: 'grow' }, '노치 영역까지 쓰기', h('div', { class: 'sub' }, '끄면 게임 화면과 버튼이 노치를 피합니다')),
+        toggle(sb.cutout, (v) => { bridge.setSystemBars(sb.hide, v); render(); }))));
+  }
   const preset = VIDEO_PRESETS.find(([, p]) => Object.entries(p).every(([k, v]) => Number(s[k]) === v || String(s[k]) === String(v)));
   body.append(block('스타일', chips(VIDEO_PRESETS.map(([l]) => [l, l]), preset ? preset[0] : '', (l) => {
     for (const [k, v] of Object.entries(VIDEO_PRESETS.find((p) => p[0] === l)[1])) tcl('set ' + k + ' ' + v);
@@ -1294,6 +1302,8 @@ function mockBridge() {
     setControls(v) { localStorage.setItem('mockControls', v); },
     home() { status('(미리보기) 라이브러리로'); },
     romType() { return localStorage.getItem('mockRomType') || ''; },
+    systemBars() { return localStorage.getItem('mockBars') || '{"hide":true,"cutout":false,"launcher":false}'; },
+    setSystemBars(h, c) { localStorage.setItem('mockBars', JSON.stringify({ hide: h, cutout: c, launcher: false })); },
     setRomType(v) { localStorage.setItem('mockRomType', v); },
     listMedia() { return JSON.stringify([
       { name: 'nemesis2.rom', path: '/x/roms/nemesis2.rom', kind: 'ROM' },

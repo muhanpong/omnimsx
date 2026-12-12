@@ -21,6 +21,13 @@ class PerfArgs {
 }
 
 @InvokeArg
+class SystemBarsArgs {
+    var hide: Boolean? = null
+    var cutout: Boolean? = null
+    var launcher: Boolean? = null
+}
+
+@InvokeArg
 class OrientationArgs {
     var mode: String? = null
 }
@@ -258,6 +265,23 @@ class OpenMSXPlugin(private val activity: Activity) : Plugin(activity) {
         }
         val cur = if (f.exists()) f.readText().trim() else "auto"
         invoke.resolve(JSObject().put("mode", cur))
+    }
+
+    /**
+     * Android status/navigation bars (filesDir/ui/sysbars, shared with the
+     * game process): hide on the game screen, use the notch, hide here too.
+     * Null fields are left as they are; returns the current values.
+     */
+    @Command
+    fun systemBars(invoke: Invoke) {
+        val args = invoke.parseArgs(SystemBarsArgs::class.java)
+        val s = SystemBars.read(activity)
+        args.hide?.let { s.hide = it }
+        args.cutout?.let { s.cutout = it }
+        args.launcher?.let { s.launcher = it }
+        if (args.hide != null || args.cutout != null || args.launcher != null) s.write(activity)
+        activity.runOnUiThread { SystemBars.apply(activity, s.launcher) }
+        invoke.resolve(JSObject().put("hide", s.hide).put("cutout", s.cutout).put("launcher", s.launcher))
     }
 
     /** Pick system ROM files (zip too) and copy them into share/systemroms. */

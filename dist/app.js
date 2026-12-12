@@ -231,6 +231,7 @@ async function importBios(cmd) {
 
 function renderPrefs() {
   renderOrientation();
+  renderBars();
   const box = $('videoPreset'); box.textContent = '';
   for (const [id, label] of VIDEO_PRESETS) {
     const b = document.createElement('button');
@@ -284,6 +285,22 @@ $('openFileBtn').onclick = openFile;
 
 // 화면 방향 (game screen): 자동 / 가로 / 세로, shared with the in-game menu.
 const ORIENT = [['auto', '자동'], ['landscape', '가로'], ['portrait', '세로']];
+// Android bars (OpenMSXPlugin.systemBars, shared with the game screen).
+const BAR_SWITCHES = [['barsHide', 'hide', true], ['barsCutout', 'cutout', false], ['barsLauncher', 'launcher', false]];
+async function renderBars(change) {
+  let cur = { hide: true, cutout: false, launcher: false };
+  if (invoke) { try { cur = await invoke('system_bars', Object.assign({ hide: null, cutout: null, launcher: null }, change || {})); } catch (e) { /* keep defaults */ } }
+  else { // preview outside the app
+    Object.assign(cur, JSON.parse(localStorage.getItem('mockBars') || '{}'), change || {});
+    localStorage.setItem('mockBars', JSON.stringify(cur));
+  }
+  for (const [id, key] of BAR_SWITCHES) {
+    $(id).classList.toggle('on', !!cur[key]);
+    $(id).setAttribute('aria-checked', cur[key] ? 'true' : 'false');
+    $(id).onclick = () => renderBars({ [key]: !cur[key] });
+  }
+}
+
 async function renderOrientation() {
   const box = $('orientation'); box.textContent = '';
   let cur = 'auto';

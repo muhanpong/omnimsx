@@ -265,6 +265,28 @@ async fn open_file(app: tauri::AppHandle) -> Result<ImportResult, String> {
     }
 }
 
+/// Android status/navigation bars; None fields read the stored values.
+#[tauri::command]
+async fn system_bars(
+    app: tauri::AppHandle,
+    hide: Option<bool>,
+    cutout: Option<bool>,
+    launcher: Option<bool>,
+) -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "android")]
+    {
+        native(&app)
+            .0
+            .run_mobile_plugin("systemBars", serde_json::json!({ "hide": hide, "cutout": cutout, "launcher": launcher }))
+            .map_err(|e| e.to_string())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = &app;
+        Ok(serde_json::json!({ "hide": hide.unwrap_or(true), "cutout": cutout.unwrap_or(false), "launcher": launcher.unwrap_or(false) }))
+    }
+}
+
 /// Game screen rotation (auto | landscape | portrait); None reads it.
 #[tauri::command]
 async fn orientation(app: tauri::AppHandle, mode: Option<String>) -> Result<serde_json::Value, String> {
@@ -373,7 +395,8 @@ pub fn run() {
             import_bios_files,
             import_bios_folder,
             open_file,
-            orientation
+            orientation,
+            system_bars
         ])
         .run(tauri::generate_context!())
         .expect("error while building tauri application");

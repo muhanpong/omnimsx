@@ -8,6 +8,7 @@ import android.os.Bundle;
 import android.system.ErrnoException;
 import android.view.Gravity;
 import android.view.View;
+import android.view.WindowInsets;
 import android.view.ViewGroup;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebSettings;
@@ -102,9 +103,15 @@ public class OpenMSXActivity extends SDLActivity {
             holdMenu.attach(menuButton, this::menuHoldItems, this::toggleMenu);
             holdMenu.attach(rotateButton, this::rotateHoldItems, this::rotate);
             mLayout.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
-                if (controls != null) v.post(() -> controls.layout(r - l, b - t, false));
+                int w = r - l - v.getPaddingLeft() - v.getPaddingRight(), h = b - t - v.getPaddingTop() - v.getPaddingBottom();
+                if (controls != null) v.post(() -> controls.layout(w, h, false));
             });
+            // Keep the picture, buttons and menu clear of the notch (unless the
+            // player lets the picture use it) and of any bars that are shown.
+            mLayout.setOnApplyWindowInsetsListener((v, in) -> { padForInsets(v, in); return in; });
         }
+        bars = SystemBars.read(this);
+        SystemBars.apply(this, bars.hide);
         applyOrientation();
         perf = new PerfMonitor(this, control, gameBase(), this::setMenuDot);
         perf.start();
@@ -347,6 +354,12 @@ public class OpenMSXActivity extends SDLActivity {
         @JavascriptInterface
         public String gameBase() { return OpenMSXActivity.this.gameBase(); }
 
+        /** Status/navigation bars: {"hide":..,"cutout":..,"launcher":..}. */
+        @JavascriptInterface
+        public String systemBars() { return bars.json(); }
+        @JavascriptInterface
+        public void setSystemBars(boolean hide, boolean cutout) { runOnUiThread(() -> OpenMSXActivity.this.setSystemBars(hide, cutout)); }
+
         /** Mapper chosen for this game's cartridge, "" = openMSX guesses. */
         @JavascriptInterface
         public String romType() { return readRomType(); }
@@ -496,6 +509,52 @@ public class OpenMSXActivity extends SDLActivity {
                 .replaceAll("[^A-Za-z0-9\uAC00-\uD7A3_-]+", "_");
         if (f.length() > 40) f = f.substring(0, 40);
         return f.isEmpty() ? "msx" : f;
+    }
+
+    // ---------- status / navigation bars ----------
+    private SystemBars bars = new SystemBars();
+
+    @SuppressWarnings("deprecation")
+    private void padForInsets(View v, WindowInsets in) {
+        int l = 0, t = 0, r = 0, b = 0;
+        if (Build.VERSION.SDK_INT >= 30) {
+            android.graphics.Insets sb = in.getInsets(WindowInsets.Type.systemBars());
+            android.graphics.Insets cut = bars.cutout ? android.graphics.Insets.NONE : in.getInsets(WindowInsets.Type.displayCutout());
+            l = Math.max(sb.left, cut.left); t = Math.max(sb.top, cut.top); r = Math.max(sb.right, cut.right); b = Math.max(sb.bottom, cut.bottom);
+        } else if (Build.VERSION.SDK_INT >= 28) {
+            l = in.getSystemWindowInsetLeft(); t = in.getSystemWindowInsetTop(); r = in.getSystemWindowInsetRight(); b = in.getSystemWindowInsetBottom();
+            android.view.DisplayCutout dc = in.getDisplayCutout();
+            if (dc != null && !bars.cutout) {
+                l = Math.max(l, dc.getSafeInsetLeft()); t = Math.max(t, dc.getSafeInsetTop());
+                r = Math.max(r, dc.getSafeInsetRight()); b = Math.max(b, dc.getSafeInsetBottom());
+            }
+        }
+        if (v.getPaddingLeft() != l || v.getPaddingTop() != t || v.getPaddingRight() != r || v.getPaddingBottom() != b) v.setPadding(l, t, r, b);
+    }
+
+    /** From the 화면 tab: store and apply at once. */
+    void setSystemBars(boolean hide, boolean cutout) {
+        bars = SystemBars.read(this);
+        bars.hide = hide; bars.cutout = cutout;
+        bars.write(this);
+        SystemBars.apply(this, hide);
+        if (mLayout != null) mLayout.requestApplyInsets();
+    }
+
+    /** SDL shows the bars whenever its window is not "fullscreen"; ours wins. */
+    @Override
+    protected boolean sendCommand(int command, Object data) {
+        if (command == COMMAND_CHANGE_WINDOW_STYLE) {
+            runOnUiThread(() -> SystemBars.apply(this, bars.hide));
+            return true;
+        }
+        return super.sendCommand(command, data);
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) SystemBars.apply(this, bars.hide);
     }
 
     @Override
