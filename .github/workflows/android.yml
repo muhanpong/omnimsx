@@ -166,8 +166,8 @@ jobs:
         env:
           # Shown in the app's info/diagnostics (build.rs). On a PR, the branch
           # head rather than GitHub's merge commit.
-          OMNIMSX_GIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: npx tauri android build --apk --target aarch64 --debug 2>&1 | tee "$RUNNER_TEMP/logs/apk.log"
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: OMNIMSX_GIT_SHA=${HEAD_SHA::7} npx tauri android build --apk --target aarch64 --debug 2>&1 | tee "$RUNNER_TEMP/logs/apk.log"
 
       # Job logs need a GitHub sign-in; annotations don't. Put the end of
       # the failing log in one so a failure can be read from the PR checks.
