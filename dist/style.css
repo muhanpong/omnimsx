@@ -170,3 +170,6 @@ svg.chevi { width:18px; height:18px; vertical-align:-4px; margin-left:2px; color
 .chip svg.i { width:18px; height:18px; }
 #chips .chip { padding:0 12px; gap:4px; } #chips .chip svg.i { margin-left:-2px; }
 #chips { flex-wrap:nowrap; overflow-x:auto; scrollbar-width:none; } #chips::-webkit-scrollbar { display:none; } #chips .chip { flex:none; }
+/* "앞으로 항상 라이브러리에 보관" checkbox under the recommended button */
+.row.check { margin:0; border:0; justify-content:flex-start; min-height:48px; cursor:pointer; }
+.row.check input { width:22px; height:22px; margin:0; accent-color:var(--accent); flex:none; }

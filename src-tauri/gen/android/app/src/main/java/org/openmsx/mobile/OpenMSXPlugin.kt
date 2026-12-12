@@ -38,6 +38,12 @@ class SystemBarsArgs {
 }
 
 @InvokeArg
+class OutsideArgs {
+    var path: String? = null
+    var action: String? = null
+}
+
+@InvokeArg
 class ReceivedArgs {
     var mode: String? = null
     var keep: Array<String>? = null
@@ -96,6 +102,8 @@ class OpenMSXPlugin(private val activity: Activity) : Plugin(activity) {
                 args.commands?.let { putExtra("commands", it) }
                 args.exts?.let { putExtra("exts", it) }
                 putExtra("resume", args.resume)
+                // A file left outside: hand our read access on to the game.
+                Received.grantInto(activity, this, listOfNotNull(args.cart, args.disk, args.tape))
                 // A new emulator run each time: SDL keeps global state per process.
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
             }
@@ -239,6 +247,9 @@ class OpenMSXPlugin(private val activity: Activity) : Plugin(activity) {
                 o.put("size", m.size)
                 items.put(o)
             }
+            // Files left outside (links only), marked missing when unreachable.
+            val refs = Received.listRefs(activity)
+            for (i in 0 until refs.length()) items.put(refs.getJSONObject(i))
             invoke.resolve(JSObject().put("items", items))
         }
     }
@@ -404,10 +415,36 @@ class OpenMSXPlugin(private val activity: Activity) : Plugin(activity) {
             val keep = args.keep
             if (keep != null && keep.isNotEmpty()) {
                 val home = File(activity.filesDir, "home")
-                for (i in keep.indices) out.put(Received.keep(home, keep[i], args.kinds?.getOrNull(i) ?: OpenMSXActivity.kindOf(keep[i])))
+                for (i in keep.indices) out.put(Received.keep(activity, home, keep[i], args.kinds?.getOrNull(i) ?: OpenMSXActivity.kindOf(keep[i])))
                 if (OmniStorage.hasAccess(activity)) OmniStorage.syncUp(activity, File(home, "share/software"), "share/software")
             }
             invoke.resolve(JSObject().put("mode", Received.mode(activity)).put("paths", out))
+        }
+    }
+
+    /** An outside file whose original went away: pick it again (repoint) or drop it from the list (forget). */
+    @Command
+    fun outsideFile(invoke: Invoke) {
+        val args = invoke.parseArgs(OutsideArgs::class.java)
+        val path = args.path ?: run { invoke.reject("no path"); return }
+        if (!Received.isRef(path)) { invoke.reject("not an outside file"); return }
+        val id = Received.refId(path)
+        if (args.action == "forget") { Received.forget(activity, id); invoke.resolve(JSObject().put("done", true)); return }
+        pendingRepick = id
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply { addCategory(Intent.CATEGORY_OPENABLE); type = "*/*" }
+        startActivityForResult(invoke, intent, "outsidePicked")
+    }
+    private var pendingRepick: String? = null
+
+    @ActivityCallback
+    fun outsidePicked(invoke: Invoke, result: ActivityResult) {
+        val uri = result.data?.data
+        val id = pendingRepick
+        pendingRepick = null
+        if (result.resultCode != Activity.RESULT_OK || uri == null || id == null) { invoke.resolve(JSObject().put("done", false)); return }
+        bg(invoke) {
+            Received.repoint(activity, id, uri)
+            invoke.resolve(JSObject().put("done", true))
         }
     }
 

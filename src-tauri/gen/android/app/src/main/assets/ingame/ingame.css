@@ -223,3 +223,5 @@ svg.chevi { width:18px; height:18px; vertical-align:-4px; margin-left:2px; color
 .navrow.addrow { color:var(--accent); }
 .navrow.addrow .name { font-weight:600; }
 .navrow.addrow svg.i { margin:0 10px; }
+.row.check { border:0; justify-content:flex-start; min-height:48px; }
+.row.check input { width:22px; height:22px; margin:0; accent-color:var(--accent); flex:none; }
