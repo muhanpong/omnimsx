@@ -2,4 +2,6 @@
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
   <external-path name="my_images" path="." />
   <cache-path name="my_cache_images" path="." />
+  <!-- Game files, save states and screenshots shared from the game menu. -->
+  <files-path name="home" path="home/" />
 </paths>

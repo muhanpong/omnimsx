@@ -177,6 +177,8 @@ proc freq {} {
   return $f
 }
 proc autosave {base} {
+  set d [file normalize $::env(OPENMSX_USER_DATA)/../savestates]
+  foreach e {oms png} {if {[file exists $d/\${base}_auto.$e]} {catch {file rename -force $d/\${base}_auto.$e $d/\${base}_auto_prev.$e}}}
   if {[catch {savestate \${base}_auto}]} {return ""}
   return ok
 }
@@ -589,7 +591,7 @@ function renderGame(body) {
       toggle(showAdvanced(), (on) => { setPref('advanced', on ? 'on' : 'off'); render(); })));
 }
 
-const STATE_LABEL = { quick: '빠른 저장', auto: '자동 저장', undo: '불러오기 전 상태' };
+const STATE_LABEL = { quick: '빠른 저장', auto: '자동 저장', auto_prev: '자동 저장 (이전)', undo: '불러오기 전 상태' };
 function stateLabel(name) {
   const g = gameBase() + '_';
   if (!name.startsWith(g)) return name;
@@ -632,6 +634,8 @@ function openState(name) {
       confirmBtn('load:' + name, '불러오기', '한 번 더 누르면 불러옵니다', () => { ui.stack = []; loadState(name, stateLabel(name)); closeMenu(); }, 'btn primary wide'),
       confirmBtn('over:' + name, '지금 상태로 덮어쓰기', '한 번 더 누르면 덮어씁니다', () => { run('savestate ' + q(name), '덮어썼습니다'); render(); }, 'btn wide'),
       confirmBtn('del:' + name, '삭제', '한 번 더 누르면 삭제합니다', () => { run('delete_savestate ' + q(name), '삭제했습니다'); closePage(); }, 'btn wide danger')));
+    if (bridge.share) body.append(h('button', { class: 'btn wide', onclick: () => { if (!bridge.share('savestates/' + name + '.oms', 'application/octet-stream')) status('공유할 수 없습니다', true); } }, '공유'),
+      note('받는 쪽에 같은 게임 파일이 있으면 그대로 이어서 할 수 있습니다.'));
     body.append(note('불러오기 전에 지금 상태를 "불러오기 전 상태"로 자동 백업합니다.'));
   });
 }
@@ -720,6 +724,9 @@ function renderMedia(body) {
   for (const [slot, path] of used) {
     const [lab, kind] = MEDIA_LABEL[slot] || [slot, 'ROM'];
     const btns = h('div', { class: 'btns' });
+    if (bridge.share && (kind === 'DSK' || kind === 'CAS') && slot !== 'hda') {
+      btns.append(h('button', { class: 'btn', 'aria-label': lab + ' 이미지 공유', onclick: () => { if (!bridge.share(path, 'application/octet-stream')) status('공유할 수 없습니다', true); } }, '공유'));
+    }
     if (slot !== 'hda') {
       btns.append(slot.startsWith('cart')
         ? confirmBtn('eject:' + slot, '⏏', '리셋됨 · 한 번 더', () => { run(slot + ' eject'); tcl('reset'); status(lab + ' 꺼냄 · 리셋'); render(); })
@@ -823,6 +830,8 @@ window.onIncoming = (json) => {
         body.append(h('button', { class: 'btn wide primary', onclick: () => {
           backupThen(() => run('reverse loadreplay ' + q(stem), '리플레이를 재생합니다')); closePage(); closeMenu();
         } }, '리플레이 재생'));
+      } else if (f.kind === 'BIOS') {
+        body.append(note('시스템 ROM(BIOS)으로 가져왔습니다. 다음에 게임을 시작할 때부터 이 ROM이 필요한 기종을 쓸 수 있습니다.'));
       } else if (f.kind === 'TXT') {
         const text = bridge.readText ? bridge.readText(f.path) : '';
         body.append(h('pre', { class: 'preview' }, text.split('\n').slice(0, 12).join('\n') || '(미리보기 없음)'),
@@ -1305,7 +1314,8 @@ $('backBtn').onclick = closePage;
 $('homeBtn').onclick = goHome;
 $('shotBtn').onclick = () => {
   const r = run('screenshot -prefix ' + q(gameBase() + '_'));
-  if (r.ok) status('스크린샷 저장: ' + baseName(r.result));
+  if (r.ok) status('스크린샷 저장: ' + baseName(r.result), false,
+    bridge.share ? [['공유', () => { if (!bridge.share(r.result.trim(), 'image/png')) status('공유할 수 없습니다', true); }]] : []);
 };
 
 // ---------- browser preview (no openMSX) ----------

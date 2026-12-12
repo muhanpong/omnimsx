@@ -21,6 +21,11 @@ class PerfArgs {
 }
 
 @InvokeArg
+class ThumbArgs {
+    var name: String? = null
+}
+
+@InvokeArg
 class SystemBarsArgs {
     var hide: Boolean? = null
     var cutout: Boolean? = null
@@ -282,6 +287,19 @@ class OpenMSXPlugin(private val activity: Activity) : Plugin(activity) {
         if (args.hide != null || args.cutout != null || args.launcher != null) s.write(activity)
         activity.runOnUiThread { SystemBars.apply(activity, s.launcher) }
         invoke.resolve(JSObject().put("hide", s.hide).put("cutout", s.cutout).put("launcher", s.launcher))
+    }
+
+    /** The picture of a game's last auto save (<game>_auto.png), as a data URL. */
+    @Command
+    fun autoThumb(invoke: Invoke) {
+        val args = invoke.parseArgs(ThumbArgs::class.java)
+        val f = File(activity.filesDir, "home/savestates/" + OpenMSXActivity.baseOf(args.name ?: "") + "_auto.png")
+        val o = JSObject()
+        if (f.exists() && f.length() < 2_000_000) {
+            o.put("url", "data:image/png;base64," + android.util.Base64.encodeToString(f.readBytes(), android.util.Base64.NO_WRAP))
+            o.put("time", f.lastModified() / 1000)
+        }
+        invoke.resolve(o)
     }
 
     /** A file handed over by "open with"/share (MainActivity), once. */

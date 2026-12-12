@@ -127,7 +127,16 @@ public class OpenMSXActivity extends SDLActivity {
             }, "omnimsx-open-state").start();
         }
         if (getIntent().getBooleanExtra("resume", false)) {
-            new Thread(() -> control.command("catch {loadstate " + gameBase() + "_auto}"),
+            // The newest auto save, else the one before it (a save cut off by
+            // the app being killed leaves the older one usable). Retries
+            // until openMSX's control socket is up.
+            final String tcl = "if {[catch {loadstate " + tclWord(gameBase() + "_auto") + "}]} {catch {loadstate " + tclWord(gameBase() + "_auto_prev") + "}}";
+            new Thread(() -> {
+                for (int i = 0; i < 20; i++) {
+                    if (control.command(tcl).ok) return;
+                    try { Thread.sleep(500); } catch (InterruptedException e) { return; }
+                }
+            },
                     "omnimsx-resume").start();
         }
         if (Build.VERSION.SDK_INT >= 33) {
@@ -238,6 +247,22 @@ public class OpenMSXActivity extends SDLActivity {
     private final Runnable resetPill = () -> { if (menuButton != null) menuButton.setText("\u2630 메뉴"); };
 
     /** Back to the launcher (the library); the game is auto-saved in onPause. */
+    // ---------- auto save: two in turn, on leaving and every 2 minutes ----------
+    /** <game>_auto becomes <game>_auto_prev, then a fresh <game>_auto is saved. */
+    String autoSaveTcl() {
+        return "catch {apply {{b} {set d [file normalize $::env(OPENMSX_USER_DATA)/../savestates];"
+                + " foreach e {oms png} {if {[file exists $d/${b}_auto.$e]} {file rename -force $d/${b}_auto.$e $d/${b}_auto_prev.$e}};"
+                + " savestate ${b}_auto}} " + tclWord(gameBase()) + "}";
+    }
+    private static final long AUTO_EVERY_MS = 120_000;
+    private final android.os.Handler autoTimer = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable autoTick = new Runnable() {
+        @Override public void run() {
+            if (resumed && !menuOpen && autoSave && !leaving) pauseIo.execute(() -> control.command(autoSaveTcl()));
+            autoTimer.postDelayed(this, AUTO_EVERY_MS);
+        }
+    };
+
     /** A file sent from another app while this game runs (OpenWithActivity). */
     @Override
     protected void onNewIntent(android.content.Intent i) {
@@ -268,7 +293,7 @@ public class OpenMSXActivity extends SDLActivity {
         if (autoSave) flashPill("저장 중…");
         Thread t = new Thread(() -> {
             if (autoSave) {
-                Thread s = new Thread(() -> control.command("catch {savestate " + gameBase() + "_auto}"), "omnimsx-leave-save");
+                Thread s = new Thread(() -> control.command(autoSaveTcl()), "omnimsx-leave-save");
                 s.start();
                 try { s.join(4000); } catch (InterruptedException ignored) { }
             }
@@ -433,6 +458,23 @@ public class OpenMSXActivity extends SDLActivity {
             JSONObject o = new JSONObject();
             try { o.put("ok", r.ok); o.put("result", r.text); } catch (Exception ignored) { }
             return o.toString();
+        }
+
+        /** Android share sheet for a file under the openMSX home (disk image, save, screenshot). */
+        @JavascriptInterface
+        public boolean share(String path, String mime) {
+            try {
+                File home = new File(getFilesDir(), "home");
+                File f = path.startsWith("/") ? new File(path) : new File(home, path);
+                if (!f.getCanonicalPath().startsWith(home.getCanonicalPath() + "/") || !f.isFile()) return false;
+                android.net.Uri u = androidx.core.content.FileProvider.getUriForFile(OpenMSXActivity.this, getPackageName() + ".fileprovider", f);
+                android.content.Intent send = new android.content.Intent(android.content.Intent.ACTION_SEND)
+                        .setType(mime == null || mime.isEmpty() ? "application/octet-stream" : mime)
+                        .putExtra(android.content.Intent.EXTRA_STREAM, u)
+                        .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                runOnUiThread(() -> startActivity(android.content.Intent.createChooser(send, f.getName())));
+                return true;
+            } catch (Exception e) { Log.w(TAG, "share", e); return false; }
         }
 
         /** 받은 파일: start it as a new game (after saving this one). */
@@ -620,6 +662,10 @@ public class OpenMSXActivity extends SDLActivity {
         String f = getIntent().getStringExtra("cart");
         if (f == null || f.isEmpty()) f = getIntent().getStringExtra("disk");
         if (f == null || f.isEmpty()) f = getIntent().getStringExtra("machine");
+        return baseOf(f);
+    }
+    /** Save name prefix for a game file (or machine): also used by the launcher. */
+    static String baseOf(String f) {
         if (f == null || f.isEmpty()) f = "msx";
         f = f.substring(f.lastIndexOf('/') + 1).replaceAll("\\.[^.]*$", "")
                 .replaceAll("[^A-Za-z0-9\uAC00-\uD7A3_-]+", "_");
@@ -677,6 +723,8 @@ public class OpenMSXActivity extends SDLActivity {
     protected void onResume() {
         super.onResume();
         resumed = true;
+        autoTimer.removeCallbacks(autoTick);
+        autoTimer.postDelayed(autoTick, AUTO_EVERY_MS);
         if (perf != null) perf.setActive(!menuOpen);
     }
 
@@ -684,11 +732,12 @@ public class OpenMSXActivity extends SDLActivity {
     protected void onPause() {
         // Stop sampling first: the socket stops answering once SDL pauses.
         resumed = false;
+        autoTimer.removeCallbacks(autoTick);
         if (perf != null) perf.setActive(false);
         // Save before SDL pauses openMSX's main loop (it then stops serving
         // the control socket). Wait a little, never long.
         if (autoSave && !isFinishing()) {
-            Thread t = new Thread(() -> control.command("catch {savestate " + gameBase() + "_auto}"),
+            Thread t = new Thread(() -> control.command(autoSaveTcl()),
                     "omnimsx-autosave");
             t.start();
             try { t.join(1500); } catch (InterruptedException ignored) { }

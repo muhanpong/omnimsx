@@ -101,3 +101,5 @@ h2 { margin:0; font-size:15px; font-weight:600; }
 .holditem.hot { background:#F2A93B; border-color:#F2A93B; color:#101217; }
 .holditem.danger { color:#E5604D; }
 .holditem.danger.hot { background:#E5604D; color:#101217; border-color:#E5604D; }
+
+.thumb.shot { background-size:cover; background-position:center; image-rendering:pixelated; }

@@ -129,6 +129,18 @@ function renderResume() {
   if (!l) return;
   $('resumeName').textContent = l.name;
   $('resumeMeta').textContent = machineName(l.machine);
+  resumeThumb(l);
+}
+// The scene the game was left at (its last auto save picture).
+async function resumeThumb(l) {
+  const th = document.querySelector('#resume .thumb');
+  if (!invoke || !th) return;
+  let r = {};
+  try { r = await invoke('auto_thumb', { name: (l.entry && l.entry.name) || l.machine || '' }); } catch (e) { return; }
+  if (!r.url) { th.style.backgroundImage = ''; th.textContent = 'MSX'; return; }
+  th.style.backgroundImage = 'url(' + r.url + ')'; th.classList.add('shot'); th.textContent = '';
+  const mins = Math.max(0, Math.round((Date.now() / 1000 - r.time) / 60));
+  $('resumeMeta').textContent = machineName(l.machine) + ' · ' + (mins < 1 ? '방금' : mins < 60 ? mins + '분 전' : Math.round(mins / 60) + '시간 전');
 }
 
 async function refresh() {
@@ -158,6 +170,11 @@ async function openPending() {
   if (!p || !p.path) return;
   const entryOf = (x) => state.roms.find((r) => r.path === x.path) || { name: x.path.split('/').pop(), path: x.path, kind: x.kind || 'ROM', size: 0 };
   if (p.list && p.list.length > 1 && window.Pages) { Pages.openReceived(p.list.map(entryOf)); return; }
+  if (p.kind === 'BIOS') {
+    const n = window.Pages ? (await Pages.usableReal(true)).length : 0;
+    $('hint').textContent = '시스템 ROM(BIOS)을 가져왔습니다. 지금 쓸 수 있는 실기 기종 ' + n + '개 · 설정 › 기본 기종에서 고르세요.';
+    return;
+  }
   if (p.kind === 'TXT') { $('hint').textContent = p.path.split('/').pop() + ': 텍스트 파일은 게임 중에 받으면 바로 입력할 수 있습니다. 라이브러리 폴더에 넣어 두었습니다.'; return; }
   launch(entryOf(p));
 }
@@ -337,6 +354,6 @@ $('resumeBtn').onclick = () => {
   launch(l && l.entry, true);
 };
 $('q').oninput = (e) => { state.query = e.target.value; renderList(); };
-document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { refresh(); renderResume(); } });
 
 renderChips(); renderResume(); renderBoot(); refresh();

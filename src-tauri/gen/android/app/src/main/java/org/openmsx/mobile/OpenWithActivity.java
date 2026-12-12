@@ -55,75 +55,57 @@ public class OpenWithActivity extends Activity {
         name = name.substring(name.lastIndexOf('/') + 1);
         File home = new File(getFilesDir(), "home");
         for (String d : OmniStorage.DIRS) new File(home, d).mkdirs();
-        String rel = "share/software/" + name;
-        File local = new File(home, rel);
-        try (InputStream is = r.openInputStream(src); OutputStream os = new FileOutputStream(local)) {
+        File tmp = new File(getCacheDir(), "incoming-" + System.nanoTime());
+        String sha;
+        try (InputStream is = r.openInputStream(src)) {
             if (is == null) return null;
-            byte[] b = new byte[64 * 1024];
-            long total = 0;
-            for (int n; (n = is.read(b)) > 0; ) {
-                total += n;
-                if (total > MAX) throw new java.io.IOException("too big");
-                os.write(b, 0, n);
-            }
+            sha = copy(is, tmp);
         } catch (Exception e) {
             Log.w(TAG, "open with " + name, e);
-            local.delete();
+            tmp.delete();
             return null;
         }
-        String kind = kindOf(name);
+        sysroms = loadSysroms();
         java.util.List<String> rels = new java.util.ArrayList<>();
         java.util.List<String> kinds = new java.util.ArrayList<>();
-        if (kind == null && name.toLowerCase().endsWith(".zip")) {
-            java.util.List<String> entries = zipEntries(local);
-            if (entries.size() == 1) kind = kindOf(entries.get(0));
-            else if (entries.size() > 1) {
-                // openMSX only reads a zip's first file: unpack them all into
-                // share/software/<zip name>/ and let the player pick.
-                String stem = name.substring(0, name.length() - 4).replaceAll("[/\\\\]", "_");
-                File dir = new File(home, "share/software/" + stem);
-                dir.mkdirs();
-                try (ZipInputStream z = new ZipInputStream(new java.io.FileInputStream(local))) {
-                    for (ZipEntry e; (e = z.getNextEntry()) != null; ) {
-                        if (e.isDirectory()) continue;
-                        String en = e.getName().substring(e.getName().lastIndexOf('/') + 1);
-                        String k = kindOf(en);
-                        if (k == null || en.startsWith(".")) continue;
-                        File out = new File(dir, en);
-                        try (OutputStream os = new FileOutputStream(out)) {
-                            byte[] b = new byte[64 * 1024];
-                            long total = 0;
-                            for (int n; (n = z.read(b)) > 0; ) { total += n; if (total > MAX) throw new java.io.IOException("too big"); os.write(b, 0, n); }
-                        }
-                        rels.add("share/software/" + stem + "/" + en);
-                        kinds.add(k);
-                    }
-                } catch (Exception e) { Log.w(TAG, "unzip " + name, e); }
-                local.delete();
-                if (rels.isEmpty()) return null;
-            }
+        if (name.toLowerCase().endsWith(".zip")) {
+            // openMSX only reads a zip's first file, and a zip may be a BIOS
+            // pack: unpack every MSX file, BIOS files go to share/systemroms.
+            java.util.List<String> entries = zipEntries(tmp);
+            String dir = entries.size() > 1 ? "share/software/" + name.substring(0, name.length() - 4).replaceAll("[/\\\\]", "_") + "/" : "share/software/";
+            try (ZipInputStream z = new ZipInputStream(new java.io.FileInputStream(tmp))) {
+                for (ZipEntry e; (e = z.getNextEntry()) != null; ) {
+                    if (e.isDirectory()) continue;
+                    String en = e.getName().substring(e.getName().lastIndexOf('/') + 1);
+                    if (en.isEmpty() || en.startsWith(".")) continue;
+                    File part = new File(getCacheDir(), "entry-" + System.nanoTime());
+                    String esha = copy(z, part);
+                    place(home, part, en, esha, dir, rels, kinds);
+                }
+            } catch (Exception e) { Log.w(TAG, "unzip " + name, e); }
+            tmp.delete();
+        } else {
+            place(home, tmp, name, sha, "share/software/", rels, kinds);
         }
-        if (rels.isEmpty()) {
-            if (kind == null) { local.delete(); return null; }
-            // Save states and replays live in their own folders (openMSX looks
-            // them up there by name).
-            if ("OMS".equals(kind) || "OMR".equals(kind)) {
-                String dir = "OMS".equals(kind) ? "savestates" : "replays";
-                File to = new File(home, dir + "/" + name);
-                to.getParentFile().mkdirs();
-                if (!local.renameTo(to)) { local.delete(); return null; }
-                local = to;
-                rel = dir + "/" + name;
-            }
-            rels.add(rel);
-            kinds.add(kind);
-        }
+        if (rels.isEmpty()) return null;
+        String rel = rels.get(0), kind = kinds.get(0);
+        File local = new File(home, rel);
+        int bios = java.util.Collections.frequency(kinds, "BIOS");
 
         if (OmniStorage.hasAccess(this)) {
             // Keep a copy in Documents/OmniMSX too, and bring the mirror up to date.
-            for (String d : new String[] { "share/software", "savestates", "replays" }) OmniStorage.syncUp(this, new File(home, d), d);
+            for (String d : new String[] { "share/software", "share/systemroms", "savestates", "replays" }) OmniStorage.syncUp(this, new File(home, d), d);
             for (String d : OmniStorage.DOWN) OmniStorage.syncDown(this, d, new File(home, d));
         }
+
+        // Only BIOS files: nothing to start; the library says what it gained.
+        if (bios == rels.size()) {
+            return new Intent(this, MainActivity.class).putExtra("openRel", rel).putExtra("openKind", "BIOS").putExtra("biosCount", bios)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        }
+        // BIOS files that came with games are already in place; leave them out.
+        for (int i = rels.size() - 1; i >= 0; i--) if ("BIOS".equals(kinds.get(i))) { rels.remove(i); kinds.remove(i); }
+        rel = rels.get(0); kind = kinds.get(0); local = new File(home, rel);
 
         // A game is running: hand the file to it; the game's menu asks what to
         // do (insert the disk, switch game, load the state, type the text).
@@ -165,6 +147,91 @@ public class OpenWithActivity extends Activity {
         else game.putExtra("commands", new String[] { "cassetteplayer insert {" + local.getAbsolutePath() + "}" });
         game.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
         return game;
+    }
+
+    private java.util.Set<String> sysroms = new java.util.HashSet<>();
+
+    /** sha1 of every system ROM openMSX knows (assets/sysrom-sha1.txt, scripts/mk_sysrom_sha1.py). */
+    private java.util.Set<String> loadSysroms() {
+        java.util.Set<String> set = new java.util.HashSet<>();
+        try (java.io.BufferedReader b = new java.io.BufferedReader(new java.io.InputStreamReader(getAssets().open("sysrom-sha1.txt")))) {
+            for (String l; (l = b.readLine()) != null; ) if (!l.isEmpty()) set.add(l.trim());
+        } catch (Exception e) { Log.w(TAG, "sysrom list", e); }
+        return set;
+    }
+
+    /** Copies into 'to' (size-capped) and returns the sha1. */
+    private static String copy(InputStream is, File to) throws java.io.IOException {
+        java.security.MessageDigest md;
+        try { md = java.security.MessageDigest.getInstance("SHA-1"); } catch (Exception e) { throw new java.io.IOException(e); }
+        try (OutputStream os = new FileOutputStream(to)) {
+            byte[] b = new byte[64 * 1024];
+            long total = 0;
+            for (int n; (n = is.read(b)) > 0; ) {
+                total += n;
+                if (total > MAX) throw new java.io.IOException("too big");
+                md.update(b, 0, n);
+                os.write(b, 0, n);
+            }
+        } catch (java.io.IOException e) { to.delete(); throw e; }
+        StringBuilder sb = new StringBuilder();
+        for (byte x : md.digest()) sb.append(String.format("%02x", x));
+        return sb.toString();
+    }
+
+    /**
+     * Puts one received file where it belongs: a known system ROM (by sha1)
+     * into share/systemroms, a save state/replay into its folder, an MSX file
+     * into 'dir' unless the library already has the same file (sha1), then
+     * that one is used. Anything else is dropped.
+     */
+    private void place(File home, File f, String name, String sha, String dir, java.util.List<String> rels, java.util.List<String> kinds) {
+        String kind = kindOf(name);
+        String relDir;
+        if (sysroms.contains(sha)) { kind = "BIOS"; relDir = "share/systemroms/"; }
+        else if (kind == null) { f.delete(); return; }
+        else if ("OMS".equals(kind)) relDir = "savestates/";
+        else if ("OMR".equals(kind)) relDir = "replays/";
+        else {
+            String dup = findSame(new File(home, "share/software"), f.length(), sha, home);
+            if (dup != null) { f.delete(); rels.add(dup); kinds.add(kind); return; }
+            relDir = dir;
+        }
+        File to = new File(home, relDir + name);
+        to.getParentFile().mkdirs();
+        if (to.exists() && !"OMS".equals(kind) && !"OMR".equals(kind)) {
+            // same name, different content: keep both
+            String stem = name.contains(".") ? name.substring(0, name.lastIndexOf('.')) : name;
+            String ext = name.contains(".") ? name.substring(name.lastIndexOf('.')) : "";
+            for (int i = 2; to.exists(); i++) to = new File(home, relDir + stem + "-" + i + ext);
+        }
+        if (to.exists()) to.delete();
+        if (!f.renameTo(to)) { f.delete(); return; }
+        String home0 = home.getAbsolutePath() + "/";
+        rels.add(to.getAbsolutePath().substring(home0.length()));
+        kinds.add(kind);
+    }
+
+    /** A library file with the same size and sha1, as a path relative to home. */
+    private static String findSame(File dir, long size, String sha, File home) {
+        File[] fs = dir.listFiles();
+        if (fs == null) return null;
+        for (File x : fs) {
+            if (x.isDirectory()) { String r = findSame(x, size, sha, home); if (r != null) return r; continue; }
+            if (x.length() != size) continue;
+            try (InputStream in = new java.io.FileInputStream(x)) {
+                if (sha.equals(copySha(in))) return x.getAbsolutePath().substring(home.getAbsolutePath().length() + 1);
+            } catch (Exception ignored) { }
+        }
+        return null;
+    }
+    private static String copySha(InputStream is) throws Exception {
+        java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-1");
+        byte[] b = new byte[64 * 1024];
+        for (int n; (n = is.read(b)) > 0; ) md.update(b, 0, n);
+        StringBuilder sb = new StringBuilder();
+        for (byte x : md.digest()) sb.append(String.format("%02x", x));
+        return sb.toString();
     }
 
     /** ROM/DSK/CAS as openMSX takes them, plus save states, replays and BASIC text. */

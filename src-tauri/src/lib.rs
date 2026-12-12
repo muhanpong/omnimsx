@@ -265,6 +265,23 @@ async fn open_file(app: tauri::AppHandle) -> Result<ImportResult, String> {
     }
 }
 
+/// The picture of a game's last auto save, as a data URL ({} if none).
+#[tauri::command]
+async fn auto_thumb(app: tauri::AppHandle, name: String) -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "android")]
+    {
+        native(&app)
+            .0
+            .run_mobile_plugin("autoThumb", serde_json::json!({ "name": name }))
+            .map_err(|e| e.to_string())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (&app, name);
+        Ok(serde_json::json!({}))
+    }
+}
+
 /// A file handed over by "open with"/share, to start from the library once.
 #[tauri::command]
 async fn pending_open(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
@@ -414,7 +431,8 @@ pub fn run() {
             open_file,
             orientation,
             system_bars,
-            pending_open
+            pending_open,
+            auto_thumb
         ])
         .run(tauri::generate_context!())
         .expect("error while building tauri application");
