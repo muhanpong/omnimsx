@@ -184,6 +184,24 @@ async fn system_roms(app: tauri::AppHandle) -> Result<SystemRoms, String> {
     }
 }
 
+/// Slow-device record for one game (see PerfMonitor.java), for the
+/// launcher's "느린 기기용" suggestion. Desktop: no record.
+#[tauri::command]
+async fn perf_report(app: tauri::AppHandle, game: String) -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "android")]
+    {
+        native(&app)
+            .0
+            .run_mobile_plugin("perfReport", serde_json::json!({ "game": game }))
+            .map_err(|e| e.to_string())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = &app;
+        Ok(serde_json::json!({ "game": game, "slow": false, "sessions": 0 }))
+    }
+}
+
 /// Whether Documents/OmniMSX is connected (Android) and has system ROMs.
 #[tauri::command]
 async fn storage_status(app: tauri::AppHandle) -> Result<StorageStatus, String> {
@@ -315,6 +333,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             system_roms,
+            perf_report,
             list_roms,
             rom_folder,
             launch,

@@ -16,6 +16,11 @@ import app.tauri.plugin.Plugin
 import java.io.File
 
 @InvokeArg
+class PerfArgs {
+    lateinit var game: String
+}
+
+@InvokeArg
 class LaunchArgs {
     lateinit var machine: String
     var cart: String? = null
@@ -65,6 +70,19 @@ class OpenMSXPlugin(private val activity: Activity) : Plugin(activity) {
             }
             activity.runOnUiThread { activity.startActivity(intent) }
             invoke.resolve()
+        }
+    }
+
+    /**
+     * The slow-device record the game screen (PerfMonitor) kept for one game:
+     * {game, slow, ratio, fps, slowSec, sessions, seen, dismissed, powerSave,
+     * thermal}. game = the save name prefix (gameBase rule).
+     */
+    @Command
+    fun perfReport(invoke: Invoke) {
+        val args = invoke.parseArgs(PerfArgs::class.java)
+        bg(invoke) {
+            invoke.resolve(JSObject(PerfMonitor.report(activity, args.game).toString()))
         }
     }
 

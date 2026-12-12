@@ -66,7 +66,10 @@ public class OpenMSXActivity extends SDLActivity {
     private OpenMSXControl control;
     private WebView menuView;
     private TextView menuButton;
+    private View menuDot;
     private boolean menuOpen;
+    private boolean resumed;
+    private PerfMonitor perf;
     private volatile boolean autoSave = true;
 
     @Override
@@ -89,19 +92,34 @@ public class OpenMSXActivity extends SDLActivity {
         }
         super.onCreate(savedInstanceState);
         if (mLayout != null) addMenuViews();
+        perf = new PerfMonitor(this, control, gameBase(), this::setMenuDot);
+        perf.start();
         if (getIntent().getBooleanExtra("resume", false)) {
             new Thread(() -> control.command("catch {loadstate " + gameBase() + "_auto}"),
                     "omnimsx-resume").start();
         }
         if (Build.VERSION.SDK_INT >= 33) {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
-                    OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::toggleMenu);
+                    OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::onBackKey);
         }
     }
 
     @Override
     public void onBackPressed() {
-        toggleMenu();
+        onBackKey();
+    }
+
+    /**
+     * Android back: with the menu open it acts like the menu's ← (the page
+     * calls back window.onBack(), which pops its page stack and returns true,
+     * or false at a tab root); at a tab root, or with the menu closed, it
+     * toggles the menu. The ☰ button stays a plain toggle.
+     */
+    private void onBackKey() {
+        if (!menuOpen || menuView == null) { toggleMenu(); return; }
+        menuView.evaluateJavascript("window.onBack ? String(onBack()) : 'false'", r -> {
+            if (!"\"true\"".equals(r)) setMenuOpen(false);
+        });
     }
 
     private int dp(float v) {
@@ -140,6 +158,30 @@ public class OpenMSXActivity extends SDLActivity {
         lp.addRule(RelativeLayout.ALIGN_PARENT_RIGHT);
         lp.setMargins(0, dp(12), dp(12), 0);
         mLayout.addView(menuButton, lp);
+
+        // Quiet "this device is slow" hint (PerfMonitor): a dot on the menu
+        // button, nothing over the game. The menu explains it when opened.
+        menuDot = new View(this);
+        GradientDrawable dot = new GradientDrawable();
+        dot.setShape(GradientDrawable.OVAL);
+        dot.setColor(0xFFFF5A3C);
+        dot.setStroke(dp(1.5f), 0xFF000000);
+        menuDot.setBackground(dot);
+        menuDot.setVisibility(View.GONE);
+        RelativeLayout.LayoutParams dl = new RelativeLayout.LayoutParams(dp(12), dp(12));
+        dl.addRule(RelativeLayout.ALIGN_PARENT_TOP);
+        dl.addRule(RelativeLayout.ALIGN_PARENT_RIGHT);
+        dl.setMargins(0, dp(12), dp(12), 0);
+        mLayout.addView(menuDot, dl);
+    }
+
+    /** Called from PerfMonitor's thread. */
+    private void setMenuDot(boolean on) {
+        runOnUiThread(() -> {
+            if (menuDot == null) return;
+            menuDot.setVisibility(on && !menuOpen ? View.VISIBLE : View.GONE);
+            menuButton.setContentDescription(on ? "메뉴 · 느려짐 감지" : "메뉴");
+        });
     }
 
     private void toggleMenu() {
@@ -151,6 +193,10 @@ public class OpenMSXActivity extends SDLActivity {
         menuOpen = open;
         menuView.setVisibility(open ? View.VISIBLE : View.GONE);
         menuButton.setVisibility(open ? View.GONE : View.VISIBLE);
+        if (perf != null) {
+            perf.setActive(!open && resumed);
+            menuDot.setVisibility(!open && perf.showHint() ? View.VISIBLE : View.GONE);
+        }
         if (open) {
             menuView.requestFocus();
             menuView.evaluateJavascript("window.onMenuOpen && onMenuOpen()", null);
@@ -178,6 +224,14 @@ public class OpenMSXActivity extends SDLActivity {
         /** Save name prefix of this run, as the menu computes it. */
         @JavascriptInterface
         public String gameBase() { return OpenMSXActivity.this.gameBase(); }
+
+        /** PerfMonitor record for this game, JSON (see PerfMonitor.report). */
+        @JavascriptInterface
+        public String perfReport() { return perf != null ? perf.report() : "{}"; }
+
+        /** "다음에": hide the slow-device hint for this game for 7 days. */
+        @JavascriptInterface
+        public void perfDismiss() { if (perf != null) perf.dismiss(); }
 
         @JavascriptInterface
         public void close() { runOnUiThread(() -> setMenuOpen(false)); }
@@ -281,7 +335,17 @@ public class OpenMSXActivity extends SDLActivity {
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        resumed = true;
+        if (perf != null) perf.setActive(!menuOpen);
+    }
+
+    @Override
     protected void onPause() {
+        // Stop sampling first: the socket stops answering once SDL pauses.
+        resumed = false;
+        if (perf != null) perf.setActive(false);
         // Save before SDL pauses openMSX's main loop (it then stops serving
         // the control socket). Wait a little, never long.
         if (autoSave && !isFinishing()) {
@@ -309,6 +373,7 @@ public class OpenMSXActivity extends SDLActivity {
 
     @Override
     protected void onDestroy() {
+        if (perf != null) perf.stop();
         super.onDestroy();
         // openMSX has exited now (SDL joined its thread): copy back what it wrote.
         if (OmniStorage.hasAccess(this)) {
