@@ -99,7 +99,9 @@ function renderList() {
     g.append(n, s); b.append(th, g);
     b.onclick = () => launch(r);
     const more = document.createElement('button');
-    more.className = 'more'; more.setAttribute('aria-label', r.name + ' 게임 설정'); more.textContent = '⋯';
+    // per-game settings: sliders (the gear is the app settings in the header)
+    more.className = 'more'; more.setAttribute('aria-label', r.name + ' 게임 설정');
+    more.innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></svg>';
     more.onclick = () => Pages.openGame(r);
     li.className = 'itemrow';
     li.append(b, more); ul.appendChild(li);
