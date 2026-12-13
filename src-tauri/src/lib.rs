@@ -503,6 +503,12 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(native)
         .setup(|app| {
+            // Desktop: Documents/OmniMSX is there from the first start, so
+            // files can be put into it before the launcher is opened.
+            #[cfg(not(target_os = "android"))]
+            if let Err(e) = rom_dir(app.handle()) {
+                eprintln!("OmniMSX folder: {e}");
+            }
             if cfg!(debug_assertions) {
                 app.handle().plugin(
                     tauri_plugin_log::Builder::default()

@@ -199,7 +199,8 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: OMNIMSX_GIT_SHA=${HEAD_SHA::7} npx tauri build --bundles ${{ matrix.bundles }} 2>&1 | tee "$RUNNER_TEMP/logs/app.log"
 
-      # The launcher starts and makes ~/Documents/OmniMSX (no game started).
+      # The app starts, stays up and makes ~/Documents/OmniMSX (no game started;
+      # the web page itself isn't checked on this headless screen).
       - name: Start the app once
         if: matrix.name == 'linux'
         continue-on-error: true
