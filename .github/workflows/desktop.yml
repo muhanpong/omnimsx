@@ -2,8 +2,8 @@ name: Desktop
 
 # Windows and Linux builds of OmniMSX: openMSX from the fork, built with its
 # libraries linked in, goes into the Tauri app as a sidecar program plus its
-# system data. Windows' openMSX is cross-built with MinGW on Linux (as the
-# fork's own CI does); the Windows installers are made on a Windows runner.
+# system data. Windows' openMSX is built with Visual C++ (MSBuild, like the
+# official Windows-VC releases) on a Windows runner.
 # See docs/BUILD-desktop.md.
 
 on:
@@ -38,7 +38,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [linux, mingw-w64]
+        # Windows: openmsx-vc below. scripts/build-openmsx-desktop.sh can
+        # still cross-build it with MinGW (mingw-w64) locally.
+        target: [linux]
     steps:
       - uses: actions/checkout@v5
 

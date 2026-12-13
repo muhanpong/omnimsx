@@ -17,7 +17,9 @@ The Windows installers are not code-signed, so SmartScreen warns on install.
 - openMSX is built from the fork (`muhanpong/openMSX-maxiwamoto`, branch
   `topic/mobile-gles` like Android) with `make staticbindist`: SDL3, FreeType,
   Tcl and the rest are linked into one program. Windows' `openmsx.exe` is
-  cross-built on Linux with MinGW, as the fork's own CI does.
+  built with Visual C++ (`build/3rdparty/3rdparty.sln` + `build/msvc/openmsx.sln`
+  with MSBuild, packaged by `package.cmd ... ZIPONLY`), like the official
+  Windows-VC releases. A MinGW cross-build from Linux still works locally.
 - The program ships as a Tauri sidecar named `omnimsx-openmsx` (installed next
   to `omnimsx`; its own name so the .deb doesn't clash with a distro `openmsx`
   package). openMSX's system data (machines, extensions, C-BIOS, scripts) ships
@@ -36,8 +38,13 @@ scripts/stage-openmsx-desktop.sh out/openmsx          # -> src-tauri/binaries, s
 npx tauri build --bundles appimage,deb
 ```
 
-For a Windows build, copy the `mingw-w64` output to the Windows machine and run
-the stage script there (Git Bash), then `npx tauri build --bundles msi,nsis`.
+For a Windows build, build openMSX with Visual Studio as in the `openmsx-vc`
+job (or cross-build `mingw-w64` with the script), put `openmsx.exe` and `share/`
+in one folder, run the stage script on it (Git Bash), then
+`npx tauri build --bundles msi,nsis`.
+The Linux AppImage bundles GStreamer (WebKitGTK needs it) and starts WebKit
+with `WEBKIT_DISABLE_DMABUF_RENDERER=1` unless set (blank page with some
+host GPU drivers, e.g. on Arch/Manjaro).
 Without staging, a developer build uses `$OPENMSX_BIN` or `openmsx` on PATH.
 
 ## What runs on the desktop today
