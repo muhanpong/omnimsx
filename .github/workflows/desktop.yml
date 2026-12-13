@@ -130,9 +130,114 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # Windows openMSX built with Visual C++ (the fork's build/msvc solution, as
+  # the official Windows-VC releases). The Windows app ships this one.
+  openmsx-vc:
+    name: openMSX (windows-vc)
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Resolve openMSX commit
+        id: openmsx
+        run: |
+          sha=$(git ls-remote "https://github.com/$OPENMSX_REPO" "$OPENMSX_REF" | head -1 | cut -f1)
+          [ -n "$sha" ] || sha="$OPENMSX_REF"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "openMSX $OPENMSX_REPO $OPENMSX_REF -> $sha"
+          mkdir -p "$RUNNER_TEMP/logs"
+
+      - name: Cache openMSX build
+        id: cache-openmsx
+        uses: actions/cache/restore@v5
+        with:
+          path: out/openmsx
+          key: openmsx-desktop-windows-vc-${{ steps.openmsx.outputs.sha }}-${{ hashFiles('.github/workflows/desktop.yml') }}
+
+      - name: Check out openMSX
+        if: steps.cache-openmsx.outputs.cache-hit != 'true'
+        uses: actions/checkout@v5
+        with:
+          repository: ${{ env.OPENMSX_REPO }}
+          ref: ${{ steps.openmsx.outputs.sha }}
+          path: openMSX
+
+      - name: Cache 3rd party downloads
+        if: steps.cache-openmsx.outputs.cache-hit != 'true'
+        uses: actions/cache@v5
+        with:
+          path: openMSX/derived/3rdparty/download
+          key: openmsx-3rdparty-vc-${{ hashFiles('openMSX/build/3rdparty_libraries.py', 'openMSX/build/packages.py') }}
+          restore-keys: openmsx-3rdparty-vc-
+
+      - name: Fetch 3rd party sources
+        if: steps.cache-openmsx.outputs.cache-hit != 'true'
+        working-directory: openMSX
+        run: |
+          # zlib.net answers CI runners with an HTML page; same tarball from GitHub.
+          v=$(python -c "import sys; sys.path.insert(0, 'build'); import packages; print(packages.ZLib.version)")
+          f=derived/3rdparty/download/zlib-$v.tar.gz
+          mkdir -p "$(dirname "$f")"
+          [ -s "$f" ] || curl -fsSL -o "$f" "https://github.com/madler/zlib/releases/download/v$v/zlib-$v.tar.gz"
+          python build/thirdparty_download.py windows 2>&1 | tee "$RUNNER_TEMP/logs/openmsx.log"
+
+      - name: Add MSBuild to PATH
+        if: steps.cache-openmsx.outputs.cache-hit != 'true'
+        uses: microsoft/setup-msbuild@v3
+
+      - name: Build openMSX (MSBuild)
+        id: build
+        if: steps.cache-openmsx.outputs.cache-hit != 'true'
+        working-directory: openMSX
+        run: |
+          { msbuild -m -p:Configuration=Release -p:Platform=x64 build/3rdparty/3rdparty.sln -v:minimal &&
+            msbuild -m -p:Configuration=Release -p:Platform=x64 build/msvc/openmsx.sln -v:minimal &&
+            cmd //c "build\\package-windows\\package.cmd x64 release NOCATAPULT ZIPONLY"; } 2>&1 | tee "$RUNNER_TEMP/logs/openmsx.log"
+          z=$(ls derived/x64-VC-Release/package-windows/*-bin.zip | head -1)
+          echo "package $z"
+          rm -rf ../out/openmsx; mkdir -p ../out/openmsx
+          python -m zipfile -e "$z" ../out/openmsx
+          git rev-parse HEAD > ../out/openmsx/openmsx-commit.txt
+          ls -l ../out/openmsx
+
+      - name: Save openMSX build
+        if: steps.cache-openmsx.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: out/openmsx
+          key: ${{ steps.cache-openmsx.outputs.cache-primary-key }}
+
+      # Starts openMSX (C-BIOS) for a few seconds; the runner has a desktop
+      # session but no GPU (software GL), so this may not get far.
+      - name: Start openMSX once
+        continue-on-error: true
+        run: |
+          mkdir -p "$RUNNER_TEMP/home"
+          rc=0
+          OPENMSX_HOME="$RUNNER_TEMP/home" OPENMSX_SYSTEM_DATA="$PWD/out/openmsx/share" SDL_AUDIODRIVER=dummy \
+            timeout 60 out/openmsx/openmsx.exe -machine C-BIOS_MSX2+ -command 'after realtime 5 exit' || rc=$?
+          [ $rc = 0 ] && echo "::notice title=openMSX windows-vc::starts and boots C-BIOS" || echo "::warning title=openMSX windows-vc::start check ended with $rc"
+
+      - name: Report failure
+        if: failure()
+        run: |
+          f="$RUNNER_TEMP/logs/openmsx.log"
+          [ -f "$f" ] || exit 0
+          esc() { cut -c1-400 | sed 's/%/%25/g'; }
+          grep -E 'error [A-Z]+[0-9]+|: error|Error|FAILED|not found|corrupt' "$f" | head -8 | esc | while IFS= read -r l; do echo "::error title=openmsx windows-vc::$l"; done
+          grep -v '^\s*$' "$f" | tail -10 | esc | while IFS= read -r l; do echo "::warning title=tail openmsx windows-vc::$l"; done
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: openmsx-windows-vc
+          path: out/openmsx
+          if-no-files-found: error
+          retention-days: 7
+
   app:
     name: App (${{ matrix.name }})
-    needs: openmsx
+    needs: [openmsx, openmsx-vc]
     runs-on: ${{ matrix.image }}
     timeout-minutes: 60
     strategy:
@@ -146,7 +251,7 @@ jobs:
             arch: x86_64
           - name: windows
             image: windows-latest
-            openmsx: mingw-w64
+            openmsx: windows-vc
             bundles: msi,nsis
             arch: x64
     steps:
