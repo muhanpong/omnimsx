@@ -55,7 +55,7 @@ jobs:
       # script, so a hit skips the whole openMSX build.
       - name: Cache openMSX build
         id: cache-openmsx
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v5
         with:
           path: out/openmsx
           key: openmsx-desktop-${{ matrix.target }}-${{ steps.openmsx.outputs.sha }}-${{ hashFiles('scripts/build-openmsx-desktop.sh') }}
@@ -70,7 +70,7 @@ jobs:
 
       - name: Cache 3rd party downloads
         if: steps.cache-openmsx.outputs.cache-hit != 'true'
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: openMSX/derived/3rdparty/download
           key: openmsx-3rdparty-${{ hashFiles('openMSX/build/3rdparty_libraries.py', 'openMSX/build/packages.py') }}
@@ -97,7 +97,7 @@ jobs:
       # Saved right away, so a later failing step doesn't cost the build.
       - name: Save openMSX build
         if: steps.cache-openmsx.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v5
         with:
           path: out/openmsx
           key: ${{ steps.cache-openmsx.outputs.cache-primary-key }}
@@ -123,7 +123,7 @@ jobs:
             | grep -vE '^\S*(gcc|g\+\+|ar|x86_64-w64-mingw32-\S+) ' | head -8 | esc | while IFS= read -r l; do echo "::error title=openmsx ${{ matrix.target }}::$l"; done
           grep -v '^\s*$' "$f" | tail -10 | esc | while IFS= read -r l; do echo "::warning title=tail openmsx ${{ matrix.target }}::$l"; done
 
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v6
         with:
           name: openmsx-${{ matrix.target }}
           path: out/openmsx
@@ -152,7 +152,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@v6
         with:
           name: openmsx-${{ matrix.openmsx }}
           path: openmsx-build
@@ -204,10 +204,13 @@ jobs:
         if: matrix.name == 'linux'
         continue-on-error: true
         run: |
-          rc=0; HOME="$RUNNER_TEMP/home" timeout 20 xvfb-run -a src-tauri/target/release/omnimsx || rc=$?
+          # A fresh home (it must exist for WebKitGTK), so the folder is new.
+          h="$RUNNER_TEMP/apphome"; mkdir -p "$h"
+          rc=0; HOME="$h" timeout 30 xvfb-run -a src-tauri/target/release/omnimsx > "$RUNNER_TEMP/app-run.log" 2>&1 || rc=$?
+          tail -n 15 "$RUNNER_TEMP/app-run.log"
           [ $rc = 124 ] || { echo "::error title=App start::exited early ($rc)"; exit 1; }
-          ls "$RUNNER_TEMP/home/Documents/OmniMSX"
-          echo "::notice title=App start::launcher ran 20 s and made Documents/OmniMSX"
+          ls "$h/Documents/OmniMSX" || { echo "::error title=App start::no Documents/OmniMSX"; exit 1; }
+          echo "::notice title=App start::launcher ran 30 s and made Documents/OmniMSX"
 
       - name: Report failure
         if: failure()
@@ -243,7 +246,7 @@ jobs:
           echo "::notice title=${{ matrix.name }} bundles::$(cd out && ls | tr '\n' ' ')"
           echo "artifact=omnimsx-$ver-$sha-${{ matrix.name }}-${{ matrix.arch }}" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v6
         with:
           name: ${{ steps.names.outputs.artifact }}
           path: out/*
