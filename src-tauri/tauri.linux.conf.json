@@ -16,9 +16,16 @@
     ]
   },
   "bundle": {
-    "externalBin": ["binaries/omnimsx-openmsx"],
+    "externalBin": [
+      "binaries/omnimsx-openmsx"
+    ],
     "resources": {
       "openmsx-desktop/share/": "openmsx-share/"
+    },
+    "linux": {
+      "appimage": {
+        "bundleMediaFramework": true
+      }
     }
   }
 }

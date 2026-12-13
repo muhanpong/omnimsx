@@ -489,6 +489,14 @@ mod desktop;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Linux AppImage: the bundled WebKitGTK can show a blank page with the
+    // host's GPU drivers (DMA-BUF renderer, e.g. NVIDIA on Arch/Manjaro);
+    // the plain renderer works everywhere. A value set by the user wins.
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("APPIMAGE").is_some() && std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+        // SAFETY: first thing in main, before any other thread starts.
+        unsafe { std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1") };
+    }
     let native = tauri::plugin::Builder::<tauri::Wry>::new("openmsx-native")
         .setup(|_app, _api| {
             #[cfg(target_os = "android")]
