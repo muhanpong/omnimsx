@@ -89,7 +89,9 @@ fn rom_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
     }
     #[cfg(not(target_os = "android"))]
     {
-        let dir = app.path().document_dir().map_err(|e| e.to_string())?.join("OmniMSX");
+        // No XDG documents folder configured (minimal Linux): ~/Documents.
+        let docs = app.path().document_dir().or_else(|_| app.path().home_dir().map(|h| h.join("Documents")));
+        let dir = docs.map_err(|e| e.to_string())?.join("OmniMSX");
         for sub in DIRS {
             std::fs::create_dir_all(dir.join(sub)).map_err(|e| e.to_string())?;
         }
@@ -478,27 +480,12 @@ async fn launch(app: tauri::AppHandle, args: LaunchArgs) -> Result<(), String> {
     }
     #[cfg(not(target_os = "android"))]
     {
-        // Desktop: start the openmsx binary as its own window.
-        let root = rom_dir(&app)?;
-        let abs = |p: &String| root.join(p).to_string_lossy().into_owned();
-        let mut cmd = std::process::Command::new(
-            std::env::var("OPENMSX_BIN").unwrap_or_else(|_| "openmsx".into()),
-        );
-        cmd.args(["-machine", &args.machine]);
-        if let Some(c) = &args.cart {
-            cmd.args(["-cart", &abs(c)]);
-        }
-        if let Some(d) = &args.disk {
-            cmd.args(["-diska", &abs(d)]);
-        }
-        for c in &args.commands {
-            cmd.args(["-command", c]);
-        }
-        cmd.env("OPENMSX_HOME", &root);
-        cmd.spawn().map_err(|e| e.to_string())?;
-        Ok(())
+        desktop::launch(&app, rom_dir(&app)?, args)
     }
 }
+
+#[cfg(not(target_os = "android"))]
+mod desktop;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {

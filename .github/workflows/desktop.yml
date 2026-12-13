@@ -1,0 +1,251 @@
+name: Desktop
+
+# Windows and Linux builds of OmniMSX: openMSX from the fork, built with its
+# libraries linked in, goes into the Tauri app as a sidecar program plus its
+# system data. Windows' openMSX is cross-built with MinGW on Linux (as the
+# fork's own CI does); the Windows installers are made on a Windows runner.
+# See docs/BUILD-desktop.md.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      openmsx_ref:
+        description: "openMSX fork branch, tag or commit"
+        default: topic/mobile-gles
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  OPENMSX_REPO: muhanpong/openMSX-maxiwamoto
+  # The same openMSX as the Android app (desktop GL; GLES is opt-in there).
+  OPENMSX_REF: ${{ inputs.openmsx_ref || 'topic/mobile-gles' }}
+  NODE_VERSION: "22"
+
+defaults:
+  run:
+    shell: bash # -eo pipefail, so `| tee` keeps the exit code
+
+jobs:
+  openmsx:
+    name: openMSX (${{ matrix.target }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [linux, mingw-w64]
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Resolve openMSX commit
+        id: openmsx
+        run: |
+          sha=$(git ls-remote "https://github.com/$OPENMSX_REPO" "$OPENMSX_REF" | head -1 | cut -f1)
+          [ -n "$sha" ] || sha="$OPENMSX_REF"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "openMSX $OPENMSX_REPO $OPENMSX_REF -> $sha"
+          mkdir -p "$RUNNER_TEMP/logs"
+
+      # The program and share/ only change with the fork commit or the build
+      # script, so a hit skips the whole openMSX build.
+      - name: Cache openMSX build
+        id: cache-openmsx
+        uses: actions/cache/restore@v4
+        with:
+          path: out/openmsx
+          key: openmsx-desktop-${{ matrix.target }}-${{ steps.openmsx.outputs.sha }}-${{ hashFiles('scripts/build-openmsx-desktop.sh') }}
+
+      - name: Check out openMSX
+        if: steps.cache-openmsx.outputs.cache-hit != 'true'
+        uses: actions/checkout@v5
+        with:
+          repository: ${{ env.OPENMSX_REPO }}
+          ref: ${{ steps.openmsx.outputs.sha }}
+          path: openMSX
+
+      - name: Cache 3rd party downloads
+        if: steps.cache-openmsx.outputs.cache-hit != 'true'
+        uses: actions/cache@v4
+        with:
+          path: openMSX/derived/3rdparty/download
+          key: openmsx-3rdparty-${{ hashFiles('openMSX/build/3rdparty_libraries.py', 'openMSX/build/packages.py') }}
+          restore-keys: openmsx-3rdparty-
+
+      # Same packages as the fork's .github/actions/build.
+      - name: Install build tools
+        if: steps.cache-openmsx.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y tcl libgl-dev libglu1-mesa-dev libasound2-dev libxext-dev libxcursor-dev \
+            libxi-dev libxfixes-dev libxrandr-dev libxss-dev libxtst-dev
+          if [ "${{ matrix.target }}" = mingw-w64 ]; then
+            sudo apt-get install -y mingw-w64
+            sudo update-alternatives --set x86_64-w64-mingw32-gcc /usr/bin/x86_64-w64-mingw32-gcc-posix
+            sudo update-alternatives --set x86_64-w64-mingw32-g++ /usr/bin/x86_64-w64-mingw32-g++-posix
+          fi
+
+      - name: Build openMSX
+        id: build
+        if: steps.cache-openmsx.outputs.cache-hit != 'true'
+        run: scripts/build-openmsx-desktop.sh openMSX ${{ matrix.target }} out/openmsx 2>&1 | tee "$RUNNER_TEMP/logs/openmsx.log"
+
+      # Saved right away, so a later failing step doesn't cost the build.
+      - name: Save openMSX build
+        if: steps.cache-openmsx.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: out/openmsx
+          key: ${{ steps.cache-openmsx.outputs.cache-primary-key }}
+
+      # Boots C-BIOS for a few seconds on a virtual X screen (Mesa GL).
+      - name: Start openMSX once
+        if: matrix.target == 'linux'
+        continue-on-error: true
+        run: |
+          sudo apt-get install -y xvfb libgl1-mesa-dri
+          mkdir -p "$RUNNER_TEMP/home"
+          OPENMSX_HOME="$RUNNER_TEMP/home" OPENMSX_SYSTEM_DATA=out/openmsx/share SDL_AUDIODRIVER=dummy \
+            timeout 60 xvfb-run -a out/openmsx/openmsx -machine C-BIOS_MSX2+ -command 'after realtime 5 exit' 2>&1 | tail -20
+          echo "::notice title=openMSX ${{ matrix.target }}::starts and boots C-BIOS"
+
+      - name: Report failure
+        if: failure()
+        run: |
+          f="$RUNNER_TEMP/logs/openmsx.log"
+          [ -f "$f" ] || exit 0
+          esc() { cut -c1-400 | sed 's/%/%25/g'; }
+          grep -E 'error:|Error [0-9]|\*\*\*|No such file|not found|CMake Error|FAILED|Could not' "$f" \
+            | grep -vE '^\S*(gcc|g\+\+|ar|x86_64-w64-mingw32-\S+) ' | head -8 | esc | while IFS= read -r l; do echo "::error title=openmsx ${{ matrix.target }}::$l"; done
+          grep -v '^\s*$' "$f" | tail -10 | esc | while IFS= read -r l; do echo "::warning title=tail openmsx ${{ matrix.target }}::$l"; done
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: openmsx-${{ matrix.target }}
+          path: out/openmsx
+          if-no-files-found: error
+          retention-days: 7
+
+  app:
+    name: App (${{ matrix.name }})
+    needs: openmsx
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux
+            image: ubuntu-24.04
+            openmsx: linux
+            bundles: appimage,deb
+            arch: x86_64
+          - name: windows
+            image: windows-latest
+            openmsx: mingw-w64
+            bundles: msi,nsis
+            arch: x64
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v5
+        with:
+          name: openmsx-${{ matrix.openmsx }}
+          path: openmsx-build
+
+      - name: Install WebKitGTK and bundling tools
+        if: matrix.name == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libxdo-dev xvfb
+
+      - id: node
+        uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - id: rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - id: rustcache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: desktop-${{ matrix.name }}
+
+      - id: npm
+        run: npm ci
+
+      - name: Stage openMSX for the bundle
+        run: |
+          mkdir -p "$RUNNER_TEMP/logs"
+          scripts/stage-openmsx-desktop.sh openmsx-build
+
+      - name: Unit tests
+        id: tests
+        if: matrix.name == 'linux'
+        run: cargo test --manifest-path src-tauri/Cargo.toml --lib 2>&1 | tee "$RUNNER_TEMP/logs/test.log"
+
+      - name: Build app
+        id: appbuild
+        env:
+          # Shown in 정보·도움말 / 진단 정보 (build.rs). On a PR, the branch head
+          # rather than GitHub's merge commit.
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: OMNIMSX_GIT_SHA=${HEAD_SHA::7} npx tauri build --bundles ${{ matrix.bundles }} 2>&1 | tee "$RUNNER_TEMP/logs/app.log"
+
+      # The launcher starts and makes ~/Documents/OmniMSX (no game started).
+      - name: Start the app once
+        if: matrix.name == 'linux'
+        continue-on-error: true
+        run: |
+          rc=0; HOME="$RUNNER_TEMP/home" timeout 20 xvfb-run -a src-tauri/target/release/omnimsx || rc=$?
+          [ $rc = 124 ] || { echo "::error title=App start::exited early ($rc)"; exit 1; }
+          ls "$RUNNER_TEMP/home/Documents/OmniMSX"
+          echo "::notice title=App start::launcher ran 20 s and made Documents/OmniMSX"
+
+      - name: Report failure
+        if: failure()
+        env:
+          OUTCOMES: >-
+            node=${{ steps.node.outcome }} rust=${{ steps.rust.outcome }}
+            rust-cache=${{ steps.rustcache.outcome }} npm=${{ steps.npm.outcome }}
+            tests=${{ steps.tests.outcome }} app=${{ steps.appbuild.outcome }}
+        run: |
+          echo "::error title=step outcomes::$OUTCOMES"
+          f=$(ls -t "$RUNNER_TEMP"/logs/*.log 2>/dev/null | head -1)
+          [ -n "$f" ] || exit 0
+          esc() { cut -c1-400 | sed 's/%/%25/g'; }
+          grep -E 'error(\[|:)|Error|panicked|failed|not found' "$f" | head -8 | esc | while IFS= read -r l; do echo "::error title=$(basename "$f")::$l"; done
+          grep -v '^\s*$' "$f" | tail -10 | esc | while IFS= read -r l; do echo "::warning title=tail $(basename "$f")::$l"; done
+
+      - name: Collect bundles
+        id: names
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          sha=${HEAD_SHA::7}
+          ver=$(jq -r .version src-tauri/tauri.conf.json)
+          mkdir -p out
+          b=src-tauri/target/release/bundle
+          for f in $b/appimage/*.AppImage $b/deb/*.deb $b/msi/*.msi $b/nsis/*.exe; do
+            [ -f "$f" ] || continue
+            ext=${f##*.}
+            case $f in *setup.exe) ext=setup.exe ;; esac
+            cp "$f" "out/omnimsx-$ver-$sha-${{ matrix.name }}-${{ matrix.arch }}.$ext"
+          done
+          ls -l out
+          echo "::notice title=${{ matrix.name }} bundles::$(cd out && ls | tr '\n' ' ')"
+          echo "artifact=omnimsx-$ver-$sha-${{ matrix.name }}-${{ matrix.arch }}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: ${{ steps.names.outputs.artifact }}
+          path: out/*
+          if-no-files-found: error
+          retention-days: 30

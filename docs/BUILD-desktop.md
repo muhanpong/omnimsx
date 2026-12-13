@@ -1,0 +1,68 @@
+# Building OmniMSX for Windows and Linux
+
+CI does this on every push and pull request (`.github/workflows/desktop.yml`).
+Artifacts per run:
+
+| Artifact | Contents |
+|---|---|
+| `omnimsx-<ver>-<sha>-windows-x64` | `.msi` and `-setup.exe` (NSIS) installers |
+| `omnimsx-<ver>-<sha>-linux-x86_64` | `.AppImage` and `.deb` |
+
+The version comes from `src-tauri/tauri.conf.json` as on Android
+(`scripts/set-version.sh`); the commit and build date are stamped by `build.rs`.
+The Windows installers are not code-signed, so SmartScreen warns on install.
+
+## How it fits together
+
+- openMSX is built from the fork (`muhanpong/openMSX-maxiwamoto`, branch
+  `topic/mobile-gles` like Android) with `make staticbindist`: SDL3, FreeType,
+  Tcl and the rest are linked into one program. Windows' `openmsx.exe` is
+  cross-built on Linux with MinGW, as the fork's own CI does.
+- The program ships as a Tauri sidecar named `omnimsx-openmsx` (installed next
+  to `omnimsx`; its own name so the .deb doesn't clash with a distro `openmsx`
+  package). openMSX's system data (machines, extensions, C-BIOS, scripts) ships
+  as resources `openmsx-share/` and is passed as `OPENMSX_SYSTEM_DATA`.
+- The user folder is `Documents/OmniMSX` (`~/Documents/OmniMSX` when no XDG
+  documents folder is set), used as `OPENMSX_HOME`, same layout as Android.
+- `src-tauri/tauri.linux.conf.json` / `tauri.windows.conf.json` add the
+  sidecar, resources and a desktop-sized window. Android doesn't read them.
+
+## Local build
+
+```sh
+# Linux: X11/GL/ALSA headers, plus mingw-w64 (posix threads) for Windows.
+scripts/build-openmsx-desktop.sh ../openMSX linux out/openmsx
+scripts/stage-openmsx-desktop.sh out/openmsx          # -> src-tauri/binaries, src-tauri/openmsx-desktop
+npx tauri build --bundles appimage,deb
+```
+
+For a Windows build, copy the `mingw-w64` output to the Windows machine and run
+the stage script there (Git Bash), then `npx tauri build --bundles msi,nsis`.
+Without staging, a developer build uses `$OPENMSX_BIN` or `openmsx` on PATH.
+
+## What runs on the desktop today
+
+- Launcher pages are the same web UI as Android.
+- ▶ 시작 starts openMSX with the machine, extensions, cartridge / disk / tape,
+  launcher settings and 이어하기 (loads `<game>_auto` if there is one).
+- While a game runs the launcher window is hidden; it comes back when openMSX
+  closes. A start that fails shows the end of openMSX's log as a toast
+  (`openmsx.log` in the app's log folder).
+- openMSX's Quick Setup Editor, reverse bar, OSD icons and status bar start
+  closed, as on Android. Its own menu bar stays: it is the only in-game menu
+  on the desktop for now.
+
+## Still Android-only (to port)
+
+- **Game menu over the game.** Android lays the web menu over the SDL view and
+  talks to openMSX over its control socket. The desktop needs the same inside
+  the one window (no second window): e.g. openMSX rendering into a child of
+  the Tauri window, or the menu drawn by openMSX itself.
+- **Auto save on leaving** (`<game>_auto` on pause) and per-game memory.
+- **Pickers**: BIOS import (files / folder / zip), 파일 열기, "open with" /
+  file association. Today files go into `share/systemroms` and
+  `share/software` by hand.
+- **Input**: virtual pad and hold gestures are touch-only; desktop wants
+  keyboard shortcuts, right-click and gamepad mapping.
+- Diagnostics, auto-save thumbnails, slow-device record.
+- The Linux build needs glibc 2.39+ (built on Ubuntu 24.04).
