@@ -204,6 +204,9 @@ jobs:
         if: matrix.name == 'linux'
         continue-on-error: true
         run: |
+          # WebKitGTK's web process sandbox needs user namespaces, which the
+          # runner's AppArmor restricts (desktops ship a profile for it).
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           # A fresh home (it must exist for WebKitGTK), so the folder is new.
           h="$RUNNER_TEMP/apphome"; mkdir -p "$h"
           rc=0; HOME="$h" timeout 30 xvfb-run -a src-tauri/target/release/omnimsx > "$RUNNER_TEMP/app-run.log" 2>&1 || rc=$?
