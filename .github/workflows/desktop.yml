@@ -190,10 +190,20 @@ jobs:
         id: build
         if: steps.cache-openmsx.outputs.cache-hit != 'true'
         working-directory: openMSX
+        shell: pwsh
         run: |
-          { msbuild -m -p:Configuration=Release -p:Platform=x64 build/3rdparty/3rdparty.sln -v:minimal &&
-            msbuild -m -p:Configuration=Release -p:Platform=x64 build/msvc/openmsx.sln -v:minimal &&
-            cmd //c "build\\package-windows\\package.cmd x64 release NOCATAPULT ZIPONLY"; } 2>&1 | tee "$RUNNER_TEMP/logs/openmsx.log"
+          $log = "$env:RUNNER_TEMP\logs\openmsx.log"
+          msbuild /m /p:Configuration=Release /p:Platform=x64 /v:minimal build\3rdparty\3rdparty.sln *>&1 | Tee-Object -FilePath $log -Append
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          msbuild /m /p:Configuration=Release /p:Platform=x64 /v:minimal build\msvc\openmsx.sln *>&1 | Tee-Object -FilePath $log -Append
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmd /c "build\package-windows\package.cmd x64 release NOCATAPULT ZIPONLY" *>&1 | Tee-Object -FilePath $log -Append
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Unpack openMSX package
+        if: steps.cache-openmsx.outputs.cache-hit != 'true'
+        working-directory: openMSX
+        run: |
           z=$(ls derived/x64-VC-Release/package-windows/*-bin.zip | head -1)
           echo "package $z"
           rm -rf ../out/openmsx; mkdir -p ../out/openmsx
