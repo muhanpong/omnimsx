@@ -89,6 +89,28 @@ Without staging, a developer build uses `$OPENMSX_BIN` or `openmsx` on PATH.
   closed, as on Android. Its own menu bar stays: it is the only in-game menu
   on the desktop for now.
 
+## Files in: drag and drop, an existing openMSX folder
+
+- **Drop on the launcher window** (files, zips or folders): `drop_files`
+  sorts them like Android's "open with" (`src-tauri/src/intake.rs`): known
+  system ROMs (sha1 in `assets/sysrom-sha1.txt`, compiled in) go to
+  `share/systemroms`; ROM / disk / tape / text to `share/software/roms`,
+  `disks`, `tapes`, `texts` (several MSX files out of one zip into
+  `<zip name>/`); `.oms` / `.omr` to `savestates` / `replays`. Same sha1 as a
+  library file = that file; same name, other content = `name-2.ext`. The
+  keep / once choice is `ui/openwith` as on Android: "once" keeps only the
+  original's path in `ui/refs.json` (an outside file in the library).
+- **Drop on openMSX's window**: openMSX inserts it itself. When openMSX
+  closes, paths new in its recent lists (`imgui.ini`, `*.recent.name`) that
+  are outside the user folder are sorted the same way and come back in the
+  `openmsx-exit` event (`received`); the launcher asks keep / once.
+- **Existing openMSX folder** (`Documents\openMSX` on Windows, `~/.openMSX`
+  elsewhere; `src-tauri/src/openmsx_home.rs`, `ui/openmsx-link.json`):
+  system ROMs and software are linked by default (added to `__filepool`
+  after the user folder's, and the library lists the games), or copied;
+  save states are copied (with their `.png`). Nothing is written into that
+  folder; its settings.xml is not read.
+
 ## Still Android-only (to port)
 
 - **Game menu over the game.** Android lays the web menu over the SDL view and
@@ -97,9 +119,8 @@ Without staging, a developer build uses `$OPENMSX_BIN` or `openmsx` on PATH.
   the Tauri window, or the menu drawn by openMSX itself.
 - **Auto save on leaving** (`<game>_auto` on pause). Per-game memory and
   the mapper are read at start, but only the in-game menu writes them.
-- **Pickers**: BIOS import (files / folder / zip), 파일 열기, "open with" /
-  file association. Today files go into `share/systemroms` and
-  `share/software` by hand.
+- **Pickers**: BIOS import and 파일 열기 dialogs, file association. Files
+  come in by drag and drop (above) or by hand.
 - **Input**: virtual pad and hold gestures are touch-only; desktop wants
   keyboard shortcuts, right-click and gamepad mapping.
 - Diagnostics, auto-save thumbnails, slow-device record.

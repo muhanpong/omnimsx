@@ -606,7 +606,7 @@ const Pages = (() => {
   // keep them in the library (share/software/roms, disks, tapes; the
   // recommended choice) or play them from where they are. Ticking "앞으로
   // 항상 라이브러리에 보관" stops the question (설정 › 다른 앱에서 연 파일).
-  function askKeep(list, done) {
+  function askKeep(list, done, lead) {
     let always = false;
     const decide = async (keep) => {
       let out = list;
@@ -620,7 +620,7 @@ const Pages = (() => {
       done(out, keep);
     };
     push('받은 파일', (body) => {
-      body.append(hint('다른 앱에서 연 파일입니다. 라이브러리에 보관하면 원본이 지워져도 계속 할 수 있습니다.'));
+      body.append(hint(lead || '다른 앱에서 연 파일입니다. 라이브러리에 보관하면 원본이 지워져도 계속 할 수 있습니다.'));
       for (const e of list.slice(0, 6)) {
         body.append(h('div', { class: 'row' }, h('div', { class: 'thumb ' + e.kind }, e.kind), h('div', { class: 'grow' }, h('div', { class: 'name' }, e.name))));
       }
@@ -636,9 +636,10 @@ const Pages = (() => {
     });
   }
 
-  function openReceived(list, kept, replace) {
+  function openReceived(list, kept, replace, note) {
     (replace ? replaceTop : push)('받은 파일 ' + list.length + '개', (body) => {
-      body.append(h('p', { class: 'hint' }, kept === false ? '원래 파일을 그대로 씁니다. 시작할 것을 고르세요.' : 'zip 안의 파일을 라이브러리에 풀어 두었습니다. 시작할 것을 고르세요.'));
+      if (note) body.append(h('div', { class: 'row' }, h('span', { class: 'sub' }, note)));
+      body.append(h('p', { class: 'hint' }, kept === false ? '원래 파일을 그대로 씁니다. 시작할 것을 고르세요.' : note ? '라이브러리에 넣었습니다. 시작할 것을 고르세요.' : 'zip 안의 파일을 라이브러리에 풀어 두었습니다. 시작할 것을 고르세요.'));
       const sets = new Map();
       for (const e of list) {
         const k = e.kind === 'DSK' ? 'DSK:' + setStem(e.name) : e.path;
@@ -704,6 +705,66 @@ const Pages = (() => {
     function afterImportRedraw() { for (const b of seg.children) b.className = b.textContent === machineLabel(state.machine) ? 'on' : ''; }
   }
 
-  return { openReceived, askKeep, replaceTop, saveProfile, machineLabel, recentMachines: () => recent(), profileFor, profileCommands, profileExts, openGame, renderSettings, noteRecent, beforeImport, afterImport, usableReal, redraw };
+  // ---------- an existing openMSX folder (desktop) ----------
+  // One page: what was found, a chip row per kind (연결 / 복사 / 안 함),
+  // then 적용. Link = used from where it is; nothing is written there.
+  const LINK_OPTS = [['link', '연결'], ['copy', '복사'], ['off', '안 함']];
+  const SAVE_OPTS = [['copy', '복사'], ['off', '안 함']];
+  async function openLink() {
+    let st = {};
+    try { st = await invoke('openmsx_link', {}); } catch (e) { st = { found: false }; }
+    if (!st.found) { push('기존 openMSX 폴더', (body) => body.append(hint('openMSX 폴더(Windows: 문서\\openMSX, Linux: ~/.openMSX)를 찾지 못했습니다.'))); return; }
+    const pick = { bios: st.bios, games: st.games, saves: st.saves };
+    let result = null;
+    const c = st.counts || {};
+    const fill = (body) => {
+      body.append(h('div', { class: 'row' }, h('span', { class: 'sub' }, st.path)));
+      if (st.missing) {
+        body.append(hint('이 폴더를 찾을 수 없습니다. 옮겼거나 외장 드라이브를 뺐을 수 있습니다. 다시 꽂으면 그대로 이어서 쓰고, 연결을 끊으면 OmniMSX 폴더의 파일만 씁니다.'));
+      } else {
+        body.append(hint('시스템 ROM ' + (c.bios || 0) + '개 · 게임 ' + (c.games || 0) + '개 · 저장 상태 ' + (c.saves || 0) + '개'));
+        const sect = (title, key, opts) => {
+          body.append(label(title));
+          body.append(chips(opts, pick[key], (v) => { pick[key] = v; redraw(); }));
+        };
+        sect('시스템 ROM (BIOS)', 'bios', LINK_OPTS);
+        sect('게임 (share/software)', 'games', LINK_OPTS);
+        sect('저장 상태', 'saves', SAVE_OPTS);
+        body.append(infoRow('연결과 복사는 어떻게 다른가요', '연결: 복사하지 않고 openMSX 폴더의 파일을 그대로 씁니다. 공간을 더 쓰지 않고, openMSX에 새로 넣은 파일도 바로 보입니다. 복사: OmniMSX 폴더로 복사합니다(같은 파일은 건너뜀). 저장 상태는 이어하기·자동 저장과 섞이지 않도록 복사만 합니다. 어느 쪽이든 openMSX 폴더에는 아무것도 쓰지 않고, openMSX 설정(settings.xml)도 가져오지 않습니다.'));
+      }
+      if (result) body.append(h('p', { class: 'result', role: 'status' }, result));
+    };
+    const foot = (f) => {
+      if (!st.missing) f.append(h('button', { class: 'primary', onclick: apply }, st.chosen ? '바꾼 대로 적용' : '적용'));
+      if (st.chosen) f.append(h('button', { class: 'ghost', onclick: unlink }, '연결 끊기'));
+    };
+    async function apply() {
+      result = '적용하는 중… 복사할 파일이 많으면 조금 걸립니다.'; redraw();
+      try {
+        const r = await invoke('openmsx_link', { action: 'apply', path: st.path, bios: pick.bios, games: pick.games, saves: pick.saves });
+        const parts = [];
+        const say = (name, how, x) => {
+          if (how === 'link') parts.push(name + ' 연결');
+          else if (x) parts.push(name + ' ' + x.copied + '개 복사' + (x.skipped ? ' (같은 파일 ' + x.skipped + '개 건너뜀)' : ''));
+        };
+        say('시스템 ROM', pick.bios, r.bios); say('게임', pick.games, r.games); say('저장 상태', pick.saves, r.saves);
+        result = (parts.join(' · ') || '바뀐 것 없음') + '.';
+        st.chosen = true;
+        romSet = null;
+        if (window.refresh) await window.refresh();
+      } catch (e) { result = '적용하지 못했습니다: ' + e; }
+      redraw();
+    }
+    async function unlink() {
+      try { st = await invoke('openmsx_link', { action: 'unlink' }); } catch (e) { /* keep */ }
+      st.chosen = false; result = '연결을 끊었습니다. 복사한 파일은 OmniMSX 폴더에 그대로 있습니다.';
+      romSet = null;
+      if (window.refresh) await window.refresh();
+      redraw();
+    }
+    push('기존 openMSX 폴더', fill, foot);
+  }
+
+  return { openLink, openReceived, askKeep, replaceTop, saveProfile, machineLabel, recentMachines: () => recent(), profileFor, profileCommands, profileExts, openGame, renderSettings, noteRecent, beforeImport, afterImport, usableReal, redraw };
 })();
 window.Pages = Pages;

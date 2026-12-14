@@ -45,6 +45,9 @@ pub struct RomEntry {
     /// ... whose original can no longer be opened.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub missing: bool,
+    /// Desktop: in a linked openMSX folder (used from there, not copied).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub linked: bool,
 }
 
 #[derive(Deserialize)]
@@ -128,6 +131,7 @@ fn add_media(root: &std::path::Path, dir: &std::path::Path, depth: u32, out: &mu
             size: meta.len(),
             outside: false,
             missing: false,
+            linked: false,
         });
     }
 }
@@ -155,6 +159,14 @@ async fn list_roms(app: tauri::AppHandle) -> Result<Vec<RomEntry>, String> {
         let root = rom_dir(&app)?;
         let mut out = Vec::new();
         add_media(&root, &root.join("share/software"), 0, &mut out);
+        let (_, ui) = desktop::app_dirs(&app)?;
+        // Outside files ("이번만": only the path is kept) and a linked
+        // openMSX folder's games.
+        for r in intake::read_refs(&ui) {
+            let missing = !std::path::Path::new(&r.path).is_file();
+            out.push(RomEntry { name: r.name, path: r.path, kind: r.kind, size: r.size, outside: true, missing, linked: false });
+        }
+        out.extend(openmsx_home::library_rows(&root, &openmsx_home::linked(&ui).1));
         out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
         Ok(out)
     }
@@ -176,9 +188,9 @@ pub struct StorageStatus {
 #[cfg(not(target_os = "android"))]
 fn desktop_status(app: &tauri::AppHandle) -> Result<StorageStatus, String> {
     let root = rom_dir(app)?;
-    let needs_bios = std::fs::read_dir(root.join("share/systemroms"))
-        .map(|mut d| d.next().is_none())
-        .unwrap_or(true);
+    let empty = |d: &std::path::Path| std::fs::read_dir(d).map_or(true, |rd| !rd.flatten().any(|e| !e.file_name().to_string_lossy().starts_with('.')));
+    let (_, ui) = desktop::app_dirs(app)?;
+    let needs_bios = empty(&root.join("share/systemroms")) && openmsx_home::linked(&ui).0.iter().all(|d| empty(d));
     Ok(StorageStatus { granted: true, root: root.to_string_lossy().into_owned(), needs_bios, duplicates: Vec::new() })
 }
 
@@ -198,8 +210,12 @@ async fn system_roms(app: tauri::AppHandle) -> Result<SystemRoms, String> {
     }
     #[cfg(not(target_os = "android"))]
     {
-        let _ = &app;
-        Ok(SystemRoms::default())
+        let root = rom_dir(&app)?;
+        let (_, ui) = desktop::app_dirs(&app)?;
+        let mut dirs = vec![root.join("share/systemroms")];
+        dirs.extend(openmsx_home::linked(&ui).0);
+        let (sha1s, count) = tauri::async_runtime::spawn_blocking(move || intake::system_rom_sha1s(&ui, &dirs)).await.map_err(|e| e.to_string())?;
+        Ok(SystemRoms { sha1s, count })
     }
 }
 
@@ -386,8 +402,9 @@ async fn outside_file(app: tauri::AppHandle, path: String, action: String) -> Re
     }
     #[cfg(not(target_os = "android"))]
     {
-        let _ = (&app, &path, &action);
-        Ok(serde_json::json!({ "done": false }))
+        // Desktop has no picker to point a link at another file: "forget" only.
+        let (_, ui) = desktop::app_dirs(&app)?;
+        Ok(serde_json::json!({ "done": action == "forget" && intake::forget(&ui, &path) }))
     }
 }
 
@@ -404,8 +421,16 @@ async fn received_files(app: tauri::AppHandle, mode: Option<String>, keep: Optio
     }
     #[cfg(not(target_os = "android"))]
     {
-        let _ = (&app, &keep, &kinds);
-        Ok(serde_json::json!({ "mode": mode.unwrap_or_else(|| "ask".into()), "paths": [] }))
+        let root = rom_dir(&app)?;
+        let (_, ui) = desktop::app_dirs(&app)?;
+        if let Some(m) = &mode {
+            intake::set_mode(&ui, m);
+        }
+        let paths = match keep {
+            Some(k) => intake::keep(&root, &ui, &k, &kinds.unwrap_or_default()),
+            None => Vec::new(),
+        };
+        Ok(serde_json::json!({ "mode": intake::mode(&ui), "paths": paths }))
     }
 }
 
@@ -471,6 +496,71 @@ async fn rom_folder(app: tauri::AppHandle) -> Result<String, String> {
     Ok(rom_dir(&app)?.to_string_lossy().into_owned())
 }
 
+/// Desktop: files or folders dropped on the launcher window, sorted into the
+/// user folder (see intake.rs).
+#[tauri::command]
+async fn drop_files(app: tauri::AppHandle, paths: Vec<String>) -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "android")]
+    {
+        let _ = (&app, &paths);
+        Err("desktop only".into())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let root = rom_dir(&app)?;
+        let (_, ui) = desktop::app_dirs(&app)?;
+        let (sys, soft) = openmsx_home::linked(&ui);
+        let paths: Vec<std::path::PathBuf> = paths.into_iter().map(Into::into).collect();
+        let r = tauri::async_runtime::spawn_blocking(move || intake::Intake::new(&root, &ui, soft, sys).take_all(&paths))
+            .await
+            .map_err(|e| e.to_string())?;
+        serde_json::to_value(r).map_err(|e| e.to_string())
+    }
+}
+
+/// Desktop: an existing openMSX user folder. action None = status;
+/// "apply" (bios/games/saves = link|copy|off), "dismiss", "unlink".
+#[tauri::command]
+async fn openmsx_link(
+    app: tauri::AppHandle,
+    action: Option<String>,
+    path: Option<String>,
+    bios: Option<String>,
+    games: Option<String>,
+    saves: Option<String>,
+) -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "android")]
+    {
+        let _ = (&app, &action, &path, &bios, &games, &saves);
+        Ok(serde_json::json!({ "found": false }))
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let root = rom_dir(&app)?;
+        let (_, ui) = desktop::app_dirs(&app)?;
+        match action.as_deref() {
+            Some("apply") => {
+                let app2 = app.clone();
+                let out = tauri::async_runtime::spawn_blocking(move || {
+                    openmsx_home::apply(&app2, &root, &ui, path, bios.as_deref().unwrap_or("link"), games.as_deref().unwrap_or("link"), saves.as_deref().unwrap_or("copy"))
+                })
+                .await
+                .map_err(|e| e.to_string())??;
+                Ok(out)
+            }
+            Some("dismiss") => {
+                openmsx_home::dismiss(&ui);
+                Ok(openmsx_home::status(&app, &root, &ui))
+            }
+            Some("unlink") => {
+                openmsx_home::unlink(&ui);
+                Ok(openmsx_home::status(&app, &root, &ui))
+            }
+            _ => Ok(openmsx_home::status(&app, &root, &ui)),
+        }
+    }
+}
+
 /// Android: cart / disk are relative to the user folder; the plugin copies
 /// the folder to the private mirror openMSX runs on, then starts the game.
 #[tauri::command]
@@ -491,6 +581,10 @@ async fn launch(app: tauri::AppHandle, args: LaunchArgs) -> Result<(), String> {
 
 #[cfg(not(target_os = "android"))]
 mod desktop;
+#[cfg(not(target_os = "android"))]
+mod intake;
+#[cfg(not(target_os = "android"))]
+mod openmsx_home;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -551,7 +645,9 @@ pub fn run() {
             pending_open,
             auto_thumb,
             diagnostics,
-            open_url
+            open_url,
+            drop_files,
+            openmsx_link
         ])
         .run(tauri::generate_context!())
         .expect("error while building tauri application");

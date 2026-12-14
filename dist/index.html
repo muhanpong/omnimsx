@@ -49,6 +49,11 @@
   </section>
 
 
+  <div class="quietrow" id="omsxHint" hidden>
+    <button class="rowbtn grow" id="omsxHintBtn"><span class="title">openMSX 폴더를 찾았어요</span><span class="sub" id="omsxHintSub"></span></button>
+    <button class="textbtn" id="omsxHintLater">나중에</button>
+  </div>
+
   <div class="sectionhead"><h2>내 소프트웨어</h2><span class="sub" id="count"></span></div>
   <div class="pullhint" id="pullHint" hidden>놓으면 새로 고칩니다</div>
   <ul class="list" id="list"></ul>
@@ -87,13 +92,14 @@
   <div class="row">노치 영역까지 화면 쓰기<button class="switch" id="barsCutout" role="switch" aria-label="노치 영역까지 화면 쓰기"></button></div>
   <div class="row">라이브러리에서도 숨기기<button class="switch" id="barsLauncher" role="switch" aria-label="라이브러리 화면에서도 바 숨기기"></button></div>
   <p class="hint" data-info>숨겨도 화면 위나 아래 가장자리에서 쓸어 넘기면 잠깐 나타납니다. 노치 영역을 쓰지 않으면 게임 화면과 버튼이 노치를 피해 놓입니다.</p>
-  <h2 class="label">다른 앱에서 연 파일 <span class="sub">· 열기·공유로 받은 ROM·디스크·테이프</span></h2>
+  <h2 class="label" id="openWithLabel">다른 앱에서 연 파일 <span class="sub">· 열기·공유로 받은 ROM·디스크·테이프</span></h2>
   <div class="seg" id="openWith"></div>
   <p class="hint" data-info>보관하면 OmniMSX/share/software 아래 roms·disks·tapes 폴더에 종류별로 들어가 라이브러리에 나옵니다. 이번만 쓰면 앱 안에만 잠깐 두고 며칠 뒤 지웁니다. 라이브러리에 같은 파일이 있으면 언제나 그 파일을 씁니다.</p>
   <h2 class="label">정보</h2>
   <button class="row rowbtn" id="toHelp">정보·도움말<span class="sub">›</span></button>
   <div class="row">사용자 폴더<span class="sub" id="romFolder">-</span></div>
   <button class="row rowbtn" id="toBios">시스템 ROM(BIOS) 가져오기<span class="sub" id="biosState">›</span></button>
+  <button class="row rowbtn" id="toOpenMSX" hidden>기존 openMSX 폴더<span class="sub" id="openmsxState">›</span></button>
   <button class="row rowbtn" id="relink">다른 폴더로 다시 연결<span class="sub">›</span></button>
 </main>
 
@@ -111,6 +117,7 @@
   <div class="stack">
     <button class="primary" id="biosFolder">폴더에서 가져오기</button>
     <button class="ghost wide" id="biosFiles">파일 선택 (zip 가능)</button>
+    <button class="ghost wide" id="biosOpenMSX" hidden>openMSX 폴더의 시스템 ROM 쓰기</button>
     <button class="ghost wide" id="biosSkip">건너뛰기, C-BIOS로 계속</button>
   </div>
   <p class="result" id="biosResult" role="status" hidden></p>
