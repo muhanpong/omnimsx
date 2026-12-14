@@ -1,0 +1,261 @@
+#include "msx_core.h"
+#include "libretro.h"
+
+#include <dlfcn.h>
+#include <cstdarg>
+#include <cstdio>
+#include <cstring>
+#include <godot_cpp/core/class_db.hpp>
+#include <godot_cpp/variant/utility_functions.hpp>
+#include <godot_cpp/classes/global_constants.hpp>
+
+using namespace godot;
+
+namespace {
+
+MsxCore* g_core = nullptr;
+
+struct Api {
+	void (*set_environment)(retro_environment_t);
+	void (*set_video_refresh)(retro_video_refresh_t);
+	void (*set_audio_sample)(retro_audio_sample_t);
+	void (*set_audio_sample_batch)(retro_audio_sample_batch_t);
+	void (*set_input_poll)(retro_input_poll_t);
+	void (*set_input_state)(retro_input_state_t);
+	void (*init)();
+	void (*deinit)();
+	bool (*load_game)(const retro_game_info*);
+	void (*unload_game)();
+	void (*run)();
+	void (*reset)();
+	void (*get_system_av_info)(retro_system_av_info*);
+	size_t (*serialize_size)();
+	bool (*serialize)(void*, size_t);
+	bool (*unserialize)(const void*, size_t);
+} api;
+
+bool env_tramp(unsigned cmd, void* data) { return g_core && g_core->on_environment(cmd, data); }
+void video_tramp(const void* d, unsigned w, unsigned h, size_t p) { if (g_core) g_core->on_video(d, w, h, p); }
+void audio_tramp(int16_t l, int16_t r) { int16_t s[2] = {l, r}; if (g_core) g_core->on_audio(s, 1); }
+size_t audio_batch_tramp(const int16_t* d, size_t f) { return g_core ? g_core->on_audio(d, f) : f; }
+void poll_tramp() {}
+int16_t input_tramp(unsigned port, unsigned dev, unsigned idx, unsigned id) {
+	return g_core ? g_core->on_input(port, dev, idx, id) : 0;
+}
+void log_tramp(enum retro_log_level level, const char* fmt, ...) {
+	char buf[1024];
+	va_list ap;
+	va_start(ap, fmt);
+	vsnprintf(buf, sizeof(buf), fmt, ap);
+	va_end(ap);
+	size_t n = strlen(buf);
+	if (n && buf[n - 1] == '\n') buf[n - 1] = 0;
+	if (level >= RETRO_LOG_WARN) UtilityFunctions::push_warning(String::utf8(buf));
+	else UtilityFunctions::print(String::utf8(buf));
+}
+
+// Godot keycode -> libretro key (RETROK_*, SDL1-style)
+unsigned to_retrok(int k) {
+	if (k >= KEY_A && k <= KEY_Z) return RETROK_a + (k - KEY_A);
+	if (k >= KEY_0 && k <= KEY_9) return RETROK_0 + (k - KEY_0);
+	if (k >= KEY_F1 && k <= KEY_F12) return RETROK_F1 + (k - KEY_F1);
+	switch (k) {
+	case KEY_SPACE: return RETROK_SPACE;
+	case KEY_ENTER: case KEY_KP_ENTER: return RETROK_RETURN;
+	case KEY_ESCAPE: return RETROK_ESCAPE;
+	case KEY_BACKSPACE: return RETROK_BACKSPACE;
+	case KEY_TAB: return RETROK_TAB;
+	case KEY_UP: return RETROK_UP;
+	case KEY_DOWN: return RETROK_DOWN;
+	case KEY_LEFT: return RETROK_LEFT;
+	case KEY_RIGHT: return RETROK_RIGHT;
+	case KEY_SHIFT: return RETROK_LSHIFT;
+	case KEY_CTRL: return RETROK_LCTRL;
+	case KEY_ALT: return RETROK_LALT;
+	case KEY_COMMA: return RETROK_COMMA;
+	case KEY_PERIOD: return RETROK_PERIOD;
+	case KEY_SLASH: return RETROK_SLASH;
+	case KEY_MINUS: return RETROK_MINUS;
+	case KEY_EQUAL: return RETROK_EQUALS;
+	case KEY_SEMICOLON: return RETROK_SEMICOLON;
+	case KEY_APOSTROPHE: return RETROK_QUOTE;
+	case KEY_HOME: return RETROK_HOME;
+	case KEY_INSERT: return RETROK_INSERT;
+	case KEY_DELETE: return RETROK_DELETE;
+	default: return RETROK_UNKNOWN;
+	}
+}
+
+} // namespace
+
+MsxCore::MsxCore() {}
+MsxCore::~MsxCore() { stop(); }
+
+#define LOAD(name) api.name = reinterpret_cast<decltype(api.name)>(dlsym(handle, "retro_" #name)); \
+	if (!api.name) { UtilityFunctions::push_error("missing retro_" #name); return false; }
+
+bool MsxCore::start(const String& core_path, const String& content,
+                    const String& system_dir, const String& save_dir) {
+	if (g_core) { UtilityFunctions::push_error("a core is already running"); return false; }
+	handle = dlopen(core_path.utf8().get_data(), RTLD_NOW | RTLD_LOCAL);
+	if (!handle) { UtilityFunctions::push_error(String("dlopen: ") + dlerror()); return false; }
+	LOAD(set_environment) LOAD(set_video_refresh) LOAD(set_audio_sample)
+	LOAD(set_audio_sample_batch) LOAD(set_input_poll) LOAD(set_input_state)
+	LOAD(init) LOAD(deinit) LOAD(load_game) LOAD(unload_game) LOAD(run) LOAD(reset)
+	LOAD(get_system_av_info) LOAD(serialize_size) LOAD(serialize) LOAD(unserialize)
+
+	g_core = this;
+	system_dir_c = system_dir.utf8();
+	save_dir_c = save_dir.utf8();
+	content_c = content.utf8();
+	api.set_environment(env_tramp);
+	api.set_video_refresh(video_tramp);
+	api.set_audio_sample(audio_tramp);
+	api.set_audio_sample_batch(audio_batch_tramp);
+	api.set_input_poll(poll_tramp);
+	api.set_input_state(input_tramp);
+	api.init();
+
+	retro_game_info info{};
+	info.path = content.is_empty() ? nullptr : content_c.get_data();
+	if (!api.load_game(content.is_empty() ? nullptr : &info)) {
+		UtilityFunctions::push_error("retro_load_game failed");
+		api.deinit();
+		g_core = nullptr;
+		return false;
+	}
+	retro_system_av_info av{};
+	api.get_system_av_info(&av);
+	fps = av.timing.fps;
+	sample_rate = av.timing.sample_rate;
+	loaded = true;
+	return true;
+}
+
+void MsxCore::stop() {
+	if (loaded) { api.unload_game(); api.deinit(); loaded = false; }
+	if (handle) { dlclose(handle); handle = nullptr; }
+	if (g_core == this) g_core = nullptr;
+}
+
+void MsxCore::run_frame() { if (loaded) api.run(); }
+void MsxCore::reset() { if (loaded) api.reset(); }
+double MsxCore::get_fps() const { return fps; }
+double MsxCore::get_sample_rate() const { return sample_rate; }
+
+PackedByteArray MsxCore::save_state() {
+	PackedByteArray out;
+	if (!loaded) return out;
+	out.resize(api.serialize_size());
+	if (!api.serialize(out.ptrw(), out.size())) out.resize(0);
+	return out;
+}
+
+bool MsxCore::load_state(const PackedByteArray& data) {
+	return loaded && data.size() && api.unserialize(data.ptr(), data.size());
+}
+
+void MsxCore::key_event(int k, bool pressed) {
+	if (!keyboard_cb) return;
+	unsigned rk = to_retrok(k);
+	if (rk == RETROK_UNKNOWN) return;
+	uint32_t ch = (rk < 128) ? rk : 0;
+	reinterpret_cast<retro_keyboard_event_t>(keyboard_cb)(pressed, rk, ch, 0);
+}
+
+void MsxCore::set_pad(int button, bool pressed) {
+	if (pressed) pad_state |= (1u << button); else pad_state &= ~(1u << button);
+}
+
+bool MsxCore::on_environment(unsigned cmd, void* data) {
+	switch (cmd) {
+	case RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY:
+		*static_cast<const char**>(data) = system_dir_c.get_data(); return true;
+	case RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY:
+		*static_cast<const char**>(data) = save_dir_c.get_data(); return true;
+	case RETRO_ENVIRONMENT_SET_PIXEL_FORMAT:
+		return *static_cast<retro_pixel_format*>(data) == RETRO_PIXEL_FORMAT_XRGB8888;
+	case RETRO_ENVIRONMENT_GET_LOG_INTERFACE:
+		static_cast<retro_log_callback*>(data)->log = log_tramp; return true;
+	case RETRO_ENVIRONMENT_SET_KEYBOARD_CALLBACK:
+		keyboard_cb = reinterpret_cast<void*>(static_cast<retro_keyboard_callback*>(data)->callback);
+		return true;
+	case RETRO_ENVIRONMENT_GET_VARIABLE:          // defaults: software video etc.
+		static_cast<retro_variable*>(data)->value = nullptr; return false;
+	case RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE:
+		*static_cast<bool*>(data) = false; return true;
+	case RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO: {
+		auto* av = static_cast<retro_system_av_info*>(data);
+		fps = av->timing.fps; sample_rate = av->timing.sample_rate; return true;
+	}
+	case RETRO_ENVIRONMENT_SET_GEOMETRY:
+	case RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS:
+	case RETRO_ENVIRONMENT_SET_CONTROLLER_INFO:
+	case RETRO_ENVIRONMENT_SET_MESSAGE:
+		return true;
+	case RETRO_ENVIRONMENT_SET_HW_RENDER:       // spike: software output only
+	default:
+		return false;
+	}
+}
+
+void MsxCore::on_video(const void* data, unsigned w, unsigned h, size_t pitch) {
+	if (!data) return;  // dupe frame
+	if ((int)w != frame_w || (int)h != frame_h) {
+		frame_w = w; frame_h = h;
+		pixels.resize(w * h * 4);
+		image.unref();
+	}
+	uint8_t* dst = pixels.ptrw();
+	for (unsigned y = 0; y < h; ++y) {
+		const uint32_t* src = reinterpret_cast<const uint32_t*>(static_cast<const uint8_t*>(data) + y * pitch);
+		for (unsigned x = 0; x < w; ++x) {
+			uint32_t p = src[x];
+			*dst++ = (p >> 16) & 0xff; *dst++ = (p >> 8) & 0xff; *dst++ = p & 0xff; *dst++ = 0xff;
+		}
+	}
+	if (image.is_null()) {
+		image = Image::create_from_data(w, h, false, Image::FORMAT_RGBA8, pixels);
+		if (texture.is_null()) texture = ImageTexture::create_from_image(image);
+		else texture->set_image(image);
+	} else {
+		image->set_data(w, h, false, Image::FORMAT_RGBA8, pixels);
+		texture->update(image);
+	}
+}
+
+size_t MsxCore::on_audio(const int16_t* data, size_t frames) {
+	if (playback.is_null()) return frames;
+	int n = (int)frames;
+	int room = playback->get_frames_available();
+	if (n > room) n = room;  // drop what doesn't fit (spike)
+	if (n <= 0) return frames;
+	audio_buf.resize(n);
+	Vector2* out = audio_buf.ptrw();
+	for (int i = 0; i < n; ++i)
+		out[i] = Vector2(data[2 * i] / 32768.0f, data[2 * i + 1] / 32768.0f);
+	playback->push_buffer(audio_buf);
+	return frames;
+}
+
+int16_t MsxCore::on_input(unsigned port, unsigned device, unsigned, unsigned id) {
+	if (port != 0 || device != RETRO_DEVICE_JOYPAD) return 0;
+	if (id == RETRO_DEVICE_ID_JOYPAD_MASK) return (int16_t)pad_state;
+	return (pad_state >> id) & 1;
+}
+
+void MsxCore::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("start", "core_path", "content", "system_dir", "save_dir"), &MsxCore::start);
+	ClassDB::bind_method(D_METHOD("stop"), &MsxCore::stop);
+	ClassDB::bind_method(D_METHOD("run_frame"), &MsxCore::run_frame);
+	ClassDB::bind_method(D_METHOD("reset"), &MsxCore::reset);
+	ClassDB::bind_method(D_METHOD("get_texture"), &MsxCore::get_texture);
+	ClassDB::bind_method(D_METHOD("set_audio_playback", "playback"), &MsxCore::set_audio_playback);
+	ClassDB::bind_method(D_METHOD("get_fps"), &MsxCore::get_fps);
+	ClassDB::bind_method(D_METHOD("get_sample_rate"), &MsxCore::get_sample_rate);
+	ClassDB::bind_method(D_METHOD("key_event", "godot_keycode", "pressed"), &MsxCore::key_event);
+	ClassDB::bind_method(D_METHOD("set_pad", "button", "pressed"), &MsxCore::set_pad);
+	ClassDB::bind_method(D_METHOD("save_state"), &MsxCore::save_state);
+	ClassDB::bind_method(D_METHOD("load_state", "data"), &MsxCore::load_state);
+	ClassDB::bind_method(D_METHOD("get_frame_size"), &MsxCore::get_frame_size);
+}
