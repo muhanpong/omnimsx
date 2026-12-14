@@ -1,0 +1,7 @@
+/* OmniMSX desktop: the game as it was when the menu opened fills the
+   window behind the scrim (Android shows the live game there). */
+html.desktop { background:#000 var(--omni-shot, none) center / contain no-repeat; }
+html.desktop body { background:transparent; }
+/* Mouse and keyboard: no tap highlight games, visible focus. */
+html.desktop button:focus-visible { outline:2px solid var(--accent, #f5b544); outline-offset:2px; }
+html.desktop .body { scrollbar-width:thin; }

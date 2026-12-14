@@ -86,8 +86,45 @@ Without staging, a developer build uses `$OPENMSX_BIN` or `openmsx` on PATH.
   closes. A start that fails shows the end of openMSX's log as a toast
   (`ui/openmsx-log.txt`).
 - openMSX's Quick Setup Editor, reverse bar, OSD icons and status bar start
-  closed, as on Android. Its own menu bar stays: it is the only in-game menu
-  on the desktop for now.
+  closed, as on Android, and its menu bar is left out
+  (`OPENMSX_HIDE_MENU_BAR=1`, fork).
+
+## Game menu (in a game)
+
+The same web menu as Android (`gen/android/.../assets/ingame`, one copy),
+over the game window (`src-tauri/src/game_menu.rs`):
+
+- openMSX runs with `-control stdio`: the app sends `<command>`s on its stdin
+  and reads replies and updates on stdout (stdout's messages go on to
+  `ui/openmsx-log.txt`). With `-control`, openMSX leaves the renderer and
+  power to the controller, so the app sets them right after start.
+  (Windows' socket would need SSPI; stdio works the same everywhere.)
+- **F10**, or the **☰ F10** button that shows in the game window's bottom
+  right corner for 3 seconds after the mouse moves
+  (`src-tauri/src/omnimsx-desktop.tcl`, passed with `-script`), sets the
+  setting `omni_request`; its update opens the menu. The button takes a
+  click only while the mouse is over it, so an MSX mouse keeps its clicks.
+- Opening: pause (메뉴를 열면 일시정지, as on Android), screenshot to
+  `ui/menu-shot.png`, then a borderless always-on-top window exactly over the
+  game window, the picture behind the panel. After a setting that changes the
+  picture, a new screenshot shows its effect (openMSX repaints while
+  paused). ✕, 계속하기, Esc at a tab root or F10 close it and resume.
+  라이브러리 saves `<game>_auto` and closes openMSX; a game picked in the
+  menu (받은 파일, cartridge swap) starts from the launcher via `pending_open`.
+- The page is served on `127.0.0.1:<random port>/<random token>/ingame/`
+  (a synchronous XHR to a custom URI scheme hangs in WebKitGTK); its
+  `window.MSX` (`src-tauri/src/game_menu.js`) posts to `bridge/<method>`
+  there. Methods the desktop doesn't have (rotation, on-screen controls,
+  system bars, share sheet) are left out, so the page hides those items.
+  화면 › 게임 창 sets the window size (1-4×) and full screen instead.
+- The game window has no system title bar (`OPENMSX_BORDERLESS=1`, fork):
+  **Alt + drag** moves it, the menu sets its size, F11 / Alt+Enter full
+  screen. It opens where the launcher window was (`imgui.ini` `windowPos`),
+  and the fork reports where it is as
+  `<update type="status" name="window">x y w h</update>`, which the menu
+  window follows.
+- Auto save every 2 minutes while playing, and on 라이브러리 (menu switch
+  자동 저장, as on Android).
 
 ## Files in: drag and drop, an existing openMSX folder
 
@@ -113,12 +150,9 @@ Without staging, a developer build uses `$OPENMSX_BIN` or `openmsx` on PATH.
 
 ## Still Android-only (to port)
 
-- **Game menu over the game.** Android lays the web menu over the SDL view and
-  talks to openMSX over its control socket. The desktop needs the same inside
-  the one window (no second window): e.g. openMSX rendering into a child of
-  the Tauri window, or the menu drawn by openMSX itself.
-- **Auto save on leaving** (`<game>_auto` on pause). Per-game memory and
-  the mapper are read at start, but only the in-game menu writes them.
+- **Auto save when the game window is closed directly** (its close button
+  is gone, but Alt+F4 still closes it): the menu's 라이브러리 and the
+  2-minute auto save cover the rest.
 - **Pickers**: BIOS import and 파일 열기 dialogs, file association. Files
   come in by drag and drop (above) or by hand.
 - **Input**: virtual pad and hold gestures are touch-only; desktop wants

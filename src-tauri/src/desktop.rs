@@ -18,9 +18,12 @@
 //! recent lists when it closes and sorted the same way. An existing openMSX
 //! folder can be linked or copied (openmsx_home.rs).
 //!
+//! The game menu (game_menu.rs) is the Android web menu: F10 or the ☰
+//! button in openMSX's window shows it over the game, with openMSX paused.
+//! openMSX is driven over `-control stdio` for that.
+//!
 //! What the Android build does in Kotlin and is not here yet (see
-//! docs/BUILD-desktop.md): the web game menu over the game, auto saves on
-//! leaving, per-game memory, BIOS import pickers.
+//! docs/BUILD-desktop.md): BIOS import pickers, on-screen controls.
 
 use crate::LaunchArgs;
 use std::path::{Path, PathBuf};
@@ -208,21 +211,27 @@ fn read_rom_type(ui: &Path, game: &str) -> Option<String> {
 
 /// openMSX's own windows the app keeps closed (as ImGuiIni.java on Android):
 /// the Quick Setup Editor that opens on a fresh install, reverse bar, OSD
-/// icons, info messages and status bar. Its menu bar stays on the desktop:
-/// until the web game menu is ported it is the only in-game menu.
-fn apply_imgui_ini(user_data: &Path) {
-    const KEYS: [(&str, &str, &str); 5] = [
+/// icons, info messages and status bar. Its menu bar is left out with
+/// OPENMSX_HIDE_MENU_BAR (see launch).
+/// The window goes where the launcher was (pos, physical pixels), so the
+/// game menu knows where to cover it.
+fn apply_imgui_ini(user_data: &Path, pos: Option<(i32, i32)>) {
+    let pos = pos.map(|(x, y)| format!("[ {x} {y} ]"));
+    let mut keys: Vec<(&str, &str, &str)> = vec![
         ("[openmsx][machine]", "showQuickSetupEditor", "0"),
         ("[openmsx][reverse bar]", "show", "0"),
         ("[openmsx][OSD icons]", "show", "0"),
         ("[openmsx][messages]", "osdActions", "[0 0 0]"),
         ("[openmsx][manager]", "statusBarVisible", "0"),
     ];
+    if let Some(p) = &pos {
+        keys.push(("[openmsx][manager]", "windowPos", p));
+    }
     let f = user_data.join("imgui.ini");
     let mut lines: Vec<String> = std::fs::read_to_string(&f)
         .map(|s| s.lines().map(str::to_string).collect())
         .unwrap_or_default();
-    for (section, key, value) in KEYS {
+    for (section, key, value) in keys {
         let entry = format!("{key}={value}");
         match lines.iter().position(|l| l == section) {
             None => {
@@ -250,6 +259,28 @@ fn apply_imgui_ini(user_data: &Path) {
         }
     }
     let _ = std::fs::write(&f, lines.join("\n") + "\n");
+}
+
+/// openMSX's window size: 320x240 times its scale_factor (settings.xml,
+/// default 2).
+fn scale_factor(user_data: &Path) -> i32 {
+    let xml = std::fs::read_to_string(user_data.join("settings.xml")).unwrap_or_default();
+    let key = "<setting id=\"scale_factor\">";
+    xml.find(key)
+        .and_then(|a| xml[a + key.len()..].split('<').next().and_then(|v| v.trim().parse().ok()))
+        .filter(|v| (1..=6).contains(v))
+        .unwrap_or(2)
+}
+
+/// Where openMSX's window goes: centred on the launcher window it replaces.
+fn game_place(app: &tauri::AppHandle, user_data: &Path) -> Option<(i32, i32)> {
+    let w = app.get_webview_window("main")?;
+    let (p, s) = (w.outer_position().ok()?, w.outer_size().ok()?);
+    let sf = scale_factor(user_data);
+    let (gw, gh) = (320 * sf, 240 * sf);
+    let x = (p.x + s.width as i32 / 2 - gw / 2).max(0);
+    let y = (p.y + s.height as i32 / 2 - gh / 2).max(0);
+    Some((x, y))
 }
 
 pub fn args_for(root: &Path, sys: Option<&Path>, ui: Option<&Path>, args: &LaunchArgs) -> Vec<String> {
@@ -334,34 +365,54 @@ pub fn launch(app: &tauri::AppHandle, root: PathBuf, args: LaunchArgs) -> Result
         move_old_settings(&root, &user_data);
         let linked = crate::openmsx_home::linked(&ui);
         set_filepool(&user_data, &root, sys.as_deref(), &linked);
-        apply_imgui_ini(&user_data);
+        let place = game_place(app, &user_data);
+        apply_imgui_ini(&user_data, place);
+        let script = crate::game_menu::write_script(&ui);
         // Files put in from outside during the game (dropped on openMSX's
         // window, or picked in its menu) show up in its recent lists.
         let recent = crate::intake::recent_media(&user_data);
         let mut cmd = Command::new(openmsx_bin());
         cmd.args(args_for(&root, sys.as_deref(), Some(&ui), &args));
+        // Driven by the app over stdin/stdout (game menu); the script adds
+        // F10 and the ☰ button that ask for it.
+        cmd.args(["-control", "stdio", "-script"]);
+        cmd.arg(&script);
         cmd.env("OPENMSX_HOME", &root);
+        // The fork's switches for a hosting app: no ImGui menu bar (the
+        // app's game menu replaces it), no system title bar (Alt+drag moves
+        // the window; the game menu sets size and full screen).
+        cmd.env("OPENMSX_HIDE_MENU_BAR", "1");
+        cmd.env("OPENMSX_BORDERLESS", "1");
         cmd.env("OPENMSX_USER_DATA", &user_data);
         if let Some(s) = &sys {
             cmd.env("OPENMSX_SYSTEM_DATA", s);
         }
         // openMSX's output: ui/openmsx-log.txt (as on Android), for 진단 정보
-        // and for the error shown when it stops at once.
+        // and for the error shown when it stops at once. stderr goes there
+        // directly, stdout's messages through game_menu::read_output.
         let log = Some(ui.join("openmsx-log.txt"));
-        if let Some(f) = log.as_ref().and_then(|p| std::fs::File::create(p).ok()) {
-            if let Ok(f2) = f.try_clone() {
-                cmd.stdout(Stdio::from(f2));
-            }
+        let log_file = log.as_ref().and_then(|p| std::fs::File::create(p).ok());
+        if let Some(f) = log_file.as_ref().and_then(|f| f.try_clone().ok()) {
             cmd.stderr(Stdio::from(f));
         }
-        cmd.stdin(Stdio::null());
+        cmd.stdin(Stdio::piped());
+        cmd.stdout(Stdio::piped());
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
             const CREATE_NO_WINDOW: u32 = 0x0800_0000; // no console window
             cmd.creation_flags(CREATE_NO_WINDOW);
         }
-        let child = cmd.spawn().map_err(|e| format!("openMSX를 시작하지 못했습니다: {e}"))?;
+        let mut child = cmd.spawn().map_err(|e| format!("openMSX를 시작하지 못했습니다: {e}"))?;
+        let media = args.cart.as_ref().or(args.disk.as_ref()).or(args.tape.as_ref());
+        let info = serde_json::json!({ "machine": args.machine, "cart": args.cart, "disk": args.disk, "tape": args.tape });
+        if let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) {
+            let game = game_base(media.map_or(args.machine.as_str(), String::as_str));
+            let s = crate::game_menu::Session::new(stdin, game, root.clone(), ui.clone(), info, place.unwrap_or((0, 0)));
+            let (app2, s2) = (app.clone(), s.clone());
+            std::thread::spawn(move || crate::game_menu::read_output(app2, s2, stdout, log_file));
+            crate::game_menu::start(s);
+        }
         Ok::<_, String>((child, log, (user_data, ui, recent, linked)))
     })();
     let (mut child, log, (user_data, ui, recent, linked)) = match started {
@@ -380,6 +431,10 @@ pub fn launch(app: &tauri::AppHandle, root: PathBuf, args: LaunchArgs) -> Result
         let t0 = std::time::Instant::now();
         let status = child.wait();
         RUNNING.store(false, Ordering::SeqCst);
+        if let Some(s) = crate::game_menu::current() {
+            s.end();
+        }
+        crate::game_menu::game_ended(&app);
         if let Some(w) = app.get_webview_window("main") {
             let _ = w.show();
             let _ = w.unminimize();
@@ -408,6 +463,8 @@ pub fn launch(app: &tauri::AppHandle, root: PathBuf, args: LaunchArgs) -> Result
                 "seconds": t0.elapsed().as_secs(),
                 "log": tail,
                 "received": received,
+                // A game picked in the menu waits in pending_open.
+                "next": crate::game_menu::has_next(),
             }),
         );
     });

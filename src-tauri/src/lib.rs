@@ -361,10 +361,11 @@ async fn pending_open(app: tauri::AppHandle) -> Result<serde_json::Value, String
             .run_mobile_plugin("pendingOpen", serde_json::json!({}))
             .map_err(|e| e.to_string())
     }
+    // Desktop: a game picked in the game menu (switchTo) once openMSX closed.
     #[cfg(not(target_os = "android"))]
     {
         let _ = &app;
-        Ok(serde_json::json!({}))
+        Ok(game_menu::take_next().unwrap_or_else(|| serde_json::json!({})))
     }
 }
 
@@ -581,6 +582,8 @@ async fn launch(app: tauri::AppHandle, args: LaunchArgs) -> Result<(), String> {
 
 #[cfg(not(target_os = "android"))]
 mod desktop;
+#[cfg(not(target_os = "android"))]
+mod game_menu;
 #[cfg(not(target_os = "android"))]
 mod intake;
 #[cfg(not(target_os = "android"))]

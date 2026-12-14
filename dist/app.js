@@ -582,6 +582,8 @@ if (window.__TAURI__ && window.__TAURI__.event) {
   window.__TAURI__.event.listen('openmsx-exit', async (ev) => {
     const r = ev.payload || {};
     await refresh(); renderResume();
+    // A game picked in the game menu (받은 파일, cartridge swap): start it.
+    if (r.next) { await openPending(); return; }
     if (r.received) showReceived(r.received, '게임 중에 넣은 파일입니다.');
     if (r.ok) return;
     const why = String(r.log || '').split('\n').pop() || ('종료 코드 ' + r.code);
