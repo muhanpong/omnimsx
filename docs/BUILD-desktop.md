@@ -50,7 +50,10 @@ before) is not replaced by them; remove it first.
   - openMSX settings: `settings.xml`, `imgui.ini`, `layouts/`, `.filecache`.
     The app keeps `__filepool` in `settings.xml` pointing at the user folder's
     `share/systemroms` and `share/software` (then the bundled data), since
-    openMSX would otherwise look for them in this folder.
+    openMSX would otherwise look for them in this folder. openMSX's Tcl
+    scripts save to `$env(OPENMSX_USER_DATA)/..` (savestates, screenshots,
+    reverse bookmarks, sessions...), so the first `-command` points that Tcl
+    variable back at the user folder's `share/`.
   - OmniMSX records: `game/<game>.json` (settings remembered per game),
     `romtype/<game>`, `openmsx-log.txt`. The launcher's own state (profiles,
     recent list) is in the webview storage under the same app ID.

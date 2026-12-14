@@ -133,10 +133,14 @@ jobs:
           </settings>
           XML
           out=$(OPENMSX_HOME="$u" OPENMSX_USER_DATA="$d" OPENMSX_SYSTEM_DATA=out/openmsx/share SDL_AUDIODRIVER=dummy \
-            timeout 60 xvfb-run -a out/openmsx/openmsx -machine C-BIOS_MSX2+ -command 'puts stderr "POOL [set __filepool]"' -command 'after realtime 3 exit' 2>&1 | grep '^POOL' || true)
+            timeout 60 xvfb-run -a out/openmsx/openmsx -machine C-BIOS_MSX2+ -command "set ::env(OPENMSX_USER_DATA) {$u/share}" -command 'puts stderr "POOL [set __filepool]"' \
+            -command 'savestate ci' -command 'after realtime 3 exit' 2>&1 | grep '^POOL' || true)
           echo "$out"
           case $out in *"$u/share/systemroms"*) echo "::notice title=settings split::openMSX reads the user folder's systemroms/software from OPENMSX_USER_DATA/settings.xml" ;;
             *) echo "::error title=settings split::__filepool not taken: ${out:-no output}"; exit 1 ;; esac
+          # Same first -command as desktop.rs: savestates go to the user folder.
+          if [ -f "$u/savestates/ci.oms" ]; then echo "::notice title=settings split::savestate went to the user folder"
+          else echo "::error title=settings split::savestate not in the user folder: $(find "$RUNNER_TEMP" -name 'ci.oms' | head -3)"; exit 1; fi
 
       - name: Report failure
         if: failure()

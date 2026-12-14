@@ -248,6 +248,13 @@ pub fn args_for(root: &Path, sys: Option<&Path>, ui: Option<&Path>, args: &Launc
         _ => serde_json::json!({}),
     };
     let mut out: Vec<String> = vec!["-machine".into(), args.machine.clone()];
+    // openMSX's Tcl scripts put savestates, screenshots, reverse bookmarks,
+    // sessions, soundlogs ... in $env(OPENMSX_USER_DATA)/.. (they assume
+    // it is <home>/share). Settings went to <app data>/openmsx, so for the
+    // scripts it points back at the user folder's share/. openMSX itself has
+    // read the real value at start; this is first so the resume below and
+    // the game menu's saves go to Documents/OmniMSX/savestates.
+    out.extend(["-command".into(), format!("set ::env(OPENMSX_USER_DATA) {}", tcl_brace(&root.join("share").to_string_lossy()))]);
     // Extensions before the media (a disk drive extension must exist before
     // -diska): the ones last used in the game menu, else the profile's.
     // Unknown names would stop openMSX from starting, so only the ones found
@@ -429,7 +436,8 @@ mod tests {
         std::fs::write(ui.join("game/a.json"), r#"{"settings":{"scanline":"20","bad key":"1"}}"#).unwrap();
         let v = args_for(&root, None, Some(&ui), &args(Some("share/software/a.rom"), None));
         let cart = root.join("share/software/a.rom").to_string_lossy().into_owned();
-        assert_eq!(v[0..6], ["-machine".to_string(), "C-BIOS_MSX2+".into(), "-cart".into(), cart, "-romtype".into(), "ASCII8".into()]);
+        let env = format!("set ::env(OPENMSX_USER_DATA) {{{}}}", root.join("share").to_string_lossy());
+        assert_eq!(v[0..8], ["-machine".to_string(), "C-BIOS_MSX2+".into(), "-command".into(), env, "-cart".into(), cart, "-romtype".into(), "ASCII8".into()]);
         assert!(v.contains(&"catch {set scanline {20}}".to_string()));
         assert!(!v.iter().any(|a| a.contains("bad key")));
         assert!(v.last().unwrap().contains("loadstate {a_auto}"));
@@ -442,7 +450,7 @@ mod tests {
         std::fs::write(root.join("share/software/g.dsk"), b"disk").unwrap();
         let v = args_for(&root, None, None, &args(None, Some("share/software/g.dsk")));
         let copy = root.join("persistent/disks/g/g.dsk");
-        assert_eq!(v[3], copy.to_string_lossy());
+        assert_eq!(v[5], copy.to_string_lossy());
         assert_eq!(std::fs::read(&copy).unwrap(), b"disk");
     }
 
