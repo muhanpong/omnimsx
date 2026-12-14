@@ -23,7 +23,10 @@ concurrency:
 env:
   OPENMSX_REPO: muhanpong/openMSX-maxiwamoto
   # The same openMSX as the Android app (desktop GL; GLES is opt-in there).
-  OPENMSX_REF: ${{ inputs.openmsx_ref || 'topic/mobile-gles' }}
+  # Until the fork's claude/project-thread-u1ulzb (borderless window, Alt+drag,
+  # window status for the game menu) is merged into topic/mobile-gles, the
+  # desktop build takes that branch; set this back to topic/mobile-gles then.
+  OPENMSX_REF: ${{ inputs.openmsx_ref || 'claude/project-thread-u1ulzb' }}
   NODE_VERSION: "22"
 
 defaults:

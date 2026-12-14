@@ -1123,6 +1123,20 @@ function renderVideo(body) {
   screenBlocks(body);
 }
 function screenBlocks(body) {
+  // Desktop: the game window has no title bar and no menu bar, so its size
+  // and full screen are set here; Alt + drag moves it.
+  if (bridge.platform === 'desktop') {
+    const full = isOn(tclOk('set fullscreen', 'false').trim());
+    const sf = tclOk('set scale_factor', '2').trim();
+    body.append(block('게임 창',
+      chips([['1', '1배'], ['2', '2배'], ['3', '3배'], ['4', '4배']], full ? '' : sf, (v) => {
+        if (full) run('set fullscreen off');
+        run('set scale_factor ' + v); render();
+      }),
+      h('div', { class: 'row' }, h('div', { class: 'grow' }, '전체 화면', h('div', { class: 'sub' }, '게임 중 Alt+Enter로도 바꿉니다')),
+        toggle(full, (v) => { run('set fullscreen ' + (v ? 'on' : 'off')); render(); })),
+      note('창을 옮기려면 Alt를 누른 채 게임 화면을 끕니다. 메뉴는 F10 또는 오른쪽 아래 ☰ 버튼(마우스를 움직이면 나타남)으로 엽니다.')));
+  }
   if (bridge.orientation) {
     const o = bridge.orientation();
     body.append(block('화면 방향', chips(ORIENT, o, (v) => { bridge.setOrientation(v); status(v === 'auto' ? '휴대폰 방향을 따라 돌아갑니다' : (v === 'portrait' ? '세로' : '가로') + '로 고정했습니다'); render(); }),
