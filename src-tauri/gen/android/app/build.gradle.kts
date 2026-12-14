@@ -16,10 +16,10 @@ val tauriProperties = Properties().apply {
 
 android {
     compileSdk = 37
-    namespace = "org.openmsx.mobile"
+    namespace = "io.github.muhanpong.omnimsx"
     defaultConfig {
         manifestPlaceholders["usesCleartextTraffic"] = "false"
-        applicationId = "org.openmsx.mobile"
+        applicationId = "io.github.muhanpong.omnimsx"
         minSdk = 26  // libopenmsx.so is built for API 26
         targetSdk = 37
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()

@@ -1,4 +1,4 @@
-package org.openmsx.mobile;
+package io.github.muhanpong.omnimsx;
 
 import android.annotation.SuppressLint;
 import android.graphics.Color;
