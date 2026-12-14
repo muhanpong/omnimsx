@@ -16,6 +16,12 @@ flagged as malware on download; it is dropped and never goes into the app.
 The version comes from `src-tauri/tauri.conf.json` as on Android
 (`scripts/set-version.sh`); the commit and build date are stamped by `build.rs`.
 The Windows installers are not code-signed, so SmartScreen warns on install.
+Both install for the current user, without administrator rights: the `.msi`
+to `%LOCALAPPDATA%\Programs\OmniMSX` (custom WiX template
+`src-tauri/windows/main.wxs`: Tauri's, with `ALLUSERS=2` +
+`MSIINSTALLPERUSER=1`), the `-setup.exe` to `%LOCALAPPDATA%\OmniMSX`
+(NSIS `installMode: currentUser`). An earlier per-machine install (0.21.0 and
+before) is not replaced by them; remove it first.
 
 ## How it fits together
 

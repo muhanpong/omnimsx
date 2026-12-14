@@ -16,9 +16,19 @@
     ]
   },
   "bundle": {
-    "externalBin": ["binaries/omnimsx-openmsx"],
+    "externalBin": [
+      "binaries/omnimsx-openmsx"
+    ],
     "resources": {
       "openmsx-desktop/share/": "openmsx-share/"
+    },
+    "windows": {
+      "wix": {
+        "template": "windows/main.wxs"
+      },
+      "nsis": {
+        "installMode": "currentUser"
+      }
     }
   }
 }

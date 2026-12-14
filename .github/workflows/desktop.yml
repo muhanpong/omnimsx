@@ -396,6 +396,33 @@ jobs:
           echo "::notice title=${{ matrix.name }} bundles::$(cd out && ls | tr '\n' ' ')"
           echo "artifact=omnimsx-$ver-$sha-${{ matrix.name }}-${{ matrix.arch }}" >> "$GITHUB_OUTPUT"
 
+      # Both Windows installers install for the current user only (no
+      # administrator rights): .msi to %LOCALAPPDATA%\Programs\OmniMSX,
+      # setup.exe to %LOCALAPPDATA%\OmniMSX. Installed, checked, removed.
+      - name: Check per-user install
+        if: matrix.name == 'windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $msi = (Get-ChildItem out\*.msi)[0].FullName
+          $p = Start-Process msiexec -ArgumentList "/i `"$msi`" /qn /l*v `"$env:RUNNER_TEMP\msi.log`"" -Wait -PassThru
+          if ($p.ExitCode) { Get-Content "$env:RUNNER_TEMP\msi.log" -Tail 30; throw "msiexec /i exit $($p.ExitCode)" }
+          $dir = "$env:LOCALAPPDATA\Programs\OmniMSX"
+          foreach ($f in 'omnimsx.exe', 'omnimsx-openmsx.exe', 'openmsx-share\machines') {
+            if (-not (Test-Path "$dir\$f")) { Get-ChildItem -Recurse "$env:LOCALAPPDATA\Programs" -Depth 2 | Select-Object -First 20 FullName; throw "MSI: $dir\$f missing" }
+          }
+          if (Test-Path "$env:ProgramFiles\OmniMSX") { throw "MSI also wrote Program Files" }
+          $lnk = Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Recurse -Filter 'OmniMSX*.lnk' | Select-Object -First 1
+          $p = Start-Process msiexec -ArgumentList "/x `"$msi`" /qn" -Wait -PassThru
+          if ($p.ExitCode -or (Test-Path "$dir\omnimsx.exe")) { throw "MSI uninstall failed ($($p.ExitCode))" }
+          echo "::notice title=MSI per-user::installed to $dir, Start menu shortcut: $(if ($lnk) { 'per-user' } else { 'none found' }); removed again"
+          $exe = (Get-ChildItem out\*.setup.exe)[0].FullName
+          Start-Process $exe -ArgumentList '/S' -Wait
+          $dir = "$env:LOCALAPPDATA\OmniMSX"
+          if (-not (Test-Path "$dir\omnimsx.exe")) { throw "setup.exe: $dir\omnimsx.exe missing" }
+          Start-Process "$dir\uninstall.exe" -ArgumentList '/S' -Wait
+          echo "::notice title=setup.exe per-user::installed to $dir and removed again"
+
       - uses: actions/upload-artifact@v6
         with:
           name: ${{ steps.names.outputs.artifact }}
