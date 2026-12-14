@@ -127,10 +127,11 @@ jobs:
 
       - uses: actions/upload-artifact@v6
         with:
-          name: openmsx-${{ matrix.target }}
+          # Build step for the app job, not for download: see the omnimsx-* artifacts.
+          name: step-openmsx-${{ matrix.target }}
           path: out/openmsx
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 1
 
   # Windows openMSX built with Visual C++ (the fork's build/msvc solution, as
   # the official Windows-VC releases). The Windows app ships this one.
@@ -210,6 +211,10 @@ jobs:
           echo "package $z"
           rm -rf ../out/openmsx; mkdir -p ../out/openmsx
           python -m zipfile -e "$z" ../out/openmsx
+          # Only the program and its data go on: the package also carries the
+          # old ZMBV video codec (codec/zmbv.dll + .inf installer), which
+          # browsers' malware checks flag, and docs the app doesn't use.
+          rm -rf ../out/openmsx/codec ../out/openmsx/doc
           git rev-parse HEAD > ../out/openmsx/openmsx-commit.txt
           ls -l ../out/openmsx
 
@@ -242,10 +247,11 @@ jobs:
 
       - uses: actions/upload-artifact@v6
         with:
-          name: openmsx-windows-vc
+          # Build step for the app job, not for download: see the omnimsx-* artifacts.
+          name: step-openmsx-windows-vc
           path: out/openmsx
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 1
 
   app:
     name: App (${{ matrix.name }})
@@ -271,7 +277,7 @@ jobs:
 
       - uses: actions/download-artifact@v6
         with:
-          name: openmsx-${{ matrix.openmsx }}
+          name: step-openmsx-${{ matrix.openmsx }}
           path: openmsx-build
 
       - name: Install WebKitGTK and bundling tools

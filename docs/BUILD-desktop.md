@@ -8,6 +8,11 @@ Artifacts per run:
 | `omnimsx-<ver>-<sha>-windows-x64` | `.msi` and `-setup.exe` (NSIS) installers |
 | `omnimsx-<ver>-<sha>-linux-x86_64` | `.AppImage` and `.deb` |
 
+`step-openmsx-*` artifacts are the openMSX build handed from one job to the
+next (kept 1 day); they are not for download. The Windows-VC openMSX package
+also holds the old ZMBV codec (`codec/zmbv.dll` + `.inf`), which browsers
+flagged as malware on download; it is dropped and never goes into the app.
+
 The version comes from `src-tauri/tauri.conf.json` as on Android
 (`scripts/set-version.sh`); the commit and build date are stamped by `build.rs`.
 The Windows installers are not code-signed, so SmartScreen warns on install.
