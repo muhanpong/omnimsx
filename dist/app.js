@@ -1,5 +1,7 @@
 // OmniMSX launcher: library + settings. The game screen is native.
 const invoke = window.__TAURI__ ? window.__TAURI__.core.invoke : null;
+// Windows / Linux build: files come in by drag and drop, not pickers.
+const DESKTOP = !!invoke && !/Android/i.test(navigator.userAgent);
 const $ = (id) => document.getElementById(id);
 
 const MACHINES = [
@@ -170,7 +172,8 @@ function renderList() {
     const pm = window.Pages ? Pages.profileFor(r).machine : null;
     s.textContent = [machineName(pm || state.machine), r.disks && r.disks.length > 1 ? '디스크 ' + r.disks.length + '장' : '', agoText(r.played)]
       .filter(Boolean).join(' · ');
-    if (r.outside) s.textContent = r.missing ? '원본을 찾을 수 없음 · 눌러서 다시 고르기' : '바깥 파일 · ' + s.textContent;
+    if (r.outside) s.textContent = r.missing ? (DESKTOP ? '원본을 찾을 수 없음 · 길게 눌러 목록에서 빼기' : '원본을 찾을 수 없음 · 눌러서 다시 고르기') : '바깥 파일 · ' + s.textContent;
+    if (r.linked) s.textContent = 'openMSX 폴더 · ' + s.textContent;
     if (r.missing) s.classList.add('bad');
     g.append(n, s); b.append(th, g);
     b.onclick = () => (r.missing ? repickOutside(r) : launch(r));
@@ -186,6 +189,7 @@ function renderList() {
 
 // An outside file (link only) whose original is gone: pick it again.
 async function repickOutside(r) {
+  if (DESKTOP) { toast('원본 파일을 찾을 수 없습니다. 같은 파일을 다시 끌어다 놓거나, 길게 눌러 목록에서 빼세요.'); return; }
   try { const res = await invoke('outside_file', { path: r.path, action: 'repick' }); if (res && res.done) await refresh(); }
   catch (e) { toast('다시 고르지 못했습니다: ' + e); }
 }
@@ -201,7 +205,7 @@ function renderEmpty(empty) {
   const icons = document.createElement('div'); icons.className = 'emptyicons';
   for (const k of ['ROM', 'DSK', 'CAS']) icons.append(mediaThumb(k));
   const t = document.createElement('div'); t.className = 'emptytitle'; t.textContent = '아직 소프트웨어가 없어요';
-  const s = document.createElement('div'); s.className = 'sub'; s.textContent = '다운로드한 ROM·디스크·테이프·zip을 열면 여기에 쌓입니다.';
+  const s = document.createElement('div'); s.className = 'sub'; s.textContent = DESKTOP ? 'ROM·디스크·테이프·zip이나 폴더를 이 창에 끌어다 놓으면 종류별로 정리되어 여기에 쌓입니다.' : '다운로드한 ROM·디스크·테이프·zip을 열면 여기에 쌓입니다.';
   const open = document.createElement('button'); open.className = 'primary'; open.textContent = '파일 열기'; open.onclick = openFile;
   const boot = document.createElement('button'); boot.className = 'ghost wide'; boot.textContent = 'C-BIOS로 켜 보기'; boot.onclick = () => launch(null);
   const steps = document.createElement('div'); steps.className = 'steps';
@@ -212,7 +216,9 @@ function renderEmpty(empty) {
   };
   steps.append(step(true, 'OmniMSX 폴더 연결됨'),
     step(!(state.storage && state.storage.needsBios), (state.storage && state.storage.needsBios) ? '시스템 ROM 가져오기 (실기 기종용, 선택)' : '시스템 ROM 있음', state.storage && state.storage.needsBios ? openBios : null));
-  box.append(icons, t, s, open, boot, steps);
+  const om = state.openmsx;
+  if (om && om.found && !om.chosen && !om.missing) steps.append(step(false, 'openMSX 폴더의 BIOS·게임 쓰기', () => Pages.openLink()));
+  box.append(icons, t, s, DESKTOP ? boot : open, DESKTOP ? '' : boot, steps);
 }
 
 // Hold a game: start it, pick up where it was left, try it on another recent
@@ -224,6 +230,7 @@ function gameHoldItems(r) {
   const recent = window.Pages ? Pages.recentMachines().filter((m) => m !== pm).slice(0, 2) : [];
   for (const m of recent) l.push({ label: machineName(m) + '에서 시작', run: () => launch(r, false, m) });
   if (window.Pages) l.push({ label: '게임 설정', run: () => Pages.openGame(r) });
+  if (r.linked) l.push({ label: 'OmniMSX 폴더로 복사', run: async () => { try { await invoke('received_files', { keep: [r.path], kinds: [r.kind] }); await refresh(); } catch (e) { toast('복사하지 못했습니다: ' + e); } } });
   if (r.outside) {
     l.push({ label: '라이브러리에 보관', run: async () => { try { await invoke('received_files', { keep: [r.path], kinds: [r.kind] }); await refresh(); } catch (e) { toast('보관하지 못했습니다: ' + e); } } });
     l.push({ label: '목록에서 빼기', run: async () => { try { await invoke('outside_file', { path: r.path, action: 'forget' }); await refresh(); } catch (e) { /* ignore */ } } });
@@ -267,8 +274,25 @@ async function refresh() {
       $('hint').textContent = '';
     }
   } catch (e) { $('hint').textContent = '목록을 읽지 못했습니다: ' + e; }
+  if (DESKTOP) await openmsxStatus();
   renderList();
   await openPending();
+}
+
+// Desktop: an existing openMSX folder. Found and not decided yet: one quiet
+// row above the library (나중에 puts it away); 설정 and the BIOS page keep
+// their own rows.
+async function openmsxStatus() {
+  let st = { found: false };
+  try { st = await invoke('openmsx_link', {}); } catch (e) { /* none */ }
+  state.openmsx = st;
+  const c = st.counts || {};
+  const sub = 'BIOS ' + (c.bios || 0) + ' · 게임 ' + (c.games || 0) + ' · 저장 ' + (c.saves || 0);
+  $('omsxHint').hidden = !(st.found && !st.chosen && !st.dismissed && !st.missing);
+  $('omsxHintSub').textContent = sub + ' ›';
+  $('toOpenMSX').hidden = !st.found;
+  $('openmsxState').textContent = !st.found ? '›' : st.missing ? '찾을 수 없음 ›' : st.chosen ? '연결됨 ›' : sub + ' ›';
+  $('biosOpenMSX').hidden = !(st.found && !st.missing && (c.bios || 0) > 0 && !(st.chosen && st.bios !== 'off'));
 }
 
 // A ROM/disk opened from another app ("open with"/share) starts like a tap
@@ -441,6 +465,7 @@ $('toBios').onclick = openBios;
 // share/software (zip unpacked) and the new game starts right away.
 async function openFile() {
   if (!invoke) { toast('Tauri 밖에서는 열 수 없습니다'); return; }
+  if (DESKTOP) { toast('ROM·디스크·테이프·zip이나 폴더를 이 창에 끌어다 놓으세요. 종류별로 정리해 넣습니다.'); return; }
   if (!(state.storage && state.storage.granted)) { toast('먼저 위의 "OmniMSX 폴더 연결"을 해 주세요'); return; }
   const btn = $('openFileBtn'), title = $('openFileTitle');
   const before = new Set(state.roms.map((r) => r.path));
@@ -454,7 +479,7 @@ async function openFile() {
     if (fresh.length) launch(fresh[0]);
     else toast('가져왔습니다. 같은 이름의 파일이 있어 바꿨습니다. 목록에서 고르세요.');
   } catch (e) { toast('파일을 열지 못했습니다: ' + e); }
-  finally { btn.disabled = false; title.textContent = '파일 열기'; }
+  finally { btn.disabled = false; title.textContent = DESKTOP ? '파일 넣기' : '파일 열기'; }
 }
 $('openFileBtn').onclick = openFile;
 
@@ -502,6 +527,18 @@ async function renderOrientation() {
 }
 $('biosBack').onclick = () => Nav.back();
 $('biosFolder').onclick = () => importBios('import_bios_folder');
+$('biosOpenMSX').onclick = () => Pages.openLink();
+$('omsxHintBtn').onclick = () => Pages.openLink();
+$('omsxHintLater').onclick = async () => { $('omsxHint').hidden = true; try { await invoke('openmsx_link', { action: 'dismiss' }); } catch (e) { /* ignore */ } };
+$('toOpenMSX').onclick = () => Pages.openLink();
+if (DESKTOP) {
+  // No file pickers here: files and folders are dropped on the window.
+  $('biosFolder').hidden = true; $('biosFiles').hidden = true;
+  document.querySelector('#bios .hint').textContent = 'BIOS 파일·zip·폴더를 이 창에 끌어다 놓으면 sha1로 알아보고 Documents/OmniMSX/share/systemroms에 넣습니다. 이미 있는 파일은 건너뜁니다. 실제 기종(예: Panasonic FS-A1GT)은 이 ROM이 있어야 켜지고, 없어도 C-BIOS 기종으로는 바로 쓸 수 있습니다.';
+  $('openWithLabel').firstChild.textContent = '받은 파일 ';
+  $('openFileTitle').textContent = '파일 넣기';
+  $('openWithLabel').querySelector('.sub').textContent = '· 창에 끌어다 놓은 ROM·디스크·테이프, 게임 중에 넣은 파일';
+}
 $('biosFiles').onclick = () => importBios('import_bios_files');
 $('biosSkip').onclick = () => { localStorage.setItem('biosSkipped', '1'); Nav.back(); };
 // 이어하기: same game, then its auto save (<game>_auto) once openMSX is up.
@@ -542,12 +579,56 @@ document.addEventListener('click', (e) => {
 // Desktop (Windows/Linux): openMSX runs as its own program and the launcher
 // window hides meanwhile; when it closes, a failed start shows its reason.
 if (window.__TAURI__ && window.__TAURI__.event) {
-  window.__TAURI__.event.listen('openmsx-exit', (ev) => {
+  window.__TAURI__.event.listen('openmsx-exit', async (ev) => {
     const r = ev.payload || {};
-    refresh(); renderResume();
+    await refresh(); renderResume();
+    if (r.received) showReceived(r.received, '게임 중에 넣은 파일입니다.');
     if (r.ok) return;
     const why = String(r.log || '').split('\n').pop() || ('종료 코드 ' + r.code);
     localStorage.setItem('lastError', why.slice(0, 300));
     toast('게임이 멈췄습니다: ' + why);
+  });
+}
+
+// Desktop drag and drop: anywhere on the launcher window. While a file is
+// over it only the window's edge lights up (style.css body.dropping).
+function receivedSummary(r) {
+  return [r.added && '게임·디스크·테이프 ' + r.added, r.bios && 'BIOS ' + r.bios, r.saves && '저장 ' + r.saves,
+    r.known && '이미 있음 ' + r.known, r.unknown && 'MSX 파일 아님 ' + r.unknown].filter(Boolean).join(' · ');
+}
+// What a drop (or a game) brought in: ask keep / play from there the first
+// time (as files from other apps), else the list to start one from.
+async function showReceived(r, lead) {
+  const sum = receivedSummary(r);
+  const items = (r.items || []).map((x) => state.roms.find((e) => e.path === x.path) || { name: x.name, path: x.path, kind: x.kind, size: 0, outside: x.outside });
+  if (r.bios && window.Pages) { try { await Pages.usableReal(true); } catch (e) { /* ignore */ } }
+  if (!items.length) {
+    toast(sum ? sum + (r.bios ? ' · 설정 › 기본 기종에서 새 기종을 고를 수 있습니다' : '') : '넣을 MSX 파일이 없었습니다');
+    return;
+  }
+  if (!window.Pages) { toast(sum); return; }
+  if (r.ask) {
+    Pages.askKeep(items, async (out, kept) => {
+      if (kept) await refresh();
+      Pages.openReceived(out, kept, true, sum);
+    }, lead + ' 라이브러리에 보관하면 원본을 옮기거나 지워도 계속 할 수 있습니다.');
+    return;
+  }
+  Pages.openReceived(items, !items.every((e) => e.outside), false, sum);
+}
+async function takeDropped(paths) {
+  if (!paths || !paths.length) return;
+  toast('정리하는 중…');
+  let r;
+  try { r = await invoke('drop_files', { paths }); } catch (e) { toast('파일을 넣지 못했습니다: ' + e); return; }
+  await refresh();
+  showReceived(r, '끌어다 놓은 파일입니다.');
+}
+if (DESKTOP && window.__TAURI__.webview && window.__TAURI__.webview.getCurrentWebview) {
+  window.__TAURI__.webview.getCurrentWebview().onDragDropEvent((ev) => {
+    const p = ev.payload || {};
+    if (p.type === 'enter' || p.type === 'over') document.body.classList.add('dropping');
+    else if (p.type === 'leave') document.body.classList.remove('dropping');
+    else if (p.type === 'drop') { document.body.classList.remove('dropping'); takeDropped(p.paths); }
   });
 }

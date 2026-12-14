@@ -13,9 +13,14 @@
 //! One window at a time: while a game runs the launcher window is hidden, and
 //! it comes back when openMSX closes. No second window stays on screen.
 //!
+//! Files dropped on the launcher are sorted by intake.rs; files put into a
+//! game from outside (dropped on openMSX's window) are found in openMSX's
+//! recent lists when it closes and sorted the same way. An existing openMSX
+//! folder can be linked or copied (openmsx_home.rs).
+//!
 //! What the Android build does in Kotlin and is not here yet (see
 //! docs/BUILD-desktop.md): the web game menu over the game, auto saves on
-//! leaving, per-game memory, file intake ("open with"), BIOS import pickers.
+//! leaving, per-game memory, BIOS import pickers.
 
 use crate::LaunchArgs;
 use std::path::{Path, PathBuf};
@@ -115,11 +120,19 @@ fn tcl_brace(s: &str) -> String {
 /// __filepool, read from settings.xml before the machine starts) is set to
 /// the user folder's share/systemroms and share/software, then the bundled
 /// system data. Other settings in the file are kept.
-fn set_filepool(user_data: &Path, root: &Path, sys: Option<&Path>) {
+/// A linked openMSX folder's share/systemroms and share/software follow the
+/// user folder's (openmsx_home.rs).
+fn set_filepool(user_data: &Path, root: &Path, sys: Option<&Path>, linked: &(Vec<PathBuf>, Vec<PathBuf>)) {
     let mut entries = vec![
         format!("-path {} -types system_rom", tcl_brace(&root.join("share/systemroms").to_string_lossy())),
         format!("-path {} -types {{rom disk tape}}", tcl_brace(&root.join("share/software").to_string_lossy())),
     ];
+    for d in &linked.0 {
+        entries.push(format!("-path {} -types system_rom", tcl_brace(&d.to_string_lossy())));
+    }
+    for d in &linked.1 {
+        entries.push(format!("-path {} -types {{rom disk tape}}", tcl_brace(&d.to_string_lossy())));
+    }
     if let Some(s) = sys {
         entries.push(format!("-path {} -types system_rom", tcl_brace(&s.join("systemroms").to_string_lossy())));
         entries.push(format!("-path {} -types {{rom disk tape}}", tcl_brace(&s.join("software").to_string_lossy())));
@@ -319,8 +332,12 @@ pub fn launch(app: &tauri::AppHandle, root: PathBuf, args: LaunchArgs) -> Result
         let sys = system_data(app);
         let (user_data, ui) = app_dirs(app)?;
         move_old_settings(&root, &user_data);
-        set_filepool(&user_data, &root, sys.as_deref());
+        let linked = crate::openmsx_home::linked(&ui);
+        set_filepool(&user_data, &root, sys.as_deref(), &linked);
         apply_imgui_ini(&user_data);
+        // Files put in from outside during the game (dropped on openMSX's
+        // window, or picked in its menu) show up in its recent lists.
+        let recent = crate::intake::recent_media(&user_data);
         let mut cmd = Command::new(openmsx_bin());
         cmd.args(args_for(&root, sys.as_deref(), Some(&ui), &args));
         cmd.env("OPENMSX_HOME", &root);
@@ -345,9 +362,9 @@ pub fn launch(app: &tauri::AppHandle, root: PathBuf, args: LaunchArgs) -> Result
             cmd.creation_flags(CREATE_NO_WINDOW);
         }
         let child = cmd.spawn().map_err(|e| format!("openMSX를 시작하지 못했습니다: {e}"))?;
-        Ok::<_, String>((child, log))
+        Ok::<_, String>((child, log, (user_data, ui, recent, linked)))
     })();
-    let (mut child, log) = match started {
+    let (mut child, log, (user_data, ui, recent, linked)) = match started {
         Ok(v) => v,
         Err(e) => {
             RUNNING.store(false, Ordering::SeqCst);
@@ -377,6 +394,12 @@ pub fn launch(app: &tauri::AppHandle, root: PathBuf, args: LaunchArgs) -> Result
                 .map(|s| s.lines().rev().filter(|l| !l.trim().is_empty()).take(4).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n"))
                 .unwrap_or_default()
         };
+        // Sorted like a drop on the launcher; the launcher asks whether to
+        // keep them when the choice is still "ask".
+        let mut all_linked = linked.0.clone();
+        all_linked.extend(linked.1.iter().cloned());
+        let fresh = crate::intake::new_outside(&recent, &crate::intake::recent_media(&user_data), &root, &ui, &all_linked);
+        let received = (!fresh.is_empty()).then(|| crate::intake::Intake::new(&root, &ui, linked.1.clone(), linked.0.clone()).take_all(&fresh));
         let _ = app.emit(
             "openmsx-exit",
             serde_json::json!({
@@ -384,6 +407,7 @@ pub fn launch(app: &tauri::AppHandle, root: PathBuf, args: LaunchArgs) -> Result
                 "code": status.ok().and_then(|s| s.code()),
                 "seconds": t0.elapsed().as_secs(),
                 "log": tail,
+                "received": received,
             }),
         );
     });
@@ -450,14 +474,15 @@ mod tests {
     fn filepool_kept_in_settings() {
         let d = tmp("pool");
         let (root, sys) = (Path::new("/u"), Path::new("/s"));
-        set_filepool(&d, root, Some(sys));
+        set_filepool(&d, root, Some(sys), &(vec![], vec![]));
         let a = std::fs::read_to_string(d.join("settings.xml")).unwrap();
         assert!(a.contains("<setting id=\"__filepool\">{-path {/u/share/systemroms} -types system_rom}"));
         // openMSX rewrote it with another setting: ours is replaced, theirs kept.
         std::fs::write(d.join("settings.xml"), a.replace("<settings>\n    <setting", "<settings>\n    <setting id=\"scanline\">20</setting>\n    <setting")).unwrap();
-        set_filepool(&d, Path::new("/v"), Some(sys));
+        set_filepool(&d, Path::new("/v"), Some(sys), &(vec![PathBuf::from("/o/share/systemroms")], vec![]));
         let b = std::fs::read_to_string(d.join("settings.xml")).unwrap();
         assert!(b.contains("scanline") && b.contains("/v/share/software") && !b.contains("/u/share"));
+        assert!(b.contains("{-path {/o/share/systemroms} -types system_rom}"));
         assert_eq!(b.matches("__filepool").count(), 1);
     }
 }
