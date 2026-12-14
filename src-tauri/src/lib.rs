@@ -95,12 +95,13 @@ fn rom_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
         for sub in DIRS {
             std::fs::create_dir_all(dir.join(sub)).map_err(|e| e.to_string())?;
         }
+        desktop::write_markers(&dir, &DIRS);
         Ok(dir)
     }
 }
 
 #[cfg(not(target_os = "android"))]
-fn add_media(dir: &std::path::Path, depth: u32, out: &mut Vec<RomEntry>) {
+fn add_media(root: &std::path::Path, dir: &std::path::Path, depth: u32, out: &mut Vec<RomEntry>) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -110,14 +111,19 @@ fn add_media(dir: &std::path::Path, depth: u32, out: &mut Vec<RomEntry>) {
         let Ok(meta) = entry.metadata() else { continue };
         if meta.is_dir() {
             if depth < 3 {
-                add_media(&entry.path(), depth + 1, out);
+                add_media(root, &entry.path(), depth + 1, out);
             }
             continue;
         }
         let Some(kind) = kind_of(&name) else { continue };
         out.push(RomEntry {
             name,
-            path: entry.path().to_string_lossy().into_owned(),
+            // Relative to the user folder with '/', as on Android, so the
+            // launcher's per-game records don't depend on where it is.
+            path: entry.path().strip_prefix(root).map_or_else(
+                |_| entry.path().to_string_lossy().into_owned(),
+                |r| r.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/"),
+            ),
             kind: kind.into(),
             size: meta.len(),
             outside: false,
@@ -132,8 +138,8 @@ struct MediaList {
     items: Vec<RomEntry>,
 }
 
-/// ROM, disk and tape files in share/software. On Android `path` is
-/// relative to the user folder; launch takes it as is.
+/// ROM, disk and tape files in share/software. `path` is relative to the
+/// user folder (share/software/...); launch takes it as is.
 #[tauri::command]
 async fn list_roms(app: tauri::AppHandle) -> Result<Vec<RomEntry>, String> {
     #[cfg(target_os = "android")]
@@ -148,7 +154,7 @@ async fn list_roms(app: tauri::AppHandle) -> Result<Vec<RomEntry>, String> {
     {
         let root = rom_dir(&app)?;
         let mut out = Vec::new();
-        add_media(&root.join("share/software"), 0, &mut out);
+        add_media(&root, &root.join("share/software"), 0, &mut out);
         out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
         Ok(out)
     }
@@ -415,8 +421,7 @@ async fn game_memory(app: tauri::AppHandle, name: String, clear: Option<bool>) -
     }
     #[cfg(not(target_os = "android"))]
     {
-        let _ = (&app, &name, &clear);
-        Ok(serde_json::json!({ "count": 0, "memory": {} }))
+        desktop::game_memory(&app, &name, clear.unwrap_or(false))
     }
 }
 
@@ -501,7 +506,7 @@ pub fn run() {
         .setup(|_app, _api| {
             #[cfg(target_os = "android")]
             {
-                let handle = _api.register_android_plugin("org.openmsx.mobile", "OpenMSXPlugin")?;
+                let handle = _api.register_android_plugin("io.github.muhanpong.omnimsx", "OpenMSXPlugin")?;
                 _app.manage(Native(handle));
             }
             Ok(())

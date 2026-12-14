@@ -29,8 +29,27 @@ The Windows installers are not code-signed, so SmartScreen warns on install.
   to `omnimsx`; its own name so the .deb doesn't clash with a distro `openmsx`
   package). openMSX's system data (machines, extensions, C-BIOS, scripts) ships
   as resources `openmsx-share/` and is passed as `OPENMSX_SYSTEM_DATA`.
-- The user folder is `Documents/OmniMSX` (`~/Documents/OmniMSX` when no XDG
-  documents folder is set), used as `OPENMSX_HOME`, same layout as Android.
+- Three places, the same split as Android (app ID `io.github.muhanpong.omnimsx`):
+
+  | | Windows | Linux | Android |
+  |---|---|---|---|
+  | User folder (`OPENMSX_HOME`) | `Documents\OmniMSX` | XDG documents folder `/OmniMSX` (e.g. `~/문서/OmniMSX`; `~/Documents` if unset) | `Documents/OmniMSX` (folder grant; openMSX runs on a private mirror) |
+  | openMSX settings (`OPENMSX_USER_DATA`) | `%APPDATA%\io.github.muhanpong.omnimsx\openmsx` | `~/.local/share/io.github.muhanpong.omnimsx/openmsx` | `filesDir/home/share` |
+  | OmniMSX records | `%APPDATA%\io.github.muhanpong.omnimsx\ui` | `~/.local/share/io.github.muhanpong.omnimsx/ui` | `filesDir/ui` |
+
+  - User folder: `share/systemroms`, `share/software`, `persistent/` (SRAM,
+    disk work copies `persistent/disks/<game>/`, console history),
+    `savestates/`, `screenshots/`, `replays/` (`videos/`, `soundlogs/` when
+    used), `.omnimsx` marker (`OmniMSX layout 1`) in it and each layout folder.
+  - openMSX settings: `settings.xml`, `imgui.ini`, `layouts/`, `.filecache`.
+    The app keeps `__filepool` in `settings.xml` pointing at the user folder's
+    `share/systemroms` and `share/software` (then the bundled data), since
+    openMSX would otherwise look for them in this folder.
+  - OmniMSX records: `game/<game>.json` (settings remembered per game),
+    `romtype/<game>`, `openmsx-log.txt`. The launcher's own state (profiles,
+    recent list) is in the webview storage under the same app ID.
+- Library paths are relative to the user folder (`share/software/...`), as on
+  Android. Disks run from a work copy, so library files stay unchanged.
 - `src-tauri/tauri.linux.conf.json` / `tauri.windows.conf.json` add the
   sidecar, resources and a desktop-sized window. Android doesn't read them.
 
@@ -59,7 +78,7 @@ Without staging, a developer build uses `$OPENMSX_BIN` or `openmsx` on PATH.
   launcher settings and 이어하기 (loads `<game>_auto` if there is one).
 - While a game runs the launcher window is hidden; it comes back when openMSX
   closes. A start that fails shows the end of openMSX's log as a toast
-  (`openmsx.log` in the app's log folder).
+  (`ui/openmsx-log.txt`).
 - openMSX's Quick Setup Editor, reverse bar, OSD icons and status bar start
   closed, as on Android. Its own menu bar stays: it is the only in-game menu
   on the desktop for now.
@@ -70,7 +89,8 @@ Without staging, a developer build uses `$OPENMSX_BIN` or `openmsx` on PATH.
   talks to openMSX over its control socket. The desktop needs the same inside
   the one window (no second window): e.g. openMSX rendering into a child of
   the Tauri window, or the menu drawn by openMSX itself.
-- **Auto save on leaving** (`<game>_auto` on pause) and per-game memory.
+- **Auto save on leaving** (`<game>_auto` on pause). Per-game memory and
+  the mapper are read at start, but only the in-game menu writes them.
 - **Pickers**: BIOS import (files / folder / zip), 파일 열기, "open with" /
   file association. Today files go into `share/systemroms` and
   `share/software` by hand.

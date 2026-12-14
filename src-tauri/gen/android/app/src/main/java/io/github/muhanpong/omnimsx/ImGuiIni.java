@@ -1,4 +1,4 @@
-package org.openmsx.mobile;
+package io.github.muhanpong.omnimsx;
 
 import java.io.File;
 import java.nio.charset.StandardCharsets;

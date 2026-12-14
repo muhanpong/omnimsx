@@ -2,6 +2,14 @@
 //! app: Tauri sidecar `omnimsx-openmsx` (its own name, so the .deb doesn't
 //! clash with a distro openmsx package), data under resources `openmsx-share`.
 //!
+//! Where things live (same split as Android, see docs/BUILD-desktop.md):
+//! - user folder Documents/OmniMSX = OPENMSX_HOME: system ROMs, library,
+//!   persistent (SRAM, disk work copies), savestates, screenshots, replays.
+//! - <app data>/openmsx = OPENMSX_USER_DATA: openMSX's own settings
+//!   (settings.xml, imgui.ini, layouts, .filecache).
+//! - <app data>/ui: OmniMSX's own records (game/<game>.json, romtype/,
+//!   openmsx-log.txt), the same names as filesDir/ui on Android.
+//!
 //! One window at a time: while a game runs the launcher window is hidden, and
 //! it comes back when openMSX closes. No second window stays on screen.
 //!
@@ -59,11 +67,137 @@ fn tcl_word(s: &str) -> String {
     format!("{{{}}}", s.replace(['{', '}', '\\'], ""))
 }
 
+/// <app data>/openmsx (openMSX settings) and <app data>/ui (app records).
+pub fn app_dirs(app: &tauri::AppHandle) -> Result<(PathBuf, PathBuf), String> {
+    let base = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let (omsx, ui) = (base.join("openmsx"), base.join("ui"));
+    std::fs::create_dir_all(&omsx).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&ui).map_err(|e| e.to_string())?;
+    Ok((omsx, ui))
+}
+
+/// Builds before the split kept openMSX's settings in the user folder's
+/// share/: move them over once, drop the old sha1 cache.
+fn move_old_settings(root: &Path, user_data: &Path) {
+    for name in ["settings.xml", "imgui.ini", "layouts"] {
+        let (from, to) = (root.join("share").join(name), user_data.join(name));
+        if from.exists() && !to.exists() {
+            let _ = std::fs::rename(&from, &to);
+        }
+    }
+    let _ = std::fs::remove_file(root.join("share/.filecache"));
+}
+
+const MARKER: &str = ".omnimsx";
+const LAYOUT: &str = "OmniMSX layout 1\n";
+
+/// The marker Android's OmniStorage writes into the folder and each layout
+/// folder, so either app recognises a folder the other made.
+pub fn write_markers(root: &Path, dirs: &[&str]) {
+    for d in std::iter::once("").chain(dirs.iter().copied()) {
+        let f = root.join(d).join(MARKER);
+        if !f.exists() {
+            let _ = std::fs::write(&f, LAYOUT);
+        }
+    }
+}
+
+fn xml_escape(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+fn tcl_brace(s: &str) -> String {
+    format!("{{{}}}", s.replace(['{', '}'], ""))
+}
+
+/// openMSX looks for system ROMs and software in its user data folder by
+/// default, which is now <app data>/openmsx. The search list (the setting
+/// __filepool, read from settings.xml before the machine starts) is set to
+/// the user folder's share/systemroms and share/software, then the bundled
+/// system data. Other settings in the file are kept.
+fn set_filepool(user_data: &Path, root: &Path, sys: Option<&Path>) {
+    let mut entries = vec![
+        format!("-path {} -types system_rom", tcl_brace(&root.join("share/systemroms").to_string_lossy())),
+        format!("-path {} -types {{rom disk tape}}", tcl_brace(&root.join("share/software").to_string_lossy())),
+    ];
+    if let Some(s) = sys {
+        entries.push(format!("-path {} -types system_rom", tcl_brace(&s.join("systemroms").to_string_lossy())));
+        entries.push(format!("-path {} -types {{rom disk tape}}", tcl_brace(&s.join("software").to_string_lossy())));
+    }
+    let value: Vec<String> = entries.iter().map(|e| format!("{{{e}}}")).collect();
+    let setting = format!("<setting id=\"__filepool\">{}</setting>", xml_escape(&value.join(" ")));
+    let f = user_data.join("settings.xml");
+    let xml = match std::fs::read_to_string(&f) {
+        Err(_) => format!(
+            "<?xml version=\"1.0\" ?>\n<!DOCTYPE settings SYSTEM 'settings.dtd'>\n<settings>\n  <settings>\n    {setting}\n  </settings>\n</settings>\n"
+        ),
+        Ok(old) => {
+            if let Some(a) = old.find("<setting id=\"__filepool\">") {
+                let Some(len) = old[a..].find("</setting>") else { return };
+                format!("{}{}{}", &old[..a], setting, &old[a + len + "</setting>".len()..])
+            } else if let Some(a) = old.find("<settings>").and_then(|o| old[o + 10..].find("<settings>").map(|i| o + 10 + i + 10)) {
+                format!("{}\n    {}{}", &old[..a], setting, &old[a..])
+            } else if let Some(a) = old.find("<settings/>") {
+                format!("{}<settings>\n    {}\n  </settings>{}", &old[..a], setting, &old[a + 11..])
+            } else {
+                return; // not a file we understand: leave it to openMSX
+            }
+        }
+    };
+    let _ = std::fs::write(&f, xml);
+}
+
+/// Disks run from a work copy, persistent/disks/<game>/<file>, made the
+/// first time (as on Android), so the library file stays as it was.
+fn work_copy(root: &Path, disk: &Path) -> PathBuf {
+    let name = disk.file_name().unwrap_or_default();
+    let dst = root.join("persistent/disks").join(game_base(&disk.to_string_lossy())).join(name);
+    if dst.exists() {
+        return dst;
+    }
+    let ok = dst.parent().is_some_and(|p| std::fs::create_dir_all(p).is_ok()) && std::fs::copy(disk, &dst).is_ok();
+    if ok {
+        dst
+    } else {
+        let _ = std::fs::remove_file(&dst);
+        disk.to_path_buf()
+    }
+}
+
+/// ui/game/<game>.json: settings the game menu remembered ({"settings":
+/// {name: value}, "exts": [..]}), applied after the library's commands.
+fn read_game_memory(ui: &Path, game: &str) -> serde_json::Value {
+    std::fs::read_to_string(ui.join("game").join(format!("{game}.json")))
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .filter(serde_json::Value::is_object)
+        .unwrap_or_else(|| serde_json::json!({}))
+}
+
+/// The game_memory command: name is the game's file; clear forgets it.
+pub fn game_memory(app: &tauri::AppHandle, name: &str, clear: bool) -> Result<serde_json::Value, String> {
+    let (_, ui) = app_dirs(app)?;
+    let game = game_base(name);
+    if clear {
+        let _ = std::fs::remove_file(ui.join("game").join(format!("{game}.json")));
+    }
+    let o = read_game_memory(&ui, &game);
+    let n = o.get("settings").and_then(|s| s.as_object()).map_or(0, |m| m.len()) + usize::from(o.get("exts").is_some());
+    Ok(serde_json::json!({ "count": n, "memory": o }))
+}
+
+/// ui/romtype/<game>: the mapper picked for a ROM (openMSX -romtype).
+fn read_rom_type(ui: &Path, game: &str) -> Option<String> {
+    let t = std::fs::read_to_string(ui.join("romtype").join(game)).ok()?;
+    let t = t.trim();
+    (!t.is_empty() && t.len() <= 40 && t.chars().all(|c| c.is_ascii_alphanumeric() || "_+-".contains(c))).then(|| t.to_string())
+}
+
 /// openMSX's own windows the app keeps closed (as ImGuiIni.java on Android):
 /// the Quick Setup Editor that opens on a fresh install, reverse bar, OSD
 /// icons, info messages and status bar. Its menu bar stays on the desktop:
 /// until the web game menu is ported it is the only in-game menu.
-fn apply_imgui_ini(home: &Path) {
+fn apply_imgui_ini(user_data: &Path) {
     const KEYS: [(&str, &str, &str); 5] = [
         ("[openmsx][machine]", "showQuickSetupEditor", "0"),
         ("[openmsx][reverse bar]", "show", "0"),
@@ -71,7 +205,7 @@ fn apply_imgui_ini(home: &Path) {
         ("[openmsx][messages]", "osdActions", "[0 0 0]"),
         ("[openmsx][manager]", "statusBarVisible", "0"),
     ];
-    let f = home.join("share").join("imgui.ini");
+    let f = user_data.join("imgui.ini");
     let mut lines: Vec<String> = std::fs::read_to_string(&f)
         .map(|s| s.lines().map(str::to_string).collect())
         .unwrap_or_default();
@@ -102,17 +236,27 @@ fn apply_imgui_ini(home: &Path) {
             }
         }
     }
-    let _ = std::fs::create_dir_all(home.join("share"));
     let _ = std::fs::write(&f, lines.join("\n") + "\n");
 }
 
-pub fn args_for(root: &Path, sys: Option<&Path>, args: &LaunchArgs) -> Vec<String> {
-    let abs = |p: &String| root.join(p).to_string_lossy().into_owned();
+pub fn args_for(root: &Path, sys: Option<&Path>, ui: Option<&Path>, args: &LaunchArgs) -> Vec<String> {
+    let abs = |p: &String| root.join(p);
+    let media = args.cart.as_ref().or(args.disk.as_ref()).or(args.tape.as_ref());
+    let game = media.map(|m| game_base(m));
+    let memory = match (ui, &game) {
+        (Some(ui), Some(g)) => read_game_memory(ui, g),
+        _ => serde_json::json!({}),
+    };
     let mut out: Vec<String> = vec!["-machine".into(), args.machine.clone()];
     // Extensions before the media (a disk drive extension must exist before
-    // -diska). Unknown names would stop openMSX from starting, so only the
-    // ones found in the system or user share/extensions are passed.
-    for e in &args.exts {
+    // -diska): the ones last used in the game menu, else the profile's.
+    // Unknown names would stop openMSX from starting, so only the ones found
+    // in the system or user share/extensions are passed.
+    let exts: Vec<String> = match memory.get("exts").and_then(|e| e.as_array()) {
+        Some(m) => m.iter().filter_map(|v| v.as_str().map(str::to_string)).collect(),
+        None => args.exts.clone(),
+    };
+    for e in &exts {
         if e.is_empty() || !e.chars().all(|c| c.is_ascii_alphanumeric() || "_+.-".contains(c)) {
             continue;
         }
@@ -124,21 +268,36 @@ pub fn args_for(root: &Path, sys: Option<&Path>, args: &LaunchArgs) -> Vec<Strin
         }
     }
     if let Some(c) = &args.cart {
-        out.extend(["-cart".into(), abs(c)]);
+        out.extend(["-cart".into(), abs(c).to_string_lossy().into_owned()]);
+        // Mapper picked for this game; openMSX wants it right after the ROM.
+        if let (Some(ui), Some(g)) = (ui, &game) {
+            if let Some(rt) = read_rom_type(ui, g) {
+                out.extend(["-romtype".into(), rt]);
+            }
+        }
     }
     if let Some(d) = &args.disk {
-        out.extend(["-diska".into(), abs(d)]);
+        out.extend(["-diska".into(), work_copy(root, &abs(d)).to_string_lossy().into_owned()]);
     }
     if let Some(t) = &args.tape {
         out.extend(["-command".into(), "catch {set autoruncassettes on}".into()]);
-        out.extend(["-cassetteplayer".into(), abs(t)]);
+        out.extend(["-cassetteplayer".into(), abs(t).to_string_lossy().into_owned()]);
     }
     for c in &args.commands {
         out.extend(["-command".into(), c.clone()]);
     }
+    // Settings the game menu remembered win over the library's.
+    if let Some(m) = memory.get("settings").and_then(|s| s.as_object()) {
+        for (k, v) in m {
+            if k.is_empty() || k.len() > 60 || !k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                continue;
+            }
+            let v = v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string());
+            out.extend(["-command".into(), format!("catch {{set {k} {}}}", tcl_word(&v))]);
+        }
+    }
     if args.resume {
-        if let Some(media) = args.cart.as_ref().or(args.disk.as_ref()).or(args.tape.as_ref()) {
-            let g = game_base(media);
+        if let Some(g) = &game {
             out.extend([
                 "-command".into(),
                 format!(
@@ -158,19 +317,20 @@ pub fn launch(app: &tauri::AppHandle, root: PathBuf, args: LaunchArgs) -> Result
     }
     let started = (|| {
         let sys = system_data(app);
-        apply_imgui_ini(&root);
+        let (user_data, ui) = app_dirs(app)?;
+        move_old_settings(&root, &user_data);
+        set_filepool(&user_data, &root, sys.as_deref());
+        apply_imgui_ini(&user_data);
         let mut cmd = Command::new(openmsx_bin());
-        cmd.args(args_for(&root, sys.as_deref(), &args));
+        cmd.args(args_for(&root, sys.as_deref(), Some(&ui), &args));
         cmd.env("OPENMSX_HOME", &root);
+        cmd.env("OPENMSX_USER_DATA", &user_data);
         if let Some(s) = &sys {
             cmd.env("OPENMSX_SYSTEM_DATA", s);
         }
-        // openMSX's output goes to a log next to the app's own logs, for
-        // 진단 정보 and for the error shown when it stops at once.
-        let log = app.path().app_log_dir().ok().map(|d| {
-            let _ = std::fs::create_dir_all(&d);
-            d.join("openmsx.log")
-        });
+        // openMSX's output: ui/openmsx-log.txt (as on Android), for 진단 정보
+        // and for the error shown when it stops at once.
+        let log = Some(ui.join("openmsx-log.txt"));
         if let Some(f) = log.as_ref().and_then(|p| std::fs::File::create(p).ok()) {
             if let Ok(f2) = f.try_clone() {
                 cmd.stdout(Stdio::from(f2));
@@ -234,6 +394,25 @@ pub fn launch(app: &tauri::AppHandle, root: PathBuf, args: LaunchArgs) -> Result
 mod tests {
     use super::*;
 
+    fn tmp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("omnimsx-test-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn args(cart: Option<&str>, disk: Option<&str>) -> LaunchArgs {
+        LaunchArgs {
+            machine: "C-BIOS_MSX2+".into(),
+            cart: cart.map(Into::into),
+            disk: disk.map(Into::into),
+            tape: None,
+            commands: vec!["set x 1".into()],
+            exts: vec!["bad name".into()],
+            resume: true,
+        }
+    }
+
     #[test]
     fn game_base_matches_android() {
         assert_eq!(game_base("share/software/Nemesis 2 (1987).rom"), "Nemesis_2__1987_");
@@ -241,18 +420,44 @@ mod tests {
     }
 
     #[test]
-    fn args_order() {
-        let a = LaunchArgs {
-            machine: "C-BIOS_MSX2+".into(),
-            cart: Some("share/software/a.rom".into()),
-            disk: None,
-            tape: None,
-            commands: vec!["set x 1".into()],
-            exts: vec!["bad name".into()],
-            resume: true,
-        };
-        let v = args_for(Path::new("/r"), None, &a);
-        assert_eq!(v[0..4], ["-machine", "C-BIOS_MSX2+", "-cart", "/r/share/software/a.rom"]);
+    fn args_order_memory_and_romtype() {
+        let root = tmp("args");
+        let ui = root.join("ui");
+        std::fs::create_dir_all(ui.join("game")).unwrap();
+        std::fs::create_dir_all(ui.join("romtype")).unwrap();
+        std::fs::write(ui.join("romtype/a"), "ASCII8\n").unwrap();
+        std::fs::write(ui.join("game/a.json"), r#"{"settings":{"scanline":"20","bad key":"1"}}"#).unwrap();
+        let v = args_for(&root, None, Some(&ui), &args(Some("share/software/a.rom"), None));
+        let cart = root.join("share/software/a.rom").to_string_lossy().into_owned();
+        assert_eq!(v[0..6], ["-machine".to_string(), "C-BIOS_MSX2+".into(), "-cart".into(), cart, "-romtype".into(), "ASCII8".into()]);
+        assert!(v.contains(&"catch {set scanline {20}}".to_string()));
+        assert!(!v.iter().any(|a| a.contains("bad key")));
         assert!(v.last().unwrap().contains("loadstate {a_auto}"));
+    }
+
+    #[test]
+    fn disk_runs_from_work_copy() {
+        let root = tmp("disk");
+        std::fs::create_dir_all(root.join("share/software")).unwrap();
+        std::fs::write(root.join("share/software/g.dsk"), b"disk").unwrap();
+        let v = args_for(&root, None, None, &args(None, Some("share/software/g.dsk")));
+        let copy = root.join("persistent/disks/g/g.dsk");
+        assert_eq!(v[3], copy.to_string_lossy());
+        assert_eq!(std::fs::read(&copy).unwrap(), b"disk");
+    }
+
+    #[test]
+    fn filepool_kept_in_settings() {
+        let d = tmp("pool");
+        let (root, sys) = (Path::new("/u"), Path::new("/s"));
+        set_filepool(&d, root, Some(sys));
+        let a = std::fs::read_to_string(d.join("settings.xml")).unwrap();
+        assert!(a.contains("<setting id=\"__filepool\">{-path {/u/share/systemroms} -types system_rom}"));
+        // openMSX rewrote it with another setting: ours is replaced, theirs kept.
+        std::fs::write(d.join("settings.xml"), a.replace("<settings>\n    <setting", "<settings>\n    <setting id=\"scanline\">20</setting>\n    <setting")).unwrap();
+        set_filepool(&d, Path::new("/v"), Some(sys));
+        let b = std::fs::read_to_string(d.join("settings.xml")).unwrap();
+        assert!(b.contains("scanline") && b.contains("/v/share/software") && !b.contains("/u/share"));
+        assert_eq!(b.matches("__filepool").count(), 1);
     }
 }
