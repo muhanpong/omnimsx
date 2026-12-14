@@ -115,6 +115,29 @@ jobs:
             timeout 60 xvfb-run -a out/openmsx/openmsx -machine C-BIOS_MSX2+ -command 'after realtime 5 exit' 2>&1 | tail -20
           echo "::notice title=openMSX ${{ matrix.target }}::starts and boots C-BIOS"
 
+      # The desktop app keeps openMSX's settings apart (OPENMSX_USER_DATA) and
+      # points its search list (__filepool in settings.xml, as desktop.rs
+      # writes it) at the user folder: openMSX must take that list.
+      - name: Check the settings split
+        if: matrix.target == 'linux'
+        continue-on-error: true
+        run: |
+          u="$RUNNER_TEMP/user"; d="$RUNNER_TEMP/userdata"; mkdir -p "$u/share/systemroms" "$u/share/software" "$d"
+          cat > "$d/settings.xml" <<XML
+          <?xml version="1.0" ?>
+          <!DOCTYPE settings SYSTEM 'settings.dtd'>
+          <settings>
+            <settings>
+              <setting id="__filepool">{-path {$u/share/systemroms} -types system_rom} {-path {$u/share/software} -types {rom disk tape}}</setting>
+            </settings>
+          </settings>
+          XML
+          out=$(OPENMSX_HOME="$u" OPENMSX_USER_DATA="$d" OPENMSX_SYSTEM_DATA=out/openmsx/share SDL_AUDIODRIVER=dummy \
+            timeout 60 xvfb-run -a out/openmsx/openmsx -machine C-BIOS_MSX2+ -command 'puts stderr "POOL [set __filepool]"' -command 'after realtime 3 exit' 2>&1 | grep '^POOL' || true)
+          echo "$out"
+          case $out in *"$u/share/systemroms"*) echo "::notice title=settings split::openMSX reads the user folder's systemroms/software from OPENMSX_USER_DATA/settings.xml" ;;
+            *) echo "::error title=settings split::__filepool not taken: ${out:-no output}"; exit 1 ;; esac
+
       - name: Report failure
         if: failure()
         run: |
