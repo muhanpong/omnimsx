@@ -438,7 +438,7 @@ function tabHold(id) {
       return [...diskSetItems(), ...slots.slice(0, 4).map(([sl, path]) => {
         const [lab, kind] = MEDIA_LABEL[sl];
         return item(lab + (path ? ' 바꾸기' : ' 넣기'), inTab('media', () => openDevice(sl, kind, lab)));
-      })];
+      }), bridge.pickFiles ? item('새 파일 열기', () => pickPhone('')) : null];
     }
     case 'video': return [...(() => { const vs = vsources(); return vs.all.length > 1 ? vs.all.filter((v) => v !== vs.cur).map((v) => item('출력: ' + (VSRC_LABEL[v] || v), () => setVsource(v))) : []; })(),
       item('세부 설정', inTab('video', openVideoDetail)), item('호환성 · 성능', inTab('video', openCompat)),
@@ -805,7 +805,11 @@ function insertMedia(slot, kind, f) {
 
 function renderMedia(body) {
   const slots = tclList(tclOk('mobileui::media')).map(tclList);
-  if (!slots.length) { body.append(note('이 기종에는 교체할 수 있는 미디어 슬롯이 없습니다.')); return; }
+  if (!slots.length) {
+    body.append(note('이 기종에는 교체할 수 있는 미디어 슬롯이 없습니다.'));
+    if (bridge.pickFiles) body.append(navRow('새 파일 열기', '휴대폰에서 상태 저장·리플레이·BASIC 텍스트 고르기', () => pickPhone('')));
+    return;
+  }
   const used = slots.filter(([, p]) => p), empty = slots.filter(([s, p]) => !p && s !== 'hda');
 
   // Disk set chips: the other disks of the inserted disk's set, one tap to swap.
@@ -853,7 +857,8 @@ function renderMedia(body) {
       badge(kind),
       holdable(h('button', { class: 'grow plain', onclick: () => { if (slot !== 'hda') openDevice(slot, kind, lab); } },
         h('div', { class: 'sub' }, lab + ' · 눌러서 바꾸기' + (slot === 'diska' ? ' · 길게 눌러 디스크 세트' : slot.startsWith('cart') ? ' · 길게 눌러 매퍼' : '')), h('div', { class: 'name' }, baseName(path))),
-        () => slot === 'diska' ? diskSetItems() : slot.startsWith('cart') ? mapperItems(slot, path) : []),
+        () => [...(slot === 'diska' ? diskSetItems() : slot.startsWith('cart') ? mapperItems(slot, path) : []),
+          slot !== 'hda' && bridge.pickFiles ? item('휴대폰에서 고르기', () => pickPhone(slot)) : null]),
       btns));
     if (slot.startsWith('cart')) {
       const m = tclOk('mobileui::mapper ' + slot);
@@ -867,6 +872,9 @@ function renderMedia(body) {
       openDevice(s, kind, lab);
     })));
   }
+  // Not in the library yet: the phone's own file picker. What it brings
+  // goes the way a file sent from another app does (받은 파일).
+  if (bridge.pickFiles) body.append(navRow('새 파일 열기', '휴대폰에서 디스크·롬·테이프·상태 저장 고르기', () => pickPhone('')));
   body.append(note('카트리지를 바꾸거나 빼면 MSX를 리셋합니다. 디스크·테이프는 바로 바뀝니다.'));
 }
 
@@ -875,7 +883,7 @@ function openSwap(it) {
   openPage(it.name, (body) => {
     const machine = tclOk('machine_info config_name', '');
     const home = bridge.homePath ? bridge.homePath('') : '';
-    const rel = home && it.path.startsWith(home) ? it.path.slice(home.length).replace(/^\/+/, '') : it.path;
+    const rel = it.rel || (home && it.path.startsWith(home) ? it.path.slice(home.length).replace(/^\/+/, '') : it.path);
     body.append(h('div', { class: 'card' }, badge('ROM'), h('div', { class: 'grow' }, h('div', { class: 'name' }, it.name))),
       h('button', { class: 'btn wide primary', onclick: () => { status('저장하고 새 게임으로 시작합니다…'); bridge.switchToOn(rel, 'ROM', machine); } },
         '새 게임으로 시작', h('span', { class: 'sub' }, ' · ' + machine)),
@@ -904,7 +912,7 @@ function openDevice(slot, kind, lab) {
       const f = search.value.trim().toLowerCase();
       const src = ui.devScope === 'game' ? mine : files;
       const items = src.filter((x) => !f || x.name.toLowerCase().includes(f)).slice(0, 100);
-      if (!items.length) list.append(note('파일이 없습니다. 라이브러리에서 가져오세요.'));
+      if (!items.length) list.append(note(bridge.pickFiles ? '라이브러리에 맞는 파일이 없습니다. 아래에서 휴대폰의 파일을 고르세요.' : '파일이 없습니다. 라이브러리에서 가져오세요.'));
       if (kind === 'DSK' && !ui.ctx.drive) list.prepend(h('div', { class: 'reason' }, '이 기종엔 디스크 드라이브가 없습니다',
         h('button', { class: 'btn small', onclick: () => go('ext.add', { filter: 'fdd' }) }, '디스크 드라이브 확장 ›')));
       for (const it of items) {
@@ -923,6 +931,7 @@ function openDevice(slot, kind, lab) {
     search.oninput = () => { me.q = search.value; draw(); };
     if (ui.devScope === 'all') body.append(search);
     body.append(list); draw();
+    if (bridge.pickFiles) body.append(navRow('휴대폰에서 다른 파일 고르기', '고르면 바로 ' + lab + '에 넣습니다', () => pickPhone(slot)));
   }, 'media.device', { slot, kind });
 }
 
@@ -930,7 +939,7 @@ function openDevice(slot, kind, lab) {
 // OpenMSXActivity pauses, opens the menu and calls onIncoming(json list).
 // A disk of the same set as the one in drive A is put in by default;
 // anything else starts as a new game (this one is auto-saved first).
-window.onIncoming = (json) => {
+window.onIncoming = (json, pickFor) => {
   let list = [];
   try { list = JSON.parse(json); } catch (e) { return; }
   if (!list.length) return;
@@ -967,19 +976,25 @@ window.onIncoming = (json) => {
       const card = h('div', { class: 'card' }, badge(f.kind === 'ROM' || f.kind === 'DSK' || f.kind === 'CAS' ? f.kind : 'EXT'),
         h('div', { class: 'grow' }, h('div', { class: 'name' }, f.name)));
       body.append(card);
-      const sw = (primary) => h('button', { class: 'btn wide' + (primary ? ' primary' : ''), onclick: () => { status('저장하고 전환합니다…'); bridge.switchTo(f.rel, f.kind); } },
+      // Picked from a device page (휴대폰에서 고르기): that device first.
+      const want = pickFor && MEDIA_LABEL[pickFor] && MEDIA_LABEL[pickFor][1] === f.kind && slot(pickFor) && pickFor !== 'carta' ? pickFor : '';
+      if (want && want !== 'diska' && want !== 'cassetteplayer') {
+        body.append(h('button', { class: 'btn wide primary', onclick: () => { if (insertMedia(want, f.kind, f)) { closePage(); closeMenu(); } } },
+          MEDIA_LABEL[want][0] + '에 넣기', f.kind === 'ROM' ? h('span', { class: 'sub' }, ' · 리셋') : null));
+      }
+      const sw = (primary) => h('button', { class: 'btn wide' + (primary && !want ? ' primary' : ''), onclick: () => { status('저장하고 전환합니다…'); bridge.switchTo(f.rel, f.kind); } },
         '새 게임으로 전환', h('span', { class: 'sub' }, ' · 지금 게임은 자동 저장'));
       if (f.kind === 'DSK') {
         const same = disk && disk[1] && setStem(baseName(disk[1])) === setStem(f.name);
-        if (disk) {
-          body.append(h('button', { class: 'btn wide' + (same ? ' primary' : ''), onclick: () => { if (insertMedia('diska', 'DSK', f)) { closePage(); closeMenu(); } } },
+        if (disk && want !== 'diskb') {
+          body.append(h('button', { class: 'btn wide' + (same || want === 'diska' ? ' primary' : ''), onclick: () => { if (insertMedia('diska', 'DSK', f)) { closePage(); closeMenu(); } } },
             '디스크 A에 넣기', same ? h('span', { class: 'sub' }, ' · 같은 게임의 다른 디스크') : null));
         }
         body.append(sw(!same));
       } else if (f.kind === 'ROM') {
         const b = slot('cartb');
         body.append(sw(true));
-        if (b && !b[1]) body.append(h('button', { class: 'btn wide', onclick: () => { if (insertMedia('cartb', 'ROM', f)) { closePage(); closeMenu(); } } }, '카트리지 B에 꽂고 리셋'));
+        if (b && !b[1] && want !== 'cartb') body.append(h('button', { class: 'btn wide', onclick: () => { if (insertMedia('cartb', 'ROM', f)) { closePage(); closeMenu(); } } }, '카트리지 B에 꽂고 리셋'));
       } else if (f.kind === 'CAS') {
         if (slot('cassetteplayer')) body.append(h('button', { class: 'btn wide primary', onclick: () => { if (insertMedia('cassetteplayer', 'CAS', f)) { closePage(); closeMenu(); } } }, '테이프에 넣기'));
         body.append(sw(!slot('cassetteplayer')));
@@ -1002,6 +1017,39 @@ window.onIncoming = (json) => {
       }
     }
   }, 'file.incoming');
+};
+
+// ---------- 휴대폰에서 고르기 (the phone's file picker, in a game) ----------
+// slot '' = 새 파일 열기 on the media tab: any files, several at once; they
+// go the 받은 파일 way. A device page's slot: one file, put straight in when
+// it fits that device and needs no question. Same keep/link rule as files
+// sent from another app (Intake): the saved choice, else the 받은 파일 page asks.
+function pickPhone(slot) {
+  if (!bridge.pickFiles) return;
+  bridge.pickFiles(slot || '', !slot);
+}
+window.onPicking = (n) => status(n > 1 ? '파일 ' + n + '개를 가져오는 중…' : '파일을 가져오는 중…');
+window.onPicked = (json, slot) => {
+  let r = {};
+  try { r = JSON.parse(json); } catch (e) { return; }
+  if (r.error) { status('파일 선택기를 열 수 없습니다', true); return; }
+  const files = r.files || [];
+  readContext();
+  if (!files.length) {
+    if (r.bios) status('시스템 ROM(BIOS) ' + r.bios + '개를 가져왔습니다 · 다음 게임부터 그 기종을 쓸 수 있습니다');
+    else status(r.failed ? '파일을 읽지 못했습니다' : 'MSX 파일이 아닙니다 (롬·디스크·테이프·상태 저장·리플레이·텍스트)', true);
+    return;
+  }
+  const lab = slot && MEDIA_LABEL[slot];
+  const f = files[0];
+  if (lab && files.length === 1 && !f.ask && f.kind === lab[1]) {
+    // Cartridge A is the game itself: new game (recommended) or into this one.
+    if (slot === 'carta' && bridge.switchToOn) { openSwap(f); return; }
+    if (insertMedia(slot, f.kind, f)) { const top = topPage(); if (top && top.id === 'media.device') closePage(); else render(); }
+    return;
+  }
+  window.onIncoming(JSON.stringify(files), slot || '');
+  status(files.length > 1 ? '고른 파일 ' + files.length + '개 · 어떻게 쓸지 고르세요' : '고른 파일 · 어떻게 쓸지 고르세요');
 };
 
 // ---------- 카트리지 매퍼 ----------
@@ -1544,6 +1592,15 @@ function mockBridge() {
       return JSON.stringify({ ok: true, result: '' });
     },
     close() { status('(미리보기) 메뉴 닫기'); },
+    // Preview: ?pick=ask shows the keep question; a slot gets a fitting file.
+    pickFiles(slot, many) {
+      const kind = slot ? (MEDIA_LABEL[slot] || [0, 'ROM'])[1] : '';
+      const ask = /pick=ask/.test(location.search);
+      const one = (name, k) => ({ rel: ask ? 'ref:abc/' + name : 'share/software/' + name, kind: k, name, path: '/x/' + name, ask });
+      const files = kind === 'DSK' ? [one('Sorcerian (Disk 2).dsk', 'DSK')] : kind === 'CAS' ? [one('Zanac.cas', 'CAS')]
+        : kind === 'ROM' ? [one('Aleste.rom', 'ROM')] : [one('Sorcerian (Disk 2).dsk', 'DSK'), one('Nemesis 3.rom', 'ROM')];
+      setTimeout(() => { window.onPicking(files.length); setTimeout(() => window.onPicked(JSON.stringify({ files: many ? files : files.slice(0, 1), bios: 0, failed: 0 }), slot), 300); }, 300);
+    },
     quit() { status('(미리보기) 종료'); },
     launchInfo() { return JSON.stringify({ machine: 'Panasonic_FS-A1GT', cart: 'share/software/roms/nemesis2.rom' }); },
     perfReport() { return JSON.stringify(/slow/.test(location.search) ? { game: 'nemesis2', slow: true, slowNow: true, ratio: 0.83, fps: 41, dismissed: false } : { slow: false }); },
@@ -1560,6 +1617,8 @@ function mockBridge() {
     systemBars() { return localStorage.getItem('mockBars') || '{"hide":true,"cutout":false,"launcher":false}'; },
     setSystemBars(h, c) { localStorage.setItem('mockBars', JSON.stringify({ hide: h, cutout: c, launcher: false })); },
     setRomType(v) { localStorage.setItem('mockRomType', v); },
+    keepReceived(rels, kinds, mode) { return JSON.stringify(JSON.parse(rels).map((r) => mode === 'keep' ? r.replace(/^ref:[^/]*\//, 'share/software/') : r)); },
+    switchTo(rel, kind) { status('(미리보기) 새 게임으로 전환: ' + rel); },
     listMedia() { return JSON.stringify([
       { name: 'nemesis2.rom', path: '/x/roms/nemesis2.rom', kind: 'ROM' },
       { name: 'sorcerian-1.dsk', path: '/x/share/software/disks/sorcerian-1.dsk', kind: 'DSK' },
