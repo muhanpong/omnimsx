@@ -9,6 +9,8 @@ extends Node
 #   records), system/ (the core's share copy)
 
 signal library_changed
+signal storage_changed          # Android: folder linked, or a sync finished
+signal files_received(result: Dictionary)   # Android: "open with"/share
 
 const LAYOUT_MARK := "OmniMSX layout 1"
 const CART_EXT := ["rom", "ri", "mx1", "mx2", "col", "sg", "sc"]
@@ -33,6 +35,11 @@ var extensions: Array = []
 var settings := {"screen": "sharp"}
 var sysrom_sha1 := {}        # sha1 -> path
 var library: Array = []      # [{key, title, files:[path], kind}]
+# Android: the OmniMSX plugin (godot/android/plugin). The user folder is
+# Documents/OmniMSX by the Storage Access Framework; openMSX runs on a
+# private mirror (user_dir) that is synced down and up around games.
+var android: Object = null
+var syncing := false
 
 func _ready() -> void:
 	data_dir = OS.get_user_data_dir()
@@ -40,7 +47,7 @@ func _ready() -> void:
 	if env != "":
 		user_dir = env
 	elif OS.get_name() == "Android":
-		user_dir = data_dir + "/home"   # SAF folder access comes in phase 2
+		user_dir = data_dir + "/home"   # mirror of Documents/OmniMSX
 	else:
 		user_dir = OS.get_system_dir(OS.SYSTEM_DIR_DOCUMENTS) + "/OmniMSX"
 	ensure_layout()
@@ -50,6 +57,80 @@ func _ready() -> void:
 	write_openmsx_settings()
 	scan_sysroms()
 	scan_library()
+	if Engine.has_singleton("OmniMSX"):
+		android = Engine.get_singleton("OmniMSX")
+		android.folder_result.connect(_on_folder_result)
+		android.files_received.connect(func(_n): take_received())
+		if android.hasFolder():
+			sync_down()
+		take_received.call_deferred()
+
+# --- Android user folder ----------------------------------------------------
+
+func has_folder() -> bool:
+	return android == null or android.hasFolder()
+
+# where the user's folder is, as the user knows it
+func folder_label() -> String:
+	if android != null:
+		return android.folderPath() if android.hasFolder() else "연결 안 됨"
+	return user_dir
+
+func request_folder() -> void:
+	if android != null:
+		android.requestFolder()
+
+func _on_folder_result(ok: bool) -> void:
+	if ok:
+		sync_down()
+	storage_changed.emit()
+
+# folder -> mirror, in a worker thread (it reads the whole folder)
+func sync_down() -> void:
+	if android == null or syncing:
+		return
+	syncing = true
+	storage_changed.emit()
+	WorkerThreadPool.add_task(func():
+		android.syncDown(user_dir)
+		_sync_done.call_deferred(true))
+
+# mirror -> folder: what openMSX wrote, and files received here
+func sync_up() -> void:
+	if android == null or syncing:
+		return
+	syncing = true
+	WorkerThreadPool.add_task(func():
+		android.syncUp(user_dir)
+		android.syncUpFolder(user_dir + "/share/systemroms", "share/systemroms")
+		_sync_done.call_deferred(false))
+
+func _sync_done(rescan: bool) -> void:
+	syncing = false
+	if rescan:
+		scan_sysroms()
+		scan_library()
+	storage_changed.emit()
+
+func take_received() -> void:
+	if android == null:
+		return
+	var paths: PackedStringArray = android.received()
+	if paths.is_empty():
+		return
+	var r := receive(paths)
+	for p in paths:
+		DirAccess.remove_absolute(p)
+	sync_up()
+	files_received.emit(r)
+
+static func describe_received(r: Dictionary) -> String:
+	var parts := []
+	if r.games > 0: parts.append("게임 파일 %d개" % r.games)
+	if r.sysroms > 0: parts.append("시스템 ROM %d개" % r.sysroms)
+	if r.same > 0: parts.append("이미 있는 파일 %d개" % r.same)
+	if r.skipped > 0: parts.append("모르는 파일 %d개 건너뜀" % r.skipped)
+	return "받음: " + ", ".join(parts) if not parts.is_empty() else ""
 
 # --- folders ---------------------------------------------------------------
 

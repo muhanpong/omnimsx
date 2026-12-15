@@ -34,6 +34,7 @@ func _ready() -> void:
 	column.add_child(pages)
 	pages.reset(library_page())
 	Omni.library_changed.connect(func(): if pages.depth() == 1: pages.refresh())
+	Omni.storage_changed.connect(func(): pages.refresh())
 	get_viewport().size_changed.connect(func():
 		column.custom_minimum_size.x = min(720, get_viewport_rect().size.x - 32))
 
@@ -48,10 +49,19 @@ func library_page() -> Dictionary:
 		"related": [["시스템 ROM", func(): pages.push(sysrom_page())], ["정보", func(): pages.push(about_page())]]}
 
 func build_library(body: VBoxContainer) -> void:
+	if not Omni.has_folder():
+		build_link_folder(body)
+		return
+	if Omni.syncing:
+		body.add_child(UI.caption("Documents/OmniMSX 폴더를 읽는 중입니다…"))
 	if Omni.library.is_empty():
 		body.add_child(UI.label("아직 게임이 없습니다.", 18))
-		body.add_child(UI.caption("게임 파일(.rom .dsk .cas .zip)이나 시스템 ROM을 이 창에 끌어다 놓으면 알맞은 폴더로 정리됩니다. 폴더에 직접 넣어도 됩니다."))
-		body.add_child(UI.row("사용자 폴더 열기", Omni.user_dir, "", func(): OS.shell_open(Omni.user_dir)))
+		if Omni.android != null:
+			body.add_child(UI.caption("파일 앱에서 게임 파일(.rom .dsk .cas .zip)이나 시스템 ROM을 OmniMSX로 열거나 공유하면 알맞은 폴더로 정리됩니다. Documents/OmniMSX/share 아래에 직접 넣어도 됩니다."))
+			body.add_child(UI.row("폴더 다시 읽기", Omni.folder_label(), "", func(): Omni.sync_down()))
+		else:
+			body.add_child(UI.caption("게임 파일(.rom .dsk .cas .zip)이나 시스템 ROM을 이 창에 끌어다 놓으면 알맞은 폴더로 정리됩니다. 폴더에 직접 넣어도 됩니다."))
+			body.add_child(UI.row("사용자 폴더 열기", Omni.user_dir, "", func(): OS.shell_open(Omni.user_dir)))
 		body.add_child(UI.row("C-BIOS로 시험 카트리지 실행", "게임 없이 화면, 소리, 메뉴 확인", "", func():
 			play.emit({"key": "hello", "title": "시험 카트리지", "files": [], "kind": "rom", "record": {}}, false)))
 		return
@@ -164,6 +174,14 @@ func build_extensions(body: VBoxContainer, g: Dictionary) -> void:
 
 # --- system ROMs, about ----------------------------------------------------
 
+# Android, first start: one folder grant (Documents/OmniMSX), kept after.
+func build_link_folder(body: VBoxContainer) -> void:
+	body.add_child(UI.label("OmniMSX 폴더를 연결해 주세요.", 18))
+	body.add_child(UI.caption("게임, 시스템 ROM, 저장 상태는 Documents/OmniMSX 폴더에 둡니다. 다음 화면에서 이 폴더를 고르고 \"이 폴더 사용\"을 누르세요. 폴더가 없으면 그 화면에서 만들 수 있습니다. 앱은 이 폴더만 봅니다."))
+	body.add_child(UI.primary("폴더 연결", func(): Omni.request_folder()))
+	body.add_child(UI.row("C-BIOS로 시험 카트리지 실행", "게임 없이 화면, 소리, 메뉴 확인", "", func():
+		play.emit({"key": "hello", "title": "시험 카트리지", "files": [], "kind": "rom", "record": {}}, false)))
+
 func sysrom_page() -> Dictionary:
 	return {"title": "시스템 ROM", "build": build_sysroms, "related": []}
 
@@ -173,17 +191,24 @@ func build_sysroms(body: VBoxContainer) -> void:
 		if Omni.machine_ready(m) and not m.get("builtin", false):
 			ready += 1
 	body.add_child(UI.label("ROM 파일 %d개, 쓸 수 있는 실제 기종 %d개" % [Omni.sysrom_sha1.size(), ready], 18))
-	body.add_child(UI.caption("C-BIOS 기종은 ROM 없이 늘 쓸 수 있습니다. 실제 기종의 ROM 파일이나 ROM zip을 이 창에 끌어다 놓으면 share/systemroms로 정리됩니다."))
-	body.add_child(UI.row("시스템 ROM 폴더 열기", Omni.user_dir + "/share/systemroms", "", func(): OS.shell_open(Omni.user_dir + "/share/systemroms")))
-	body.add_child(UI.row("다시 확인", "폴더에 직접 넣은 파일을 읽습니다", "", func():
-		Omni.scan_sysroms()
-		pages.refresh()))
+	if Omni.android != null:
+		body.add_child(UI.caption("C-BIOS 기종은 ROM 없이 늘 쓸 수 있습니다. 실제 기종의 ROM 파일이나 ROM zip을 OmniMSX로 열거나 공유하면 Documents/OmniMSX/share/systemroms로 정리됩니다."))
+		body.add_child(UI.row("다시 확인", "폴더에 직접 넣은 파일을 읽습니다", "", func(): Omni.sync_down()))
+	else:
+		body.add_child(UI.caption("C-BIOS 기종은 ROM 없이 늘 쓸 수 있습니다. 실제 기종의 ROM 파일이나 ROM zip을 이 창에 끌어다 놓으면 share/systemroms로 정리됩니다."))
+		body.add_child(UI.row("시스템 ROM 폴더 열기", Omni.user_dir + "/share/systemroms", "", func(): OS.shell_open(Omni.user_dir + "/share/systemroms")))
+		body.add_child(UI.row("다시 확인", "폴더에 직접 넣은 파일을 읽습니다", "", func():
+			Omni.scan_sysroms()
+			pages.refresh()))
 
 func about_page() -> Dictionary:
 	return {"title": "정보", "build": build_about, "related": []}
 
 func build_about(body: VBoxContainer) -> void:
 	body.add_child(UI.row("OmniMSX (Godot)", "버전 %s" % ProjectSettings.get_setting("application/config/version", "0.1.0")))
-	body.add_child(UI.row("사용자 폴더", Omni.user_dir, "", func(): OS.shell_open(Omni.user_dir)))
+	if Omni.android != null:
+		body.add_child(UI.row("사용자 폴더", Omni.folder_label(), "", func(): Omni.request_folder()))
+	else:
+		body.add_child(UI.row("사용자 폴더", Omni.user_dir, "", func(): OS.shell_open(Omni.user_dir)))
 	body.add_child(UI.row("앱 데이터", Omni.data_dir, "", func(): OS.shell_open(Omni.data_dir)))
 	body.add_child(UI.caption("openMSX (GPL-2.0) libretro 코어를 씁니다. Godot Engine (MIT)."))

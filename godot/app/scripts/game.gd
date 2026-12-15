@@ -22,6 +22,7 @@ var playback: AudioStreamGeneratorPlayback
 var paused := false
 var acc := 0.0
 var running := false
+var touch: TouchPad
 
 func _init(g: Dictionary) -> void:
 	game = g
@@ -98,6 +99,10 @@ func start_core() -> void:
 		show_toast("게임을 시작하지 못했습니다")
 		return
 	running = true
+	if DisplayServer.is_touchscreen_available() or OS.get_environment("OMNIMSX_TOUCH") != "":
+		touch = TouchPad.new(core)
+		add_child(touch)
+		move_child(touch, screen.get_index() + 1)
 	var player := AudioStreamPlayer.new()
 	var gen := AudioStreamGenerator.new()
 	gen.mix_rate = core.get_sample_rate()
@@ -152,6 +157,14 @@ func _process(delta: float) -> void:
 		screen.texture = core.get_texture()
 		var mat := screen.material as ShaderMaterial
 		mat.set_shader_parameter("src_size", Vector2(core.get_frame_size()))
+
+# Android back: opens the menu; in the menu it goes back a page, and from
+# the first page back to the game.
+func go_back() -> void:
+	if not paused:
+		set_paused(true)
+	else:
+		pages.back()
 
 func _unhandled_input(event: InputEvent) -> void:
 	if not running:
@@ -217,6 +230,9 @@ func set_paused(p: bool) -> void:
 	paused = p
 	menu_layer.visible = p
 	menu_button.visible = not p
+	if touch != null:
+		touch.release_all()
+		touch.visible = not p
 	if p:
 		status_label.text = ""
 		pages.reset(root_page())

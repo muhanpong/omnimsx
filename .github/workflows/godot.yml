@@ -102,7 +102,7 @@ jobs:
           path: |
             ~/godot
             ~/.local/share/godot/export_templates
-          key: godot-${{ env.GODOT_VERSION }}-${{ matrix.target }}
+          key: godot-${{ env.GODOT_VERSION }}-${{ matrix.target }}-2
       - name: Godot
         if: steps.godot-cache.outputs.cache-hit != 'true'
         run: |
@@ -113,12 +113,12 @@ jobs:
           t=~/.local/share/godot/export_templates/${GODOT_VERSION/-/.}
           mkdir -p "$t"
           case "${{ matrix.target }}" in
-            android) want=templates/android_release.apk ;;
+            android) want="templates/android_release.apk templates/android_source.zip" ;;
             windows) want=templates/windows_release_x86_64.exe ;;
             linux) want=templates/linux_release.x86_64 ;;
           esac
           curl -sfL -o t.tpz "$base/Godot_v${GODOT_VERSION}_export_templates.tpz"
-          unzip -q -j t.tpz "$want" templates/version.txt -d "$t" && rm t.tpz
+          unzip -q -j t.tpz $want templates/version.txt -d "$t" && rm t.tpz
       - name: Extension
         run: |
           godot/scripts/build-extension.sh ${{ matrix.target }} template_release
@@ -159,6 +159,9 @@ jobs:
         with:
           name: omnimsx-godot-${{ github.sha }}-${{ matrix.target }}
           path: godot/build/${{ matrix.target }}/
+      - name: Android plugin and build template
+        if: matrix.target == 'android'
+        run: JAVA_HOME=$JAVA_HOME_17_X64 godot/scripts/prepare-android-build.sh
       - name: APK
         if: matrix.target == 'android'
         env:

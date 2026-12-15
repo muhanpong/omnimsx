@@ -1,0 +1,15 @@
+pluginManagement {
+    repositories {
+        google()
+        maven { url 'https://repo1.maven.org/maven2/' }
+        gradlePluginPortal()
+    }
+}
+dependencyResolutionManagement {
+    repositories {
+        google()
+        // Maven Central by its repo1 name (mavenCentral() answers 429 to CI bursts)
+        maven { url 'https://repo1.maven.org/maven2/' }
+    }
+}
+rootProject.name = 'omnimsx-android'

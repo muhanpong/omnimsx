@@ -3,12 +3,13 @@ config_version=5
 [application]
 
 config/name="OmniMSX"
-config/version="0.2.0"
+config/version="0.3.0"
 run/main_scene="res://main.tscn"
 config/use_custom_user_dir=true
 config/custom_user_dir_name="OmniMSX"
 config/features=PackedStringArray("4.5")
 config/icon="res://icon.png"
+config/quit_on_go_back=false
 
 [autoload]
 
@@ -27,3 +28,7 @@ window/handheld/orientation=6
 textures/vram_compression/import_etc2_astc=true
 renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
+
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/omnimsx_android/plugin.cfg")

@@ -1,0 +1,203 @@
+package io.github.muhanpong.omnimsx.godot;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.net.Uri;
+import android.provider.DocumentsContract;
+import android.util.Log;
+
+import org.godotengine.godot.Godot;
+import org.godotengine.godot.plugin.GodotPlugin;
+import org.godotengine.godot.plugin.SignalInfo;
+import org.godotengine.godot.plugin.UsedByGodot;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * Engine.get_singleton("OmniMSX") in GDScript. The user's folder
+ * Documents/OmniMSX is reached by the Storage Access Framework (one grant,
+ * kept); openMSX needs file paths, so the game runs on a private mirror with
+ * the same layout that is synced down before a game and up after it (the
+ * same scheme as the Tauri app, OmniStorage is shared with it).
+ *
+ * Files that arrive by "open with" or share are copied into the app's
+ * inbox folder; received() returns their paths once, and the signal
+ * "files_received" tells a running app that there are new ones.
+ */
+public class OmniPlugin extends GodotPlugin {
+    private static final String TAG = "OmniMSX";
+    private static final int PICK_FOLDER = 0x4f4d;
+    private final List<String> inbox = new ArrayList<>();
+
+    public OmniPlugin(Godot godot) {
+        super(godot);
+    }
+
+    @Override
+    public String getPluginName() {
+        return "OmniMSX";
+    }
+
+    @Override
+    public Set<SignalInfo> getPluginSignals() {
+        Set<SignalInfo> signals = new HashSet<>();
+        signals.add(new SignalInfo("folder_result", Boolean.class));
+        signals.add(new SignalInfo("files_received", Integer.class));
+        return signals;
+    }
+
+    // ---- the user folder -------------------------------------------------
+
+    @UsedByGodot
+    public boolean hasFolder() {
+        Activity a = getActivity();
+        return a != null && OmniStorage.hasAccess(a);
+    }
+
+    @UsedByGodot
+    public String folderPath() {
+        Activity a = getActivity();
+        return a != null ? OmniStorage.displayPath(a) : "";
+    }
+
+    /** Opens the system folder picker at Documents/OmniMSX; the answer comes
+      * as the signal folder_result(granted). */
+    @UsedByGodot
+    public void requestFolder() {
+        Activity a = getActivity();
+        if (a == null) return;
+        a.runOnUiThread(() -> {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+            i.putExtra(DocumentsContract.EXTRA_INITIAL_URI, OmniStorage.initialUri());
+            try {
+                a.startActivityForResult(i, PICK_FOLDER);
+            } catch (Exception e) {
+                Log.w(TAG, "folder picker", e);
+                emitSignal("folder_result", false);
+            }
+        });
+    }
+
+    @Override
+    public void onMainActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode != PICK_FOLDER) return;
+        boolean ok = false;
+        Activity a = getActivity();
+        if (a != null && resultCode == Activity.RESULT_OK && data != null && data.getData() != null) {
+            try {
+                OmniStorage.takeTree(a, data.getData());
+                ok = OmniStorage.ensureFolders(a);
+            } catch (Exception e) {
+                Log.w(TAG, "folder grant", e);
+            }
+        }
+        emitSignal("folder_result", ok);
+    }
+
+    /** Copies the folder's new or changed files into the mirror 'local'
+      * (call from a thread: it reads the whole folder). */
+    @UsedByGodot
+    public boolean syncDown(String local) {
+        Activity a = getActivity();
+        if (a == null || !OmniStorage.hasAccess(a)) return false;
+        OmniStorage.ensureFolders(a);
+        for (String rel : OmniStorage.DOWN) {
+            OmniStorage.syncDown(a, rel, new File(local, rel));
+        }
+        return true;
+    }
+
+    /** Writes what openMSX produced in the mirror back to the folder. */
+    @UsedByGodot
+    public boolean syncUp(String local) {
+        Activity a = getActivity();
+        if (a == null || !OmniStorage.hasAccess(a)) return false;
+        for (String rel : OmniStorage.UP) {
+            OmniStorage.syncUp(a, new File(local, rel), rel);
+        }
+        return true;
+    }
+
+    /** Copies one file of the mirror ('local'/'rel') up at once (a file the
+      * app placed there itself, such as a received game). */
+    @UsedByGodot
+    public boolean syncUpFolder(String local, String rel) {
+        Activity a = getActivity();
+        if (a == null || !OmniStorage.hasAccess(a)) return false;
+        OmniStorage.syncUp(a, new File(local, rel), rel);
+        return true;
+    }
+
+    // ---- received files --------------------------------------------------
+
+    @Override
+    public android.view.View onMainCreate(Activity activity) {
+        take(activity, activity.getIntent());
+        return null;
+    }
+
+    /** A file opened while the app runs: GodotActivity keeps the new
+      * intent as its intent (setIntent), and the activity resumes. */
+    @Override
+    public void onMainResume() {
+        Activity a = getActivity();
+        if (a != null && take(a, a.getIntent()) > 0) emitSignal("files_received", inbox.size());
+    }
+
+    /** The paths of files received since the last call (copies in the
+      * app's inbox folder, named as they were sent). */
+    @UsedByGodot
+    public String[] received() {
+        synchronized (inbox) {
+            String[] out = inbox.toArray(new String[0]);
+            inbox.clear();
+            return out;
+        }
+    }
+
+    private int take(Activity a, Intent intent) {
+        if (a == null || intent == null) return 0;
+        List<Uri> uris = new ArrayList<>();
+        String action = intent.getAction();
+        if (Intent.ACTION_VIEW.equals(action) && intent.getData() != null) {
+            uris.add(intent.getData());
+        } else if (Intent.ACTION_SEND.equals(action)) {
+            Uri u = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+            if (u != null) uris.add(u);
+        } else if (Intent.ACTION_SEND_MULTIPLE.equals(action)) {
+            ArrayList<Uri> list = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+            if (list != null) uris.addAll(list);
+        }
+        if (uris.isEmpty()) return 0;
+        intent.setAction(Intent.ACTION_MAIN);   // once only, also after rotation
+        File dir = new File(a.getCacheDir(), "inbox");
+        dir.mkdirs();
+        int n = 0;
+        for (Uri u : uris) {
+            String name = OmniStorage.nameOfUri(a.getContentResolver(), u);
+            if (name == null || name.isEmpty()) name = "received";
+            name = name.replace('/', '_');
+            File f = new File(dir, name);
+            try (InputStream in = a.getContentResolver().openInputStream(u);
+                 OutputStream out = new FileOutputStream(f)) {
+                if (in == null) continue;
+                byte[] buf = new byte[1 << 16];
+                for (int r; (r = in.read(buf)) > 0; ) out.write(buf, 0, r);
+                synchronized (inbox) { inbox.add(f.getAbsolutePath()); }
+                n++;
+            } catch (Exception e) {
+                Log.w(TAG, "receive " + u, e);
+            }
+        }
+        return n;
+    }
+}
