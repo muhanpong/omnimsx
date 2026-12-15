@@ -6,6 +6,7 @@ name: Godot app
 
 on:
   push:
+    branches: [main]
     paths: ['godot/**', '.github/workflows/godot.yml']
   pull_request:
     paths: ['godot/**', '.github/workflows/godot.yml']

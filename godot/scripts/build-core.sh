@@ -22,6 +22,14 @@ android)
 	echo "target: linux or android" >&2; exit 2 ;;
 esac
 cd "$src"
+# zlib.net answers its fossils URL with a web page now: take the same
+# tarball from zlib's GitHub release (openMSX's build checks the checksum).
+zv=$(sed -n "/^class ZLib/,/^class /s/^\tversion = '\(.*\)'/\1/p" build/packages.py)
+dl=derived/3rdparty/download
+if [ ! -s "$dl/zlib-$zv.tar.gz" ] || [ "$(stat -c%s "$dl/zlib-$zv.tar.gz")" -lt 100000 ]; then
+	mkdir -p "$dl"
+	curl -sfL -o "$dl/zlib-$zv.tar.gz" "https://github.com/madler/zlib/releases/download/v$zv/zlib-$zv.tar.gz"
+fi
 make 3rdparty OPENMSX_TARGET_CPU=$cpu OPENMSX_TARGET_OS=$os OPENMSX_FLAVOUR=opt PYTHON=python3 -j"$jobs"
 make OPENMSX_TARGET_CPU=$cpu OPENMSX_TARGET_OS=$os OPENMSX_FLAVOUR=opt OPENMSX_STRIP=false \
 	3RDPARTY_FLAG=true PYTHON=python3 -j"$jobs"
