@@ -2,7 +2,8 @@ name: Godot app
 
 # The Godot version of OmniMSX (godot/): the openMSX libretro core from the
 # fork's topic/libretro branch, the MsxCore GDExtension, a Linux smoke run
-# with a screenshot, and an Android APK.
+# with screenshots, and packages: Linux and Windows (zip, cross-built on
+# Linux) and an Android APK.
 
 on:
   push:
@@ -28,7 +29,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [linux, android]
+        target: [linux, windows, android]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -41,6 +42,12 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends make python3 tcl libgl-dev libegl-dev libglu1-mesa-dev
+      - name: MinGW-w64
+        if: matrix.target == 'windows'
+        run: |
+          sudo apt-get install -y --no-install-recommends mingw-w64
+          sudo update-alternatives --set x86_64-w64-mingw32-gcc /usr/bin/x86_64-w64-mingw32-gcc-posix
+          sudo update-alternatives --set x86_64-w64-mingw32-g++ /usr/bin/x86_64-w64-mingw32-g++-posix
       - name: NDK
         if: matrix.target == 'android'
         run: |
@@ -66,7 +73,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [linux, android]
+        target: [linux, windows, android]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -79,6 +86,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends xvfb libgl1 libegl1 fonts-noto-cjk
           pip install scons
+      - name: MinGW-w64
+        if: matrix.target == 'windows'
+        run: |
+          sudo apt-get install -y --no-install-recommends mingw-w64
+          sudo update-alternatives --set x86_64-w64-mingw32-gcc /usr/bin/x86_64-w64-mingw32-gcc-posix
+          sudo update-alternatives --set x86_64-w64-mingw32-g++ /usr/bin/x86_64-w64-mingw32-g++-posix
       - name: NDK
         if: matrix.target == 'android'
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" "build-tools;35.0.0" "platforms;android-35" > /dev/null
@@ -97,14 +110,20 @@ jobs:
           base=https://github.com/godotengine/godot/releases/download/$GODOT_VERSION
           curl -sfL -o g.zip "$base/Godot_v${GODOT_VERSION}_linux.x86_64.zip" && unzip -q g.zip && rm g.zip
           mv Godot_v*_linux.x86_64 godot
-          if [ "${{ matrix.target }}" = android ]; then
-            t=~/.local/share/godot/export_templates/${GODOT_VERSION/-/.}
-            mkdir -p "$t"
-            curl -sfL -o t.tpz "$base/Godot_v${GODOT_VERSION}_export_templates.tpz"
-            unzip -q -j t.tpz 'templates/android_release.apk' 'templates/version.txt' -d "$t" && rm t.tpz
-          fi
+          t=~/.local/share/godot/export_templates/${GODOT_VERSION/-/.}
+          mkdir -p "$t"
+          case "${{ matrix.target }}" in
+            android) want=templates/android_release.apk ;;
+            windows) want=templates/windows_release_x86_64.exe ;;
+            linux) want=templates/linux_release.x86_64 ;;
+          esac
+          curl -sfL -o t.tpz "$base/Godot_v${GODOT_VERSION}_export_templates.tpz"
+          unzip -q -j t.tpz "$want" templates/version.txt -d "$t" && rm t.tpz
       - name: Extension
-        run: godot/scripts/build-extension.sh ${{ matrix.target }} ${{ matrix.target == 'linux' && 'template_debug' || 'template_release' }}
+        run: |
+          godot/scripts/build-extension.sh ${{ matrix.target }} template_release
+          # the smoke run is in the editor, which loads the debug build
+          if [ "${{ matrix.target }}" = linux ]; then godot/scripts/build-extension.sh linux template_debug; fi
       - name: Import
         run: timeout 300 ~/godot/godot --headless --path godot/app --import || true
       - name: Smoke run (boot, type, menu, save state)
@@ -115,7 +134,8 @@ jobs:
           timeout 300 xvfb-run -s '-screen 0 1280x800x24' ~/godot/godot --path godot/app --rendering-driver opengl3 --audio-driver Dummy | tee run.log
           grep -q "cmd machine_info config_name -> ok=true" run.log
           grep -q "load ok: true" run.log
-          test -s shots/game.png && test -s shots/menu.png
+          grep -q "autosave exists: true" run.log
+          test -s shots/06-game.png && test -s shots/07-menu.png
       - uses: actions/upload-artifact@v4
         if: matrix.target == 'linux'
         with:
@@ -123,6 +143,22 @@ jobs:
           path: |
             shots/
             run.log
+      - name: Desktop package
+        if: matrix.target != 'android'
+        run: |
+          preset=${{ matrix.target == 'linux' && 'Linux' || 'Windows' }}
+          dir=godot/build/${{ matrix.target }}
+          mkdir -p "$dir"
+          out=${{ matrix.target == 'linux' && 'omnimsx.x86_64' || 'OmniMSX.exe' }}
+          ~/godot/godot --headless --path godot/app --export-release "$preset" "../build/${{ matrix.target }}/$out"
+          ls -l "$dir"
+          test -s "$dir/$out"
+          ls "$dir" | grep -q openmsx_libretro
+      - uses: actions/upload-artifact@v4
+        if: matrix.target != 'android'
+        with:
+          name: omnimsx-godot-${{ github.sha }}-${{ matrix.target }}
+          path: godot/build/${{ matrix.target }}/
       - name: APK
         if: matrix.target == 'android'
         env:

@@ -1,0 +1,350 @@
+extends Node
+# OmniMSX app state (autoload "Omni"): folders, library, machines,
+# extensions, system ROMs, per-game records and app settings.
+#
+# Folders (same split as the Tauri app, project decision 2026-12-14):
+# - user folder (OPENMSX_HOME): Documents/OmniMSX on desktop, with
+#   share/systemroms, share/software/{roms,disks,tapes}, savestates, ...
+# - app data: openmsx/ (OPENMSX_USER_DATA: settings.xml), ui/ (OmniMSX
+#   records), system/ (the core's share copy)
+
+signal library_changed
+
+const LAYOUT_MARK := "OmniMSX layout 1"
+const CART_EXT := ["rom", "ri", "mx1", "mx2", "col", "sg", "sc"]
+const DISK_EXT := ["dsk", "di1", "di2", "dmk", "xsa"]
+const TAPE_EXT := ["cas", "wav"]
+const DEFAULT_MACHINE := "C-BIOS_MSX2+"
+const CBIOS := [
+	{"id": "C-BIOS_MSX2+", "mf": "C-BIOS", "code": "MSX2+", "type": "MSX2+", "region": "int", "roms": [], "builtin": true},
+	{"id": "C-BIOS_MSX2", "mf": "C-BIOS", "code": "MSX2", "type": "MSX2", "region": "int", "roms": [], "builtin": true},
+	{"id": "C-BIOS_MSX1", "mf": "C-BIOS", "code": "MSX1", "type": "MSX", "region": "int", "roms": [], "builtin": true},
+]
+const EXT_GROUPS := {
+	"sound": "소리", "fdd": "디스크 드라이브", "hdd": "하드디스크·SD", "flash": "멀티롬·저장 카트리지",
+	"sram": "멀티롬·저장 카트리지", "mem": "메모리", "gfx": "그래픽", "comm": "MIDI·통신",
+	"jp": "일본어", "etc": "기타·개발용",
+}
+
+var user_dir := ""
+var data_dir := ""
+var machines: Array = []
+var extensions: Array = []
+var settings := {"screen": "sharp"}
+var sysrom_sha1 := {}        # sha1 -> path
+var library: Array = []      # [{key, title, files:[path], kind}]
+
+func _ready() -> void:
+	data_dir = OS.get_user_data_dir()
+	var env := OS.get_environment("OMNIMSX_HOME")
+	if env != "":
+		user_dir = env
+	elif OS.get_name() == "Android":
+		user_dir = data_dir + "/home"   # SAF folder access comes in phase 2
+	else:
+		user_dir = OS.get_system_dir(OS.SYSTEM_DIR_DOCUMENTS) + "/OmniMSX"
+	ensure_layout()
+	machines = CBIOS.duplicate(true) + load_json("res://data/machines.json", [])
+	extensions = load_json("res://data/extensions.json", [])
+	settings.merge(load_json(ui_path("settings.json"), {}), true)
+	write_openmsx_settings()
+	scan_sysroms()
+	scan_library()
+
+# --- folders ---------------------------------------------------------------
+
+func ensure_layout() -> void:
+	for d in ["share/systemroms", "share/software/roms", "share/software/disks",
+			"share/software/tapes", "savestates", "screenshots", "persistent"]:
+		DirAccess.make_dir_recursive_absolute(user_dir + "/" + d)
+	for d in ["openmsx", "ui/game", "system", "saves"]:
+		DirAccess.make_dir_recursive_absolute(data_dir + "/" + d)
+	var mark := user_dir + "/.omnimsx"
+	if not FileAccess.file_exists(mark):
+		var f := FileAccess.open(mark, FileAccess.WRITE)
+		if f:
+			f.store_string(LAYOUT_MARK + "\n")
+
+func ui_path(name: String) -> String:
+	return data_dir + "/ui/" + name
+
+# openMSX looks for system ROMs and software in its file pool: point it at
+# the user folder once, in settings.xml (openMSX keeps the file after that).
+func write_openmsx_settings() -> void:
+	var path := data_dir + "/openmsx/settings.xml"
+	if FileAccess.file_exists(path):
+		return
+	var pool := "{-path {%s/share/systemroms} -types system_rom} {-path {%s/share/software} -types {rom disk tape}} {-path {{{$OPENMSX_SYSTEM_DATA}}/systemroms} -types system_rom}" % [user_dir, user_dir]
+	var xml := "<!DOCTYPE settings SYSTEM 'settings.dtd'>\n<settings>\n  <settings>\n    <setting id=\"__filepool\">%s</setting>\n  </settings>\n</settings>\n" % pool.xml_escape()
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	if f:
+		f.store_string(xml)
+
+func core_env() -> void:
+	OS.set_environment("OMNIMSX_OPENMSX_HOME", user_dir)
+	OS.set_environment("OMNIMSX_OPENMSX_USER_DATA", data_dir + "/openmsx")
+
+# --- json ------------------------------------------------------------------
+
+func load_json(path: String, fallback: Variant) -> Variant:
+	if not FileAccess.file_exists(path):
+		return fallback
+	var v: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	return fallback if v == null else v
+
+func save_json(path: String, value: Variant) -> void:
+	DirAccess.make_dir_recursive_absolute(path.get_base_dir())
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	if f:
+		f.store_string(JSON.stringify(value, "\t"))
+
+func save_settings() -> void:
+	save_json(ui_path("settings.json"), settings)
+
+# --- system ROMs -----------------------------------------------------------
+
+static func sha1_of(path: String) -> String:
+	var f := FileAccess.open(path, FileAccess.READ)
+	if f == null:
+		return ""
+	var ctx := HashingContext.new()
+	ctx.start(HashingContext.HASH_SHA1)
+	while f.get_position() < f.get_length():
+		ctx.update(f.get_buffer(1 << 20))
+	return ctx.finish().hex_encode()
+
+# sha1 of every file under share/systemroms, cached by path + size + time
+func scan_sysroms() -> void:
+	var cache: Dictionary = load_json(ui_path("sysrom-cache.json"), {})
+	var fresh := {}
+	sysrom_sha1.clear()
+	for path in list_files(user_dir + "/share/systemroms", true):
+		var stamp := "%d:%d" % [FileAccess.get_size(path), FileAccess.get_modified_time(path)]
+		var sha: String = cache.get(path, {}).get("sha1", "") if cache.get(path, {}).get("stamp", "") == stamp else ""
+		if sha == "":
+			sha = sha1_of(path)
+		fresh[path] = {"stamp": stamp, "sha1": sha}
+		sysrom_sha1[sha] = path
+	save_json(ui_path("sysrom-cache.json"), fresh)
+
+func machine_ready(m: Dictionary) -> bool:
+	for rom in m.get("roms", []):
+		var found := false
+		for sha in rom[1]:
+			if sysrom_sha1.has(sha):
+				found = true
+				break
+		if not found:
+			return false
+	return true
+
+func extension_ready(e: Dictionary) -> bool:
+	return machine_ready(e)
+
+func machine_by_id(id: String) -> Dictionary:
+	for m in machines:
+		if m.id == id:
+			return m
+	return {}
+
+func machine_name(id: String) -> String:
+	var m := machine_by_id(id)
+	if m.is_empty():
+		return id
+	return "%s %s" % [m.mf, m.code]
+
+func extension_name(id: String) -> String:
+	for e in extensions:
+		if e.id == id:
+			return e.get("name", e.code)
+	return id
+
+# --- library ---------------------------------------------------------------
+
+static func list_files(dir: String, recursive: bool) -> PackedStringArray:
+	var out := PackedStringArray()
+	var d := DirAccess.open(dir)
+	if d == null:
+		return out
+	for f in d.get_files():
+		if not f.begins_with("."):
+			out.append(dir + "/" + f)
+	if recursive:
+		for sub in d.get_directories():
+			if not sub.begins_with("."):
+				out.append_array(list_files(dir + "/" + sub, true))
+	return out
+
+static func kind_of(path: String) -> String:
+	var ext := path.get_extension().to_lower()
+	if ext == "gz":
+		ext = path.get_basename().get_extension().to_lower()
+	if ext in CART_EXT:
+		return "rom"
+	if ext in DISK_EXT:
+		return "disk"
+	if ext in TAPE_EXT:
+		return "tape"
+	return ""
+
+# "Game (Disk 1 of 2).dsk" and "Game (Disk 2 of 2).dsk" are one game
+static func title_of(path: String) -> String:
+	var t := path.get_file().get_basename()
+	if t.get_extension().to_lower() in DISK_EXT + CART_EXT:
+		t = t.get_basename()
+	var re := RegEx.create_from_string("(?i)[ _-]*[\\(\\[]?(disk|disc|side)[ _-]*[0-9a-z]+( of [0-9]+)?[\\)\\]]?$")
+	t = re.sub(t, "")
+	return t.strip_edges()
+
+# file-name rule of the Tauri app: <game> = title, other chars -> _, max 40
+static func game_key(title: String) -> String:
+	var re := RegEx.create_from_string("[^A-Za-z0-9가-힣_-]")
+	return re.sub(title, "_", true).left(40)
+
+func scan_library() -> void:
+	var games := {}
+	for path in list_files(user_dir + "/share/software", true):
+		var kind := kind_of(path)
+		if kind == "":
+			continue
+		var title := title_of(path)
+		var key := game_key(title)
+		if not games.has(key):
+			games[key] = {"key": key, "title": title, "files": [], "kind": kind}
+		games[key].files.append(path)
+	library = games.values()
+	for g in library:
+		g.files.sort()
+		g["record"] = game_record(g.key)
+	library.sort_custom(func(a, b):
+		var ta: float = a.record.get("played", 0.0)
+		var tb: float = b.record.get("played", 0.0)
+		return ta > tb if ta != tb else a.title.naturalnocasecmp_to(b.title) < 0)
+	library_changed.emit()
+
+func game_record(key: String) -> Dictionary:
+	return load_json(ui_path("game/%s.json" % key), {})
+
+func save_game_record(key: String, rec: Dictionary) -> void:
+	save_json(ui_path("game/%s.json" % key), rec)
+
+func autosave_name(key: String) -> String:
+	return key + "_auto"
+
+func has_autosave(key: String) -> bool:
+	return FileAccess.file_exists(user_dir + "/savestates/" + autosave_name(key) + ".oms")
+
+# --- received files (drag and drop) ----------------------------------------
+
+# Sorts dropped files into the user folder: system ROMs (known sha1) to
+# share/systemroms, cartridges, disks and tapes to share/software/...
+# Same content already there: kept once; same name, other content: "name-2".
+func receive(paths: PackedStringArray) -> Dictionary:
+	var known_sysroms := {}
+	for m in machines + extensions:
+		for rom in m.get("roms", []):
+			for sha in rom[1]:
+				known_sysroms[sha] = true
+	var result := {"games": 0, "sysroms": 0, "same": 0, "skipped": 0, "zips": 0}
+	for path in paths:
+		if DirAccess.dir_exists_absolute(path):
+			result = add_counts(result, receive(list_files(path, true)))
+			continue
+		var ext := path.get_extension().to_lower()
+		if ext == "zip":
+			result.zips += 1
+			var r := receive_zip(path, known_sysroms)
+			for k in r:
+				result[k] += r[k]
+			continue
+		var sha := sha1_of(path)
+		var dest_dir := ""
+		if known_sysroms.has(sha):
+			dest_dir = user_dir + "/share/systemroms"
+		else:
+			match kind_of(path):
+				"rom": dest_dir = user_dir + "/share/software/roms"
+				"disk": dest_dir = user_dir + "/share/software/disks"
+				"tape": dest_dir = user_dir + "/share/software/tapes"
+		if dest_dir == "":
+			result.skipped += 1
+			continue
+		var r := place(path, FileAccess.get_file_as_bytes(path), sha, dest_dir, path.get_file())
+		if r == "same":
+			result.same += 1
+		elif r == "skipped":
+			result.skipped += 1
+		elif dest_dir.ends_with("systemroms"):
+			result.sysroms += 1
+		else:
+			result.games += 1
+	scan_sysroms()
+	scan_library()
+	return result
+
+static func add_counts(a: Dictionary, b: Dictionary) -> Dictionary:
+	var out := a.duplicate()
+	for k in b:
+		out[k] = out.get(k, 0) + b[k]
+	return out
+
+func receive_zip(path: String, known_sysroms: Dictionary) -> Dictionary:
+	var r := {"games": 0, "sysroms": 0, "same": 0, "skipped": 0, "zips": 0}
+	var zip := ZIPReader.new()
+	if zip.open(path) != OK:
+		r.skipped += 1
+		return r
+	# first pass: which entries are known system ROMs. A zip that is mostly
+	# system ROMs is a BIOS set: its other ROM files (other dumps, extension
+	# firmware) go to systemroms too, not into the game library.
+	var entries := []
+	var known := 0
+	for name in zip.get_files():
+		if name.ends_with("/") or name.get_file().begins_with("."):
+			continue
+		var bytes := zip.read_file(name)
+		var ctx := HashingContext.new()
+		ctx.start(HashingContext.HASH_SHA1)
+		ctx.update(bytes)
+		var sha := ctx.finish().hex_encode()
+		var is_sys := known_sysroms.has(sha)
+		if is_sys:
+			known += 1
+		entries.append([name, sha, is_sys])
+	var bios_set := known > 0 and known * 2 >= entries.size()
+	var set_dir := user_dir + "/share/software/" + path.get_file().get_basename()
+	for e in entries:
+		var name: String = e[0]
+		var dest := ""
+		var as_sys: bool = e[2] or (bios_set and (kind_of(name) == "rom" or name.get_extension().to_lower() in ["bin", "sc"]))
+		if as_sys:
+			dest = user_dir + "/share/systemroms"
+		elif kind_of(name) != "":
+			dest = set_dir
+		if dest == "":
+			r.skipped += 1
+			continue
+		var p := place(name, zip.read_file(name), e[1], dest, name.get_file())
+		if p == "same":
+			r.same += 1
+		elif p == "placed":
+			r[("sysroms" if as_sys else "games")] += 1
+		else:
+			r.skipped += 1
+	zip.close()
+	return r
+
+func place(_src: String, bytes: PackedByteArray, sha: String, dest_dir: String, file_name: String) -> String:
+	DirAccess.make_dir_recursive_absolute(dest_dir)
+	var dest := dest_dir + "/" + file_name
+	var n := 2
+	while FileAccess.file_exists(dest):
+		if sha1_of(dest) == sha:
+			return "same"
+		dest = "%s/%s-%d.%s" % [dest_dir, file_name.get_basename(), n, file_name.get_extension()]
+		n += 1
+	var f := FileAccess.open(dest, FileAccess.WRITE)
+	if f == null:
+		return "skipped"
+	f.store_buffer(bytes)
+	return "placed"

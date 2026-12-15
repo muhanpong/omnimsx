@@ -36,6 +36,10 @@ public:
 	void reset();
 	// Tcl command inside openMSX (retro_omnimsx_command): {ok, result}
 	Dictionary command(const String& tcl);
+	// libretro core options (openmsx_machine, openmsx_ext1..10, ...), read
+	// by the core at start; set them before start()
+	void set_option(const String& key, const String& value);
+	void clear_options();
 	Vector2i get_frame_size() const { return Vector2i(frame_w, frame_h); }
 
 	// callbacks (called from the static trampolines)
@@ -60,6 +64,8 @@ private:
 	uint32_t pad_state = 0;
 	void* keyboard_cb = nullptr;  // retro_keyboard_event_t
 	double fps = 60.0, sample_rate = 44100.0;
+	Dictionary options;
+	CharString option_value;  // keeps the value the core was handed alive
 };
 
 } // namespace godot

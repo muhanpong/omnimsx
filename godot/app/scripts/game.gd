@@ -1,0 +1,350 @@
+class_name GameView
+extends Control
+# A running game: the picture (Godot texture from the libretro core), sound,
+# keys, and the in-game menu as a bottom sheet over the paused picture.
+# The sheet has the main actions in one row and drills into pages (media,
+# screen, machine) on a page stack; no dropdowns, no floating windows.
+
+signal exited
+
+const SCREEN_MODES := [["sharp", "선명"], ["smooth", "부드럽게"], ["scanline", "스캔라인"]]
+
+var game: Dictionary
+var core: MsxCore
+var screen: TextureRect
+var menu_button: Button
+var menu_layer: Control
+var sheet: PanelContainer
+var pages: PageStack
+var status_label: Label
+var toast: Label
+var playback: AudioStreamGeneratorPlayback
+var paused := false
+var acc := 0.0
+var running := false
+
+func _init(g: Dictionary) -> void:
+	game = g
+
+func _ready() -> void:
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var bg := ColorRect.new()
+	bg.color = Color.BLACK
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(bg)
+	screen = TextureRect.new()
+	screen.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	screen.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	screen.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	var mat := ShaderMaterial.new()
+	mat.shader = load("res://shaders/screen.gdshader")
+	screen.material = mat
+	add_child(screen)
+	apply_screen_mode()
+
+	# quiet corner button, bottom right (like openMSX's OSD menu button)
+	menu_button = Button.new()
+	menu_button.icon = UI.tex("panel")
+	menu_button.focus_mode = Control.FOCUS_NONE
+	menu_button.custom_minimum_size = Vector2(UI.HIT, UI.HIT)
+	menu_button.add_theme_constant_override("icon_max_width", 24)
+	menu_button.add_theme_stylebox_override("normal", UI.box(Color(UI.SURFACE, 0.55), 24))
+	menu_button.add_theme_stylebox_override("hover", UI.box(Color(UI.SURFACE2, 0.85), 24))
+	menu_button.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	menu_button.position = Vector2(-64, -64)
+	menu_button.anchor_left = 1; menu_button.anchor_top = 1
+	menu_button.offset_left = -64; menu_button.offset_top = -64
+	menu_button.offset_right = -16; menu_button.offset_bottom = -16
+	menu_button.pressed.connect(func(): set_paused(true))
+	add_child(menu_button)
+
+	toast = UI.label("", 15, UI.FG)
+	toast.add_theme_stylebox_override("normal", UI.box(Color(UI.SURFACE, 0.9), 10, UI.LINE))
+	toast.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	toast.anchor_left = 0.5; toast.anchor_right = 0.5
+	toast.offset_top = 16
+	toast.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	toast.visible = false
+	add_child(toast)
+
+	build_sheet()
+	start_core()
+	get_window().files_dropped.connect(on_drop)
+
+func _exit_tree() -> void:
+	if get_window().files_dropped.is_connected(on_drop):
+		get_window().files_dropped.disconnect(on_drop)
+	if running:
+		core.stop()
+		running = false
+
+func start_core() -> void:
+	core = MsxCore.new()
+	add_child(core)
+	Omni.core_env()
+	var rec: Dictionary = Omni.game_record(game.key)
+	core.clear_options()
+	core.set_option("openmsx_machine", rec.get("machine", Omni.DEFAULT_MACHINE))
+	var exts: Array = rec.get("exts", [])
+	for i in exts.size():
+		core.set_option("openmsx_ext%d" % (i + 1), exts[i])
+	var content := ""
+	if game.files.is_empty():
+		content = copy_out("res://content/hello.rom", Omni.data_dir + "/content/hello.rom")
+	else:
+		content = game.files[0]
+	var ok := core.start(core_path(), content, Omni.data_dir + "/system", Omni.data_dir + "/saves")
+	if not ok:
+		show_toast("게임을 시작하지 못했습니다")
+		return
+	running = true
+	var player := AudioStreamPlayer.new()
+	var gen := AudioStreamGenerator.new()
+	gen.mix_rate = core.get_sample_rate()
+	gen.buffer_length = 0.1
+	player.stream = gen
+	add_child(player)
+	player.play()
+	playback = player.get_stream_playback()
+	core.set_audio_playback(playback)
+	rec["played"] = Time.get_unix_time_from_system()
+	Omni.save_game_record(game.key, rec)
+	if game.get("resume", false):
+		var r: Dictionary = core.command("loadstate " + Omni.autosave_name(game.key))
+		show_toast("이어서 합니다" if r.ok else "이어 하기 파일을 읽지 못했습니다")
+
+func core_path() -> String:
+	if OS.get_environment("OMNIMSX_CORE") != "":
+		return OS.get_environment("OMNIMSX_CORE")
+	if OS.get_name() == "Android":
+		return "libopenmsx_libretro.so"
+	if OS.has_feature("editor"):
+		return ProjectSettings.globalize_path("res://bin/linux/openmsx_libretro.so")
+	var lib := "openmsx_libretro.dll" if OS.get_name() == "Windows" else ("openmsx_libretro.dylib" if OS.get_name() == "macOS" else "openmsx_libretro.so")
+	return OS.get_executable_path().get_base_dir() + "/" + lib
+
+static func copy_out(res: String, dest: String) -> String:
+	if not FileAccess.file_exists(dest):
+		DirAccess.make_dir_recursive_absolute(dest.get_base_dir())
+		var f := FileAccess.open(dest, FileAccess.WRITE)
+		f.store_buffer(FileAccess.get_file_as_bytes(res))
+		f.close()
+	return dest
+
+func cmd(tcl: String) -> Dictionary:
+	return core.command(tcl) if running else {"ok": false, "result": ""}
+
+# --- frames and input ------------------------------------------------------
+
+func _process(delta: float) -> void:
+	if not running or paused:
+		return
+	acc += delta
+	var step := 1.0 / core.get_fps()
+	var n := 0
+	while acc >= step and n < 4:
+		core.run_frame()
+		acc -= step
+		n += 1
+	if acc > step:
+		acc = 0.0
+	if screen.texture == null and core.get_texture():
+		screen.texture = core.get_texture()
+		var mat := screen.material as ShaderMaterial
+		mat.set_shader_parameter("src_size", Vector2(core.get_frame_size()))
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not running:
+		return
+	if event is InputEventKey and not event.echo:
+		if event.keycode == KEY_F10 and event.pressed:
+			set_paused(not paused)
+			get_viewport().set_input_as_handled()
+			return
+		if not paused:
+			core.key_event(event.keycode, event.pressed)
+			get_viewport().set_input_as_handled()
+
+# --- in-game sheet ---------------------------------------------------------
+
+func build_sheet() -> void:
+	menu_layer = Control.new()
+	menu_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	menu_layer.visible = false
+	add_child(menu_layer)
+	var dim := ColorRect.new()
+	dim.color = Color(0, 0, 0, 0.45)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	dim.gui_input.connect(func(e):
+		if e is InputEventMouseButton and e.pressed:
+			set_paused(false))
+	menu_layer.add_child(dim)
+	sheet = PanelContainer.new()
+	var st := UI.box(UI.BG, 18, UI.LINE, 16)
+	st.corner_radius_bottom_left = 0
+	st.corner_radius_bottom_right = 0
+	st.content_margin_top = 12
+	st.content_margin_bottom = 16
+	sheet.add_theme_stylebox_override("panel", st)
+	sheet.anchor_left = 0; sheet.anchor_right = 1; sheet.anchor_top = 0.42; sheet.anchor_bottom = 1
+	menu_layer.add_child(sheet)
+	pages = PageStack.new()
+	pages.allow_back_on_root = true
+	pages.emptied.connect(func(): set_paused(false))
+	status_label = UI.caption("")
+	status_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	status_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	pages.header_extra(status_label)
+	sheet.add_child(pages)
+
+func root_page() -> Dictionary:
+	return {"title": game.title, "build": build_root,
+		"related": [["미디어", func(): pages.push(media_page())], ["화면", func(): pages.push(screen_page())], ["기계", func(): pages.push(machine_page())]]}
+
+func build_root(body: VBoxContainer) -> void:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	row.add_child(UI.tile("play", "계속하기", true, func(): set_paused(false)))
+	row.add_child(UI.tile("save", "상태 저장", false, do_save))
+	row.add_child(UI.tile("load", "불러오기", false, do_load))
+	row.add_child(UI.tile("reset", "리셋", false, func():
+		cmd("reset")
+		set_paused(false)))
+	row.add_child(UI.tile("exit", "나가기", false, exit_game))
+	body.add_child(row)
+
+func set_paused(p: bool) -> void:
+	paused = p
+	menu_layer.visible = p
+	menu_button.visible = not p
+	if p:
+		status_label.text = ""
+		pages.reset(root_page())
+
+func quick_name() -> String:
+	return game.key + "_quick"
+
+func do_save() -> void:
+	var r := cmd("savestate " + quick_name())
+	status_label.text = "저장했습니다" if r.ok else "저장 실패"
+
+func do_load() -> void:
+	var r := cmd("loadstate " + quick_name())
+	if r.ok:
+		set_paused(false)
+	else:
+		status_label.text = "저장된 상태가 없습니다"
+
+func exit_game() -> void:
+	if running:
+		cmd("savestate " + Omni.autosave_name(game.key))
+		core.stop()
+		running = false
+	exited.emit()
+
+func show_toast(text: String) -> void:
+	toast.text = text
+	toast.visible = true
+	await get_tree().create_timer(3.0).timeout
+	if is_instance_valid(toast):
+		toast.visible = false
+
+# --- media -----------------------------------------------------------------
+
+func media_page() -> Dictionary:
+	return {"title": "미디어", "build": build_media,
+		"related": [["기계", func(): pages.push(machine_page())]]}
+
+static func current_of(result: String) -> String:
+	# "diska: /path/game.dsk" (or "diska:" with "empty" flags)
+	var line := result.split("\n")[0]
+	var i := line.find(": ")
+	var v := line.substr(i + 2).strip_edges() if i >= 0 else ""
+	return "비어 있음" if v == "" or v.begins_with("empty") else v.get_file()
+
+func build_media(body: VBoxContainer) -> void:
+	var disk := cmd("diska")
+	if disk.ok:
+		body.add_child(UI.section("디스크 A"))
+		body.add_child(UI.row("지금: " + current_of(disk.result), "", "", Callable()))
+		var disks: Array = []
+		for f in game.files:
+			if Omni.kind_of(f) == "disk":
+				disks.append(f)
+		for g in Omni.library:
+			for f in g.files:
+				if Omni.kind_of(f) == "disk" and not f in disks:
+					disks.append(f)
+		for f in disks:
+			body.add_child(UI.row(f.get_file(), "넣기", "", func():
+				var r := cmd("diska {%s}" % f)
+				show_toast(("넣었습니다: " + f.get_file()) if r.ok else r.result)
+				set_paused(false)))
+		body.add_child(UI.row("디스크 꺼내기", "", "", func():
+			cmd("diska eject")
+			pages.refresh()))
+	else:
+		body.add_child(UI.caption("이 기종엔 디스크 드라이브가 없습니다. 기종을 바꾸거나 디스크 드라이브 확장을 켜세요."))
+	var cart := cmd("carta")
+	if cart.ok:
+		body.add_child(UI.section("카트리지 A"))
+		body.add_child(UI.row("지금: " + current_of(cart.result), "카트리지를 바꾸면 리셋됩니다"))
+	var tape := cmd("cassetteplayer")
+	if tape.ok:
+		body.add_child(UI.section("테이프"))
+		body.add_child(UI.row("지금: " + current_of(tape.result)))
+	body.add_child(UI.caption("디스크나 테이프 파일을 게임 창에 끌어다 놓아도 바로 넣습니다."))
+
+func on_drop(paths: PackedStringArray) -> void:
+	if not running or not is_visible_in_tree():
+		return
+	var p := paths[0]
+	match Omni.kind_of(p):
+		"disk":
+			var r := cmd("diska {%s}" % p)
+			show_toast(("디스크를 넣었습니다: " + p.get_file()) if r.ok else "이 기종엔 디스크 드라이브가 없습니다")
+		"tape":
+			var r := cmd("cassetteplayer insert {%s}" % p)
+			show_toast(("테이프를 넣었습니다: " + p.get_file()) if r.ok else r.result)
+		"rom":
+			show_toast("카트리지는 런처에서 새 게임으로 시작하세요")
+	Omni.receive(paths)
+
+# --- screen ----------------------------------------------------------------
+
+func screen_page() -> Dictionary:
+	return {"title": "화면", "build": build_screen, "related": []}
+
+func build_screen(body: VBoxContainer) -> void:
+	body.add_child(UI.section("화면 효과"))
+	var list := []
+	for m in SCREEN_MODES:
+		list.append(UI.chip(m[1], Omni.settings.screen == m[0], func():
+			Omni.settings.screen = m[0]
+			Omni.save_settings()
+			apply_screen_mode()
+			pages.refresh()))
+	body.add_child(UI.chips(list))
+	body.add_child(UI.caption("선명: 픽셀을 그대로 · 부드럽게: 확대할 때 매끄럽게 · 스캔라인: 브라운관 줄무늬"))
+
+func apply_screen_mode() -> void:
+	var mode: String = Omni.settings.get("screen", "sharp")
+	screen.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST if mode == "sharp" else CanvasItem.TEXTURE_FILTER_LINEAR
+	(screen.material as ShaderMaterial).set_shader_parameter("scanline", 0.6 if mode == "scanline" else 0.0)
+
+# --- machine ---------------------------------------------------------------
+
+func machine_page() -> Dictionary:
+	return {"title": "기계", "build": build_machine, "related": [["미디어", func(): pages.push(media_page())]]}
+
+func build_machine(body: VBoxContainer) -> void:
+	var name := cmd("machine_info config_name")
+	body.add_child(UI.row("기종", Omni.machine_name(name.result) if name.ok else "-"))
+	var exts := cmd("list_extensions")
+	body.add_child(UI.row("확장", exts.result if exts.ok and exts.result != "" else "없음"))
+	body.add_child(UI.caption("기종과 확장은 런처의 게임 페이지에서 바꿉니다 (다음 시작 때 적용)."))
+	var slots := cmd("slotmap")
+	if slots.ok:
+		body.add_child(UI.section("슬롯"))
+		var l := UI.label(slots.result, 13, UI.FG2)
+		body.add_child(l)

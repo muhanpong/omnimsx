@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Build the openMSX libretro core (fork branch topic/libretro) and copy it
 # into godot/app/bin/<target>/.
-#   godot/scripts/build-core.sh <linux|android> <openMSX fork checkout>
+#   godot/scripts/build-core.sh <linux|windows|android> <openMSX fork checkout>
+# windows is cross-compiled with MinGW-w64 on Linux (posix threads).
 # android needs ANDROID_NDK_ROOT (r27c tested). Third-party tarballs are
 # downloaded by openMSX's build (derived/3rdparty/download).
 set -euo pipefail
@@ -13,13 +14,16 @@ jobs=$(nproc)
 case $target in
 linux)
 	cpu=x86_64; os=linux ;;
+windows)
+	# x86_64-w64-mingw32-gcc/g++ must be the posix-thread variants
+	cpu=x86_64; os=mingw-w64; STRIP=x86_64-w64-mingw32-strip ;;
 android)
 	cpu=aarch64; os=android
 	tc="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64"
 	export PATH="$tc/bin:$PATH" CC=aarch64-linux-android24-clang CXX=aarch64-linux-android24-clang++ \
 		AR="$tc/bin/llvm-ar" RANLIB="$tc/bin/llvm-ranlib" STRIP="$tc/bin/llvm-strip" ;;
 *)
-	echo "target: linux or android" >&2; exit 2 ;;
+	echo "target: linux, windows or android" >&2; exit 2 ;;
 esac
 cd "$src"
 # zlib.net answers its fossils URL with a web page now: take the same
@@ -37,6 +41,8 @@ out="$app/bin/$target"
 mkdir -p "$out"
 if [ "$target" = android ]; then
 	"$STRIP" -o "$out/libopenmsx_libretro.so" derived/$cpu-$os-opt-3rd/lib/openmsx_libretro.so
+elif [ "$target" = windows ]; then
+	"$STRIP" -o "$out/openmsx_libretro.dll" derived/$cpu-$os-opt-3rd/lib/openmsx_libretro.dll
 else
 	strip -o "$out/openmsx_libretro.so" derived/$cpu-$os-opt-3rd/lib/openmsx_libretro.so
 fi

@@ -5,6 +5,7 @@ compatibility_minimum = "4.5"
 [libraries]
 linux.debug.x86_64 = "res://bin/libomnimsx_host.linux.template_debug.x86_64.so"
 linux.release.x86_64 = "res://bin/libomnimsx_host.linux.template_release.x86_64.so"
+windows.release.x86_64 = "res://bin/libomnimsx_host.windows.template_release.x86_64.dll"
 android.debug.arm64 = "res://bin/libomnimsx_host.android.template_release.arm64.so"
 android.release.arm64 = "res://bin/libomnimsx_host.android.template_release.arm64.so"
 
@@ -12,3 +13,4 @@ android.release.arm64 = "res://bin/libomnimsx_host.android.template_release.arm6
 android.debug.arm64 = {"res://bin/android/libopenmsx_libretro.so": ""}
 android.release.arm64 = {"res://bin/android/libopenmsx_libretro.so": ""}
 linux.release.x86_64 = {"res://bin/linux/openmsx_libretro.so": ""}
+windows.release.x86_64 = {"res://bin/windows/openmsx_libretro.dll": ""}

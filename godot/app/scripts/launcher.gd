@@ -1,0 +1,189 @@
+class_name Launcher
+extends Control
+# The launcher: library, game page, machine and extension pickers, system
+# ROMs, about. One column of rows on a page stack; related menus at the page
+# bottom; files dropped anywhere on the window are sorted into the user folder.
+
+signal play(game: Dictionary, resume: bool)
+
+var pages: PageStack
+var notice: Label
+var ext_group := "all"
+
+func _ready() -> void:
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var bg := ColorRect.new()
+	bg.color = UI.BG
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(bg)
+	var center := MarginContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	for side in ["left", "right", "top", "bottom"]:
+		center.add_theme_constant_override("margin_" + side, 16)
+	add_child(center)
+	var column := VBoxContainer.new()
+	column.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	column.custom_minimum_size = Vector2(min(720, get_viewport_rect().size.x - 32), 0)
+	column.add_theme_constant_override("separation", 8)
+	center.add_child(column)
+	notice = UI.label("", 14, UI.FG2)
+	notice.visible = false
+	column.add_child(notice)
+	pages = PageStack.new()
+	pages.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	column.add_child(pages)
+	pages.reset(library_page())
+	Omni.library_changed.connect(func(): if pages.depth() == 1: pages.refresh())
+	get_viewport().size_changed.connect(func():
+		column.custom_minimum_size.x = min(720, get_viewport_rect().size.x - 32))
+
+func show_notice(text: String) -> void:
+	notice.text = text
+	notice.visible = text != ""
+
+# --- library ---------------------------------------------------------------
+
+func library_page() -> Dictionary:
+	return {"title": "라이브러리", "build": build_library,
+		"related": [["시스템 ROM", func(): pages.push(sysrom_page())], ["정보", func(): pages.push(about_page())]]}
+
+func build_library(body: VBoxContainer) -> void:
+	if Omni.library.is_empty():
+		body.add_child(UI.label("아직 게임이 없습니다.", 18))
+		body.add_child(UI.caption("게임 파일(.rom .dsk .cas .zip)이나 시스템 ROM을 이 창에 끌어다 놓으면 알맞은 폴더로 정리됩니다. 폴더에 직접 넣어도 됩니다."))
+		body.add_child(UI.row("사용자 폴더 열기", Omni.user_dir, "", func(): OS.shell_open(Omni.user_dir)))
+		body.add_child(UI.row("C-BIOS로 시험 카트리지 실행", "게임 없이 화면, 소리, 메뉴 확인", "", func():
+			play.emit({"key": "hello", "title": "시험 카트리지", "files": [], "kind": "rom", "record": {}}, false)))
+		return
+	for g in Omni.library:
+		var rec: Dictionary = g.record
+		var sub := Omni.machine_name(rec.get("machine", Omni.DEFAULT_MACHINE))
+		if rec.has("played"):
+			sub += " · " + ago(rec.played)
+		if g.files.size() > 1:
+			sub += " · 디스크 %d장" % g.files.size()
+		body.add_child(UI.row(g.title, sub, "", func(): pages.push(game_page(g))))
+
+static func ago(t: float) -> String:
+	var d := Time.get_unix_time_from_system() - t
+	if d < 3600:
+		return "방금"
+	if d < 86400:
+		return "%d시간 전" % int(d / 3600)
+	return "%d일 전" % int(d / 86400)
+
+# --- game ------------------------------------------------------------------
+
+func game_page(g: Dictionary) -> Dictionary:
+	return {"title": g.title, "build": func(body): build_game(body, g),
+		"related": [["기종", func(): pages.push(machine_page(g))], ["확장", func(): pages.push(extension_page(g))], ["시스템 ROM", func(): pages.push(sysrom_page())]]}
+
+func build_game(body: VBoxContainer, g: Dictionary) -> void:
+	var rec: Dictionary = Omni.game_record(g.key)
+	if Omni.has_autosave(g.key):
+		body.add_child(UI.primary("이어 하기", func(): play.emit(g, true)))
+		body.add_child(UI.button("처음부터 시작", func(): play.emit(g, false)))
+	else:
+		body.add_child(UI.primary("시작", func(): play.emit(g, false)))
+	body.add_child(UI.section("설정"))
+	var machine: String = rec.get("machine", Omni.DEFAULT_MACHINE)
+	body.add_child(UI.row("기종", Omni.machine_name(machine), "", func(): pages.push(machine_page(g))))
+	var exts: Array = rec.get("exts", [])
+	var ext_text := "없음" if exts.is_empty() else ", ".join(exts.map(func(e): return Omni.extension_name(e)))
+	body.add_child(UI.row("확장", ext_text, "", func(): pages.push(extension_page(g))))
+	body.add_child(UI.section("파일"))
+	for f in g.files:
+		body.add_child(UI.row(f.get_file(), f.get_base_dir().trim_prefix(Omni.user_dir + "/")))
+
+# --- machines --------------------------------------------------------------
+
+func machine_page(g: Dictionary) -> Dictionary:
+	return {"title": "기종", "build": func(body): build_machines(body, g),
+		"related": [["시스템 ROM", func(): pages.push(sysrom_page())]]}
+
+func build_machines(body: VBoxContainer, g: Dictionary) -> void:
+	var rec: Dictionary = Omni.game_record(g.key)
+	var current: String = rec.get("machine", Omni.DEFAULT_MACHINE)
+	var missing := 0
+	body.add_child(UI.caption("이 게임을 켤 기종입니다. ROM이 다 있는 기종만 보입니다."))
+	for m in Omni.machines:
+		if not Omni.machine_ready(m):
+			missing += 1
+			continue
+		var name := Omni.machine_name(m.id)
+		var sub: String = ("%s · %s" % [m.type, m.year]) if m.has("year") else str(m.type)
+		var b := UI.row(name, sub, "선택됨" if m.id == current else "", func():
+			rec["machine"] = m.id
+			Omni.save_game_record(g.key, rec)
+			Omni.scan_library()
+			pages.back())
+		body.add_child(b)
+	if missing > 0:
+		body.add_child(UI.row("ROM이 없어 못 쓰는 기종 %d개" % missing, "시스템 ROM을 넣으면 여기 나타납니다", "", func(): pages.push(sysrom_page())))
+
+# --- extensions ------------------------------------------------------------
+
+func extension_page(g: Dictionary) -> Dictionary:
+	return {"title": "확장", "build": func(body): build_extensions(body, g),
+		"related": [["기종", func(): pages.push(machine_page(g))]]}
+
+func build_extensions(body: VBoxContainer, g: Dictionary) -> void:
+	var rec: Dictionary = Omni.game_record(g.key)
+	var chosen: Array = rec.get("exts", [])
+	body.add_child(UI.caption("다음 시작 때 적용됩니다. 최대 10개."))
+	var groups := ["all"]
+	for e in Omni.extensions:
+		var grp: String = Omni.EXT_GROUPS.get(e.get("cat", "etc"), "기타·개발용")
+		if not grp in groups:
+			groups.append(grp)
+	var chip_list := []
+	for grp in groups:
+		chip_list.append(UI.chip("전체" if grp == "all" else grp, grp == ext_group, func():
+			ext_group = grp
+			pages.refresh()))
+	body.add_child(UI.chips(chip_list))
+	var missing := 0
+	for e in Omni.extensions:
+		var grp: String = Omni.EXT_GROUPS.get(e.get("cat", "etc"), "기타·개발용")
+		if ext_group != "all" and grp != ext_group:
+			continue
+		if not Omni.extension_ready(e):
+			missing += 1
+			continue
+		var on: bool = e.id in chosen
+		body.add_child(UI.row(e.get("name", e.code), "%s · %s" % [e.mf, e.type], "켜짐" if on else "", func():
+			if on:
+				chosen.erase(e.id)
+			elif chosen.size() < 10:
+				chosen.append(e.id)
+			rec["exts"] = chosen
+			Omni.save_game_record(g.key, rec)
+			pages.refresh()))
+	if missing > 0:
+		body.add_child(UI.caption("ROM이 없어 못 쓰는 확장 %d개는 숨겼습니다." % missing))
+
+# --- system ROMs, about ----------------------------------------------------
+
+func sysrom_page() -> Dictionary:
+	return {"title": "시스템 ROM", "build": build_sysroms, "related": []}
+
+func build_sysroms(body: VBoxContainer) -> void:
+	var ready := 0
+	for m in Omni.machines:
+		if Omni.machine_ready(m) and not m.get("builtin", false):
+			ready += 1
+	body.add_child(UI.label("ROM 파일 %d개, 쓸 수 있는 실제 기종 %d개" % [Omni.sysrom_sha1.size(), ready], 18))
+	body.add_child(UI.caption("C-BIOS 기종은 ROM 없이 늘 쓸 수 있습니다. 실제 기종의 ROM 파일이나 ROM zip을 이 창에 끌어다 놓으면 share/systemroms로 정리됩니다."))
+	body.add_child(UI.row("시스템 ROM 폴더 열기", Omni.user_dir + "/share/systemroms", "", func(): OS.shell_open(Omni.user_dir + "/share/systemroms")))
+	body.add_child(UI.row("다시 확인", "폴더에 직접 넣은 파일을 읽습니다", "", func():
+		Omni.scan_sysroms()
+		pages.refresh()))
+
+func about_page() -> Dictionary:
+	return {"title": "정보", "build": build_about, "related": []}
+
+func build_about(body: VBoxContainer) -> void:
+	body.add_child(UI.row("OmniMSX (Godot)", "버전 %s" % ProjectSettings.get_setting("application/config/version", "0.1.0")))
+	body.add_child(UI.row("사용자 폴더", Omni.user_dir, "", func(): OS.shell_open(Omni.user_dir)))
+	body.add_child(UI.row("앱 데이터", Omni.data_dir, "", func(): OS.shell_open(Omni.data_dir)))
+	body.add_child(UI.caption("openMSX (GPL-2.0) libretro 코어를 씁니다. Godot Engine (MIT)."))

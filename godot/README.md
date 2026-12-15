@@ -18,21 +18,42 @@ openMSX 코어는 포크 [`topic/libretro`](https://github.com/muhanpong/openMSX
 ```
 # 1. 코어 (포크 topic/libretro 체크아웃 경로를 넘김; android는 ANDROID_NDK_ROOT 필요)
 godot/scripts/build-core.sh linux ../openMSX-maxiwamoto
+godot/scripts/build-core.sh windows ../openMSX-maxiwamoto   # Linux에서 MinGW-w64(posix)로 교차 빌드
 godot/scripts/build-core.sh android ../openMSX-maxiwamoto
 # 2. 확장 (scons, godot-cpp 4.5; android는 ANDROID_HOME + NDK 27.2.12479018)
 godot/scripts/build-extension.sh linux template_debug
+godot/scripts/build-extension.sh windows template_release
 godot/scripts/build-extension.sh android template_release
 # 3. 실행 (Linux)
 godot --path godot/app
-# 4. Android APK (공용 디버그 키: GODOT_ANDROID_KEYSTORE_RELEASE_PATH/_USER/_PASSWORD)
+# 4. 데스크톱 패키지 (export 템플릿 필요): 실행 파일 옆에 코어가 함께 놓임
+godot --headless --path godot/app --export-release Linux ../build/linux/omnimsx.x86_64
+godot --headless --path godot/app --export-release Windows ../build/windows/OmniMSX.exe
+# 5. Android APK (공용 디버그 키: GODOT_ANDROID_KEYSTORE_RELEASE_PATH/_USER/_PASSWORD)
 godot --headless --path godot/app --export-release Android ../build/omnimsx-godot.apk
 ```
 
 APK 패키지 이름은 `io.github.muhanpong.omnimsx.godot`라서 지금 Tauri 앱 옆에 따로 설치됩니다.
 
-CI: `.github/workflows/godot.yml`이 두 코어를 빌드하고, Linux에서 부팅, 키 입력, 명령 통로, 상태 저장을 확인한 뒤 스크린샷을 남기고, APK를 만듭니다. 저장소 secret `OMNIMSX_DEBUG_KEYSTORE_B64`(공용 디버그 키의 base64)가 있으면 그 키로 서명하고, 없으면 일회용 키로 서명합니다.
+CI: `.github/workflows/godot.yml`이 세 코어(Linux, Windows, Android)를 빌드하고, Linux에서 부팅, 키 입력, 명령 통로, 상태 저장을 확인한 뒤 스크린샷을 남기고, Linux·Windows 묶음과 APK를 만듭니다. 저장소 secret `OMNIMSX_DEBUG_KEYSTORE_B64`(공용 디버그 키의 base64)가 있으면 그 키로 서명하고, 없으면 일회용 키로 서명합니다.
 
-## 조작 (0단계)
+## 폴더
 
-- F10 또는 오른쪽 아래 ☰: 일시정지 메뉴 (계속하기, 상태 저장, 불러오기, 리셋)
-- 키보드는 MSX 키보드로 전달됩니다.
+Tauri 앱과 같은 나눔입니다.
+
+| 무엇 | 어디 |
+| --- | --- |
+| 사용자 폴더 (`OPENMSX_HOME`) | 데스크톱 `Documents/OmniMSX`, Android 앱 폴더 `home/` (시험: `OMNIMSX_HOME`) |
+| openMSX 설정 (`OPENMSX_USER_DATA`) | 앱 데이터 `openmsx/` (`settings.xml`의 `__filepool`이 사용자 폴더의 `share/systemroms`, `share/software`를 가리킴) |
+| OmniMSX 기록 | 앱 데이터 `ui/` (게임별 `ui/game/<게임>.json`, `settings.json`, `sysrom-cache.json`) |
+| 코어의 share | 앱 데이터 `system/openmsx/share` (코어가 스스로 씀) |
+
+코어는 `OMNIMSX_OPENMSX_HOME`, `OMNIMSX_OPENMSX_USER_DATA` 환경 변수로 두 폴더를 받습니다. 상태 저장은 `OPENMSX_HOME/savestates/<게임>_quick`, 나갈 때 자동 저장은 `<게임>_auto`입니다.
+
+## 화면
+
+- 런처: 라이브러리 → 게임 (이어 하기/시작, 기종, 확장, 파일) → 기종, 확장 고르기. 관련 메뉴는 페이지 아래 한 줄, 뒤로 가기는 페이지 스택.
+- 창에 파일을 끌어다 놓으면 분류됩니다: 아는 시스템 ROM과 BIOS 묶음 zip → `share/systemroms`, 게임 → `share/software/roms|disks|tapes`, 게임 zip → `share/software/<zip 이름>/`. 같은 내용은 건너뛰고, 같은 이름은 `이름-2.ext`.
+- 게임 중: 오른쪽 아래 버튼이나 F10 → 하단 시트 (계속하기, 상태 저장, 불러오기, 리셋, 나가기 / 미디어, 화면, 기계). 화면 효과는 선명, 부드럽게, 스캔라인.
+- 시험: `OMNIMSX_SHOT=<폴더>`를 주고 실행하면 `scripts/tour.gd`가 화면을 돌며 스크린샷을 남기고 끝납니다 (`OMNIMSX_TOUR_DROP`, `OMNIMSX_TOUR_MACHINE`, `OMNIMSX_TYPE`).
+

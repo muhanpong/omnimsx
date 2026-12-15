@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build the MsxCore GDExtension into godot/app/bin/.
-#   godot/scripts/build-extension.sh <linux|android> [template_debug|template_release]
+#   godot/scripts/build-extension.sh <linux|windows|android> [template_debug|template_release]
 # Needs scons and godot-cpp 4.5 in godot/extension/godot-cpp (cloned if
 # missing) or $GODOT_CPP; android needs ANDROID_HOME with NDK 27.2.12479018.
 set -euo pipefail
@@ -13,6 +13,7 @@ if [ -z "${GODOT_CPP:-}" ] && [ ! -d godot-cpp ]; then
 fi
 case $target in
 linux) scons platform=linux target="$kind" -j"$(nproc)" ;;
+windows) scons platform=windows use_mingw=yes target="$kind" -j"$(nproc)" ;;
 android) scons platform=android arch=arm64 target="$kind" ndk_version=27.2.12479018 -j"$(nproc)" ;;
-*) echo "target: linux or android" >&2; exit 2 ;;
+*) echo "target: linux, windows or android" >&2; exit 2 ;;
 esac

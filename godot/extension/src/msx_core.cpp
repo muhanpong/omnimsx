@@ -1,7 +1,33 @@
 #include "msx_core.h"
 #include "libretro.h"
 
+#include <string>
+#include <cstdio>
+#ifdef _WIN32
+// LoadLibrary in place of dlopen (the core is a .dll next to the .exe)
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#define RTLD_NOW 0
+#define RTLD_LOCAL 0
+static void* dlopen(const char* path, int) {
+	int n = MultiByteToWideChar(CP_UTF8, 0, path, -1, nullptr, 0);
+	std::wstring wide(n, L'\0');
+	MultiByteToWideChar(CP_UTF8, 0, path, -1, wide.data(), n);
+	return LoadLibraryW(wide.c_str());
+}
+static void* dlsym(void* handle, const char* name) {
+	return reinterpret_cast<void*>(GetProcAddress(static_cast<HMODULE>(handle), name));
+}
+static int dlclose(void* handle) { return FreeLibrary(static_cast<HMODULE>(handle)) ? 0 : 1; }
+static const char* dlerror() {
+	static char buffer[32];
+	snprintf(buffer, sizeof(buffer), "error %lu", GetLastError());
+	return buffer;
+}
+#else
 #include <dlfcn.h>
+#endif
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
@@ -143,6 +169,9 @@ void MsxCore::stop() {
 
 void MsxCore::run_frame() { if (loaded) api.run(); }
 void MsxCore::reset() { if (loaded) api.reset(); }
+void MsxCore::set_option(const String& key, const String& value) { options[key] = value; }
+void MsxCore::clear_options() { options.clear(); }
+
 Dictionary MsxCore::command(const String& tcl) {
 	Dictionary out;
 	bool ok = false;
@@ -197,8 +226,14 @@ bool MsxCore::on_environment(unsigned cmd, void* data) {
 	case RETRO_ENVIRONMENT_SET_KEYBOARD_CALLBACK:
 		keyboard_cb = reinterpret_cast<void*>(static_cast<retro_keyboard_callback*>(data)->callback);
 		return true;
-	case RETRO_ENVIRONMENT_GET_VARIABLE:          // defaults: software video etc.
-		static_cast<retro_variable*>(data)->value = nullptr; return false;
+	case RETRO_ENVIRONMENT_GET_VARIABLE: {       // unset: the core's default
+		auto* var = static_cast<retro_variable*>(data);
+		String key = String::utf8(var->key);
+		if (!options.has(key)) { var->value = nullptr; return false; }
+		option_value = String(options[key]).utf8();
+		var->value = option_value.get_data();
+		return true;
+	}
 	case RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE:
 		*static_cast<bool*>(data) = false; return true;
 	case RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO: {
@@ -267,6 +302,8 @@ void MsxCore::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("run_frame"), &MsxCore::run_frame);
 	ClassDB::bind_method(D_METHOD("reset"), &MsxCore::reset);
 	ClassDB::bind_method(D_METHOD("command", "tcl"), &MsxCore::command);
+	ClassDB::bind_method(D_METHOD("set_option", "key", "value"), &MsxCore::set_option);
+	ClassDB::bind_method(D_METHOD("clear_options"), &MsxCore::clear_options);
 	ClassDB::bind_method(D_METHOD("get_texture"), &MsxCore::get_texture);
 	ClassDB::bind_method(D_METHOD("set_audio_playback", "playback"), &MsxCore::set_audio_playback);
 	ClassDB::bind_method(D_METHOD("get_fps"), &MsxCore::get_fps);

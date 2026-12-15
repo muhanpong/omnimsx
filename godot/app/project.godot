@@ -1,16 +1,26 @@
 config_version=5
 
 [application]
+
 config/name="OmniMSX"
+config/version="0.1.0"
 run/main_scene="res://main.tscn"
+config/use_custom_user_dir=true
+config/custom_user_dir_name="OmniMSX"
 config/features=PackedStringArray("4.5")
 config/icon="res://icon.png"
 
+[autoload]
+
+Omni="*res://scripts/omni.gd"
+
 [display]
+
 window/size/viewport_width=1280
 window/size/viewport_height=800
 window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
+window/handheld/orientation=6
 
 [rendering]
 

@@ -1,0 +1,98 @@
+extends Node
+# Screenshot tour for checks without a person (CI, cloud): walks the
+# launcher, starts the first game (or the test cartridge), types, opens the
+# in-game sheet and its pages, saves and loads a state, exits, and saves a
+# PNG at each step into the given folder. Prints lines CI greps for.
+
+var root: Node
+var dir: String
+
+func shot(name: String) -> void:
+	await RenderingServer.frame_post_draw
+	await RenderingServer.frame_post_draw
+	root.get_viewport().get_texture().get_image().save_png("%s/%s.png" % [dir, name])
+	print("shot ", name)
+
+func frames(game_view: GameView, n: int) -> void:
+	for i in n:
+		game_view.core.run_frame()
+	if game_view.screen.texture == null:
+		game_view.screen.texture = game_view.core.get_texture()
+
+func run(r: Node, d: String) -> void:
+	root = r
+	dir = d
+	DirAccess.make_dir_recursive_absolute(dir)
+	var launcher: Launcher = root.launcher
+	var drop := OS.get_environment("OMNIMSX_TOUR_DROP")
+	if drop != "":
+		var t0 := Time.get_ticks_msec()
+		root.on_drop(PackedStringArray(drop.split("|")))
+		print("drop: ", launcher.notice.text, " (%d ms)" % (Time.get_ticks_msec() - t0))
+		launcher.pages.reset(launcher.library_page())
+	await shot("01-library")
+	var g: Dictionary = {"key": "hello", "title": "시험 카트리지", "files": [], "kind": "rom", "record": {}}
+	if not Omni.library.is_empty():
+		g = Omni.library[0]
+		var machine := OS.get_environment("OMNIMSX_TOUR_MACHINE")
+		if machine != "":
+			var rec := Omni.game_record(g.key)
+			rec["machine"] = machine
+			Omni.save_game_record(g.key, rec)
+		launcher.pages.push(launcher.game_page(g))
+		await shot("02-game-page")
+		launcher.pages.push(launcher.machine_page(g))
+		await shot("03-machines")
+		launcher.pages.back()
+		launcher.pages.push(launcher.extension_page(g))
+		await shot("04-extensions")
+		launcher.pages.reset(launcher.library_page())
+	launcher.pages.push(launcher.sysrom_page())
+	await shot("05-sysroms")
+	launcher.pages.reset(launcher.library_page())
+
+	root.start_game(g, false)
+	var gv: GameView = root.game_view
+	await root.get_tree().process_frame
+	gv.set_process(false)
+	if not gv.running:
+		print("tour: core did not start")
+		root.get_tree().quit(1)
+		return
+	var t0 := Time.get_ticks_usec()
+	frames(gv, 300)
+	print("avg retro_run: %.2f ms/frame" % ((Time.get_ticks_usec() - t0) / 300.0 / 1000.0))
+	for ch in OS.get_environment("OMNIMSX_TYPE"):
+		var k := OS.find_keycode_from_string(ch.to_upper()) if ch != " " else KEY_SPACE
+		gv.core.key_event(k, true)
+		frames(gv, 3)
+		gv.core.key_event(k, false)
+		frames(gv, 3)
+	frames(gv, 600 if not g.files.is_empty() else 30)
+	await shot("06-game")
+	for c in ["openmsx_info version", "machine_info config_name", "list_extensions"]:
+		var res: Dictionary = gv.cmd(c)
+		print("cmd %s -> ok=%s %s" % [c, res.ok, str(res.result).substr(0, 120).replace("\n", " | ")])
+	gv.set_paused(true)
+	gv.do_save()
+	print("save: ", gv.status_label.text)
+	await shot("07-menu")
+	gv.pages.push(gv.media_page())
+	await shot("08-media")
+	gv.pages.back()
+	gv.pages.push(gv.screen_page())
+	Omni.settings.screen = "scanline"
+	gv.apply_screen_mode()
+	gv.pages.refresh()
+	await shot("09-screen")
+	gv.set_paused(false)
+	await shot("10-scanline")
+	Omni.settings.screen = "sharp"
+	gv.apply_screen_mode()
+	var loaded: Dictionary = gv.cmd("loadstate " + gv.quick_name())
+	print("load ok: ", loaded.ok)
+	gv.exit_game()
+	await root.get_tree().process_frame
+	await shot("11-library-after")
+	print("autosave exists: ", Omni.has_autosave(g.key))
+	root.get_tree().quit()
