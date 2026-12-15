@@ -32,6 +32,7 @@ struct Api {
 	size_t (*serialize_size)();
 	bool (*serialize)(void*, size_t);
 	bool (*unserialize)(const void*, size_t);
+	const char* (*omnimsx_command)(const char*, bool*);  // optional
 } api;
 
 bool env_tramp(unsigned cmd, void* data) { return g_core && g_core->on_environment(cmd, data); }
@@ -104,6 +105,8 @@ bool MsxCore::start(const String& core_path, const String& content,
 	LOAD(init) LOAD(deinit) LOAD(load_game) LOAD(unload_game) LOAD(run) LOAD(reset)
 	LOAD(get_system_av_info) LOAD(serialize_size) LOAD(serialize) LOAD(unserialize)
 
+	api.omnimsx_command = reinterpret_cast<decltype(api.omnimsx_command)>(dlsym(handle, "retro_omnimsx_command"));
+
 	g_core = this;
 	system_dir_c = system_dir.utf8();
 	save_dir_c = save_dir.utf8();
@@ -140,6 +143,20 @@ void MsxCore::stop() {
 
 void MsxCore::run_frame() { if (loaded) api.run(); }
 void MsxCore::reset() { if (loaded) api.reset(); }
+Dictionary MsxCore::command(const String& tcl) {
+	Dictionary out;
+	bool ok = false;
+	String result = "this core has no command channel";
+	if (loaded && api.omnimsx_command) {
+		result = String::utf8(api.omnimsx_command(tcl.utf8().get_data(), &ok));
+	} else if (!loaded) {
+		result = "no core running";
+	}
+	out["ok"] = ok;
+	out["result"] = result;
+	return out;
+}
+
 double MsxCore::get_fps() const { return fps; }
 double MsxCore::get_sample_rate() const { return sample_rate; }
 
@@ -249,6 +266,7 @@ void MsxCore::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("stop"), &MsxCore::stop);
 	ClassDB::bind_method(D_METHOD("run_frame"), &MsxCore::run_frame);
 	ClassDB::bind_method(D_METHOD("reset"), &MsxCore::reset);
+	ClassDB::bind_method(D_METHOD("command", "tcl"), &MsxCore::command);
 	ClassDB::bind_method(D_METHOD("get_texture"), &MsxCore::get_texture);
 	ClassDB::bind_method(D_METHOD("set_audio_playback", "playback"), &MsxCore::set_audio_playback);
 	ClassDB::bind_method(D_METHOD("get_fps"), &MsxCore::get_fps);

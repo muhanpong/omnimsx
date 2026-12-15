@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Build the openMSX libretro core (fork branch topic/libretro) and copy it
+# into godot/app/bin/<target>/.
+#   godot/scripts/build-core.sh <linux|android> <openMSX fork checkout>
+# android needs ANDROID_NDK_ROOT (r27c tested). Third-party tarballs are
+# downloaded by openMSX's build (derived/3rdparty/download).
+set -euo pipefail
+target=$1
+src=$(cd "$2" && pwd)
+app=$(cd "$(dirname "$0")/../app" && pwd)
+export LIBRETRO=true
+jobs=$(nproc)
+case $target in
+linux)
+	cpu=x86_64; os=linux ;;
+android)
+	cpu=aarch64; os=android
+	tc="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64"
+	export PATH="$tc/bin:$PATH" CC=aarch64-linux-android24-clang CXX=aarch64-linux-android24-clang++ \
+		AR="$tc/bin/llvm-ar" RANLIB="$tc/bin/llvm-ranlib" STRIP="$tc/bin/llvm-strip" ;;
+*)
+	echo "target: linux or android" >&2; exit 2 ;;
+esac
+cd "$src"
+make 3rdparty OPENMSX_TARGET_CPU=$cpu OPENMSX_TARGET_OS=$os OPENMSX_FLAVOUR=opt PYTHON=python3 -j"$jobs"
+make OPENMSX_TARGET_CPU=$cpu OPENMSX_TARGET_OS=$os OPENMSX_FLAVOUR=opt OPENMSX_STRIP=false \
+	3RDPARTY_FLAG=true PYTHON=python3 -j"$jobs"
+out="$app/bin/$target"
+mkdir -p "$out"
+if [ "$target" = android ]; then
+	"$STRIP" -o "$out/libopenmsx_libretro.so" derived/$cpu-$os-opt-3rd/lib/openmsx_libretro.so
+else
+	strip -o "$out/openmsx_libretro.so" derived/$cpu-$os-opt-3rd/lib/openmsx_libretro.so
+fi
+ls -l "$out"

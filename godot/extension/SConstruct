@@ -1,0 +1,8 @@
+#!/usr/bin/env python
+import os
+env = SConscript(os.environ.get("GODOT_CPP", "godot-cpp") + "/SConstruct")
+env.Append(CPPPATH=["src/"])
+env.Append(LIBS=["dl"])
+sources = Glob("src/*.cpp")
+lib = env.SharedLibrary("../app/bin/libomnimsx_host{}{}".format(env["suffix"], env["SHLIBSUFFIX"]), source=sources)
+Default(lib)

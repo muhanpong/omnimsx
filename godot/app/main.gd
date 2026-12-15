@@ -1,6 +1,7 @@
 extends Control
 # OmniMSX Godot host spike: game picture + in-game menu drawn by Godot on top.
-# Env: OMNIMSX_CORE (core .so), OMNIMSX_CONTENT (rom/disk, optional),
+# Env: OMNIMSX_CORE (core .so, optional), OMNIMSX_CONTENT (rom/disk, optional:
+#      the bundled test cartridge otherwise),
 #      OMNIMSX_SHOT (dir: take screenshots, then quit), OMNIMSX_TYPE (keys to type).
 
 const BG := Color("#101217")
@@ -65,7 +66,10 @@ func _ready() -> void:
 		root = OS.get_user_data_dir()
 	DirAccess.make_dir_recursive_absolute(root + "/system")
 	DirAccess.make_dir_recursive_absolute(root + "/saves")
-	var ok := core.start(OS.get_environment("OMNIMSX_CORE"), OS.get_environment("OMNIMSX_CONTENT"),
+	var content := OS.get_environment("OMNIMSX_CONTENT")
+	if content == "":
+		content = copy_out("res://content/hello.rom", root + "/content/hello.rom")
+	var ok := core.start(core_path(), content,
 		root + "/system", root + "/saves")
 	if not ok:
 		push_error("core failed to start")
@@ -84,6 +88,25 @@ func _ready() -> void:
 
 	if OS.get_environment("OMNIMSX_SHOT") != "":
 		shot_script()
+
+# The core: Android loads it by name from the APK's native libraries (it is
+# a dependency of the extension); desktop takes OMNIMSX_CORE or the copy in bin/.
+func core_path() -> String:
+	if OS.get_environment("OMNIMSX_CORE") != "":
+		return OS.get_environment("OMNIMSX_CORE")
+	if OS.get_name() == "Android":
+		return "libopenmsx_libretro.so"
+	return ProjectSettings.globalize_path("res://bin/linux/openmsx_libretro.so") \
+		if OS.has_feature("editor") else OS.get_executable_path().get_base_dir() + "/openmsx_libretro.so"
+
+# The core opens content by path: copy a bundled file out of the package.
+func copy_out(res: String, dest: String) -> String:
+	if not FileAccess.file_exists(dest):
+		DirAccess.make_dir_recursive_absolute(dest.get_base_dir())
+		var f := FileAccess.open(dest, FileAccess.WRITE)
+		f.store_buffer(FileAccess.get_file_as_bytes(res))
+		f.close()
+	return dest
 
 func box(c: Color, r: int, border := Color.TRANSPARENT) -> StyleBoxFlat:
 	var s := StyleBoxFlat.new()
@@ -229,6 +252,9 @@ func shot_script() -> void:
 		core.key_event(k, false)
 		for i in 3: core.run_frame()
 	for i in 30: core.run_frame()
+	for cmd in ["openmsx_info version", "machine_info config_name", "slotmap"]:
+		var r: Dictionary = core.command(cmd)
+		print("cmd %s -> ok=%s %s" % [cmd, r.ok, str(r.result).substr(0, 120).replace("\n", " | ")])
 	await RenderingServer.frame_post_draw
 	await RenderingServer.frame_post_draw
 	get_viewport().get_texture().get_image().save_png(dir + "/game.png")

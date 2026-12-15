@@ -1,7 +1,0 @@
-[configuration]
-entry_symbol = "omnimsx_host_init"
-compatibility_minimum = "4.5"
-
-[libraries]
-linux.debug.x86_64 = "res://bin/libomnimsx_host.linux.template_debug.x86_64.so"
-linux.release.x86_64 = "res://bin/libomnimsx_host.linux.template_debug.x86_64.so"

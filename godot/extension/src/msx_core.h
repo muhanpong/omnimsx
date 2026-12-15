@@ -9,6 +9,7 @@
 #include <godot_cpp/classes/audio_stream_generator_playback.hpp>
 #include <godot_cpp/variant/packed_byte_array.hpp>
 #include <godot_cpp/variant/packed_vector2_array.hpp>
+#include <godot_cpp/variant/dictionary.hpp>
 
 namespace godot {
 
@@ -33,6 +34,8 @@ public:
 	PackedByteArray save_state();
 	bool load_state(const PackedByteArray& data);
 	void reset();
+	// Tcl command inside openMSX (retro_omnimsx_command): {ok, result}
+	Dictionary command(const String& tcl);
 	Vector2i get_frame_size() const { return Vector2i(frame_w, frame_h); }
 
 	// callbacks (called from the static trampolines)
