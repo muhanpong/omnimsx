@@ -30,11 +30,15 @@ static const char* dlerror() {
 #else
 #include <dlfcn.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <signal.h>
+#include <time.h>
 #include <unistd.h>
 #include <unwind.h>
 #endif
+#include <atomic>
 #include <cstdarg>
+#include <cstdint>
 #include <deque>
 #include <cstdio>
 #include <cstring>
@@ -106,8 +110,79 @@ void install_crash_handler() {
 	sigemptyset(&sa.sa_mask);
 	for (int sig : CRASH_SIGNALS) sigaction(sig, &sa, &g_old_actions[sig]);
 }
+
+// --- hang record -------------------------------------------------------------
+// A core call that does not come back (a loop or a wait inside the core)
+// freezes Godot's main thread, so no screen can say so. A watchdog thread
+// notices a call that runs for HANG_SECONDS and signals the calling thread,
+// whose handler writes the call stack to the crash record and returns: the
+// call goes on. Killing the frozen app leaves the record without
+// "*** clean stop", and the next start offers it.
+constexpr int HANG_SIGNAL = SIGURG; // default action: ignore; nobody else uses it
+constexpr int64_t HANG_SECONDS = 5;
+std::atomic<int64_t> g_busy_since{0}; // monotonic seconds, 0 = no call
+std::atomic<const char*> g_busy_call{nullptr};
+std::atomic<bool> g_busy_reported{false};
+pthread_t g_busy_thread;
+
+int64_t now_seconds() {
+	timespec ts{};
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return ts.tv_sec;
+}
+
+void hang_handler(int, siginfo_t*, void*) {
+	char line[160];
+	const char* call = g_busy_call.load();
+	snprintf(line, sizeof(line), "\n*** HANG in %s (no return for %lds)\n",
+	         call ? call : "?", (long)(now_seconds() - g_busy_since.load()));
+	crash_write(line);
+	int depth = 0;
+	_Unwind_Backtrace(unwind_frame, &depth);
+	crash_write("*** end\n");
+	if (g_crash_fd >= 0) fsync(g_crash_fd);
+}
+
+void* watchdog(void*) {
+	for (;;) {
+		sleep(1);
+		int64_t since = g_busy_since.load();
+		if (since && !g_busy_reported.load() && now_seconds() - since >= HANG_SECONDS && g_crash_fd >= 0) {
+			g_busy_reported = true;
+			pthread_kill(g_busy_thread, HANG_SIGNAL);
+		}
+	}
+	return nullptr;
+}
+
+void install_hang_watch() {
+	static bool installed = false;
+	if (installed) return;
+	installed = true;
+	struct sigaction sa{};
+	sa.sa_sigaction = hang_handler;
+	sa.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_RESTART;
+	sigemptyset(&sa.sa_mask);
+	sigaction(HANG_SIGNAL, &sa, nullptr);
+	pthread_t thread;
+	if (pthread_create(&thread, nullptr, watchdog, nullptr) == 0) pthread_detach(thread);
+}
+
+struct Busy {
+	explicit Busy(const char* call) {
+		g_busy_thread = pthread_self();
+		g_busy_call = call;
+		g_busy_reported = false;
+		g_busy_since = now_seconds() | 1; // never 0 while busy (clock may start at 0)
+	}
+	~Busy() { g_busy_since = 0; }
+	Busy(const Busy&) = delete;
+	Busy& operator=(const Busy&) = delete;
+};
 #else
 void install_crash_handler() {}
+void install_hang_watch() {}
+struct Busy { explicit Busy(const char*) {} };
 #endif
 
 MsxCore* g_core = nullptr;
@@ -229,6 +304,7 @@ bool MsxCore::start(const String& core_path, const String& content,
 		g_crash_fd = open(crash_file.utf8().get_data(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
 #endif
 		install_crash_handler();
+		install_hang_watch();
 		crash_write(("core: " + core_path + "\n").utf8().get_data());
 	}
 	system_dir_c = system_dir.utf8();
@@ -240,11 +316,16 @@ bool MsxCore::start(const String& core_path, const String& content,
 	api.set_audio_sample_batch(audio_batch_tramp);
 	api.set_input_poll(poll_tramp);
 	api.set_input_state(input_tramp);
-	api.init();
+	{ Busy busy("retro_init"); api.init(); }
 
 	retro_game_info info{};
 	info.path = content.is_empty() ? nullptr : content_c.get_data();
-	if (!api.load_game(content.is_empty() ? nullptr : &info)) {
+	bool started;
+	{
+		Busy busy("retro_load_game");
+		started = api.load_game(content.is_empty() ? nullptr : &info);
+	}
+	if (!started) {
 		report_error("retro_load_game failed");
 		api.deinit();
 		g_core = nullptr;
@@ -261,7 +342,7 @@ bool MsxCore::start(const String& core_path, const String& content,
 void MsxCore::set_crash_file(const String& path) { crash_file = path; }
 
 void MsxCore::stop() {
-	if (loaded) { api.unload_game(); api.deinit(); loaded = false; }
+	if (loaded) { Busy busy("retro_unload_game"); api.unload_game(); api.deinit(); loaded = false; }
 	if (handle) { dlclose(handle); handle = nullptr; }
 	if (g_core == this) g_core = nullptr;
 	if (g_crash_fd >= 0) {
@@ -271,13 +352,13 @@ void MsxCore::stop() {
 	}
 }
 
-void MsxCore::run_frame() { if (loaded) api.run(); }
+void MsxCore::run_frame() { if (loaded) { Busy busy("retro_run"); api.run(); } }
 PackedStringArray MsxCore::get_log() const {
 	PackedStringArray out;
 	for (const auto& line : g_log) out.push_back(String::utf8(line.c_str()));
 	return out;
 }
-void MsxCore::reset() { if (loaded) api.reset(); }
+void MsxCore::reset() { if (loaded) { Busy busy("retro_reset"); api.reset(); } }
 void MsxCore::set_option(const String& key, const String& value) { options[key] = value; }
 void MsxCore::clear_options() { options.clear(); }
 
@@ -286,6 +367,7 @@ Dictionary MsxCore::command(const String& tcl) {
 	bool ok = false;
 	String result = "this core has no command channel";
 	if (loaded && api.omnimsx_command) {
+		Busy busy("retro_omnimsx_command");
 		result = String::utf8(api.omnimsx_command(tcl.utf8().get_data(), &ok));
 	} else if (!loaded) {
 		result = "no core running";
@@ -302,12 +384,15 @@ PackedByteArray MsxCore::save_state() {
 	PackedByteArray out;
 	if (!loaded) return out;
 	out.resize(api.serialize_size());
+	Busy busy("retro_serialize");
 	if (!api.serialize(out.ptrw(), out.size())) out.resize(0);
 	return out;
 }
 
 bool MsxCore::load_state(const PackedByteArray& data) {
-	return loaded && data.size() && api.unserialize(data.ptr(), data.size());
+	if (!loaded || !data.size()) return false;
+	Busy busy("retro_unserialize");
+	return api.unserialize(data.ptr(), data.size());
 }
 
 void MsxCore::key_event(int k, bool pressed) {
