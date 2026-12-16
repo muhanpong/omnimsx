@@ -15,6 +15,7 @@ var core: MsxCore
 var screen: TextureRect
 var body: Control
 var bezel: Panel
+var console: ConsoleBody
 var menu_button: Button
 var menu_layer: Control
 var sheet: PanelContainer
@@ -378,6 +379,7 @@ func build_sheet() -> void:
 	grip.anchor_left = 0.5; grip.anchor_right = 0.5; grip.anchor_top = 0.42; grip.anchor_bottom = 0.42
 	grip.offset_left = -24; grip.offset_right = 24; grip.offset_top = 6; grip.offset_bottom = 11
 	menu_layer.add_child(grip)
+	handheld.call_deferred()
 	pages = PageStack.new()
 	pages.allow_back_on_root = true
 	pages.emptied.connect(func(): set_paused(false))
@@ -394,7 +396,43 @@ func root_page() -> Dictionary:
 			var disk := cmd("diska")
 			return [["미디어", func(): pages.push(media_page()), ("디스크 " + current_of(disk.result)) if disk.ok else ""],
 				["화면", func(): pages.push(screen_page()), screen_mode_name()],
-				["기계", func(): pages.push(machine_page()), ("확장 %d개" % exts.size()) if not exts.is_empty() else ""]]}
+				["기계", func(): pages.push(machine_page()), ("확장 %d개" % exts.size()) if not exts.is_empty() else ""],
+				["조작", func(): pages.push(controls_page()), PAD_STYLES.get(Omni.settings.get("pad", "dpad"), "")]]}
+
+const PAD_STYLES := {"dpad": "십자키", "stick": "아날로그 스틱"}
+
+# Touch controls: the left pad as a D-pad or an analog-style stick (both
+# give the MSX joystick its 8 directions)
+func controls_page() -> Dictionary:
+	return {"title": "조작", "build": func(body: VBoxContainer):
+		body.add_child(UI.section("왼쪽 패드"))
+		var items := []
+		for id in PAD_STYLES:
+			items.append(UI.chip(PAD_STYLES[id], Omni.settings.get("pad", "dpad") == id, func():
+				Omni.settings.pad = id
+				Omni.save_settings()
+				if touch != null:
+					touch.queue_redraw()
+				pages.refresh()))
+		body.add_child(UI.chips(items))
+		body.add_child(UI.caption("어느 쪽이든 MSX 조이스틱의 8방향으로 들어갑니다. 스틱은 엄지를 따라 움직입니다."))
+		if touch == null:
+			body.add_child(UI.caption("터치 화면에서만 보입니다."))
+		body.add_child(UI.section("세로 화면 몸체"))
+		var panel_now: String = Omni.settings.get("portrait_panel", "")
+		body.add_child(UI.chips([
+			UI.chip("접어 두기", panel_now == "", func(): set_portrait_panel("")),
+			UI.chip("빠른 메뉴 펼침", panel_now == "menu", func(): set_portrait_panel("menu")),
+			UI.chip("키보드 펼침", panel_now == "keys", func(): set_portrait_panel("keys"))])),
+		"related": [["화면", func(): pages.push(screen_page())]]}
+
+func set_portrait_panel(which: String) -> void:
+	if console != null:
+		console.show_panel(which)
+	else:
+		Omni.settings.portrait_panel = which
+		Omni.save_settings()
+	pages.refresh()
 
 static func screen_mode_name() -> String:
 	for m in SCREEN_MODES:
@@ -429,6 +467,9 @@ func set_paused(p: bool) -> void:
 	if touch != null:
 		touch.release_all()
 		touch.visible = not p
+	if console != null:
+		console.release_sticky()
+		console.visible = not p and bezel.visible
 	if p:
 		status_label.text = ""
 		pages.reset(root_page())
@@ -756,14 +797,37 @@ func build_machine(body: VBoxContainer) -> void:
 		body.add_child(l)
 
 func handheld() -> void:
+	# a short screen (phone held sideways) gets the menu at full height,
+	# else the tiles would be cut off under the picture
+	if sheet != null:
+		var top := 0.42 if size.y >= 600 else 0.03
+		sheet.anchor_top = top
+		for c in menu_layer.get_children():
+			if c is Panel and c.anchor_top == c.anchor_bottom:
+				c.anchor_top = top
+				c.anchor_bottom = top
 	var portrait := touch != null and size.y > size.x * 1.2
-	body.visible = portrait
-	bezel.visible = portrait
-	if not portrait:
-		screen.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-		return
+	body.visible = touch != null
+	bezel.visible = touch != null
+	if console != null:
+		console.visible = portrait and not paused
 	var m := 18.0
 	var frame := 14.0
+	if touch == null:
+		screen.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		return
+	if not portrait:
+		# landscape (theme 4, wide): picture in a bezel in the middle,
+		# the pad on the left and A/B on the right side of the body
+		var lh := size.y - m
+		var lw := (lh - frame * 2) * 4.0 / 3.0 + frame * 2
+		bezel.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+		bezel.position = Vector2((size.x - lw) / 2.0, m / 2.0)
+		bezel.size = Vector2(lw, lh)
+		screen.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+		screen.position = bezel.position + Vector2(frame, frame)
+		screen.size = Vector2(lw - frame * 2, lh - frame * 2)
+		return
 	var w := size.x - m * 2
 	var h := (w - frame * 2) * 0.75 + frame * 2
 	bezel.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
@@ -772,3 +836,11 @@ func handheld() -> void:
 	screen.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
 	screen.position = Vector2(m + frame, m + frame)
 	screen.size = Vector2(w - frame * 2, h - frame * 2)
+	if console == null:
+		console = ConsoleBody.new(self)
+		console.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		add_child(console)
+		move_child(console, touch.get_index())
+	console.visible = not paused
+	touch.layout()
+	console.place.call_deferred(m + h, touch.top_y())

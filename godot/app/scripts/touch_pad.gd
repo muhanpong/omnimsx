@@ -22,6 +22,16 @@ var pad_radius := 90.0
 var a_center := Vector2.ZERO
 var b_center := Vector2.ZERO
 var button_radius := 46.0
+var knob := Vector2.ZERO  # stick knob offset from pad_center (stick style)
+
+# "dpad": a raised cross; "stick": a round analog-style stick that still
+# gives the MSX its 8 directions (Arthur 12-16, chosen in the menu)
+func style() -> String:
+	return Omni.settings.get("pad", "dpad")
+
+# the top of the controls, so the portrait console body ends above them
+func top_y() -> float:
+	return min(pad_center.y - pad_radius, a_center.y - button_radius) - 16.0
 
 func _init(c: MsxCore) -> void:
 	core = c
@@ -64,6 +74,7 @@ func _input(event: InputEvent) -> void:
 			var what = touches[event.index]
 			touches.erase(event.index)
 			if what is String:
+				knob = Vector2.ZERO
 				set_pad_dirs([])
 			else:
 				press(what, false)
@@ -84,6 +95,7 @@ func hit(p: Vector2) -> Variant:
 
 func set_pad(p: Vector2) -> void:
 	var d := p - pad_center
+	knob = d.limit_length(pad_radius * 0.55)
 	if d.length() < pad_radius * 0.25:
 		set_pad_dirs([])
 		return
@@ -116,6 +128,7 @@ func release_all() -> void:
 		core.set_pad(b, false)
 	held.clear()
 	pad_dir = []
+	knob = Vector2.ZERO
 	touches.clear()
 	queue_redraw()
 
@@ -124,7 +137,10 @@ func _draw() -> void:
 	# each with a darker lip under the face and a soft shadow. A pressed key
 	# sinks onto its lip. Translucent so the game picture stays visible.
 	var depth: float = max(3.0, button_radius * 0.12)
-	draw_dpad(depth)
+	if style() == "stick":
+		draw_stick(depth)
+	else:
+		draw_dpad(depth)
 	var font := get_theme_default_font()
 	for item in [[a_center, A, "A"], [b_center, B, "B"]]:
 		var c: Vector2 = item[0]
@@ -182,3 +198,20 @@ func rounded(c: Color, r: float) -> StyleBoxFlat:
 	sb.set_corner_radius_all(int(r))
 	sb.anti_aliasing = true
 	return sb
+
+func draw_stick(depth: float) -> void:
+	# recessed well with 8 faint notches, and a raised knob that follows
+	# the thumb; the notch it points at lights up
+	draw_circle(pad_center, pad_radius * 0.95, Color(0, 0, 0, 0.35))
+	draw_arc(pad_center, pad_radius * 0.95, PI * 0.15, PI * 0.85, 32, Color(1, 1, 1, 0.08), 2.0, true)
+	for i in 8:
+		var dir := Vector2.RIGHT.rotated(i * PI / 4.0)
+		var lit := knob.length() > pad_radius * 0.14 and absf(wrapf(knob.angle() - dir.angle(), -PI, PI)) < PI / 8.0
+		draw_circle(pad_center + dir * pad_radius * 0.80, 4.0 if lit else 2.5, Color(UI.ACCENT, 0.9) if lit else Color(1, 1, 1, 0.25))
+	var c := pad_center + knob
+	var r := pad_radius * 0.48
+	draw_circle(c + Vector2(0, depth * 1.6), r * 1.02, Color(0, 0, 0, 0.35))
+	draw_circle(c + Vector2(0, depth), r, Color(UI.KEY_LIP, 0.8))
+	draw_circle(c, r, Color(UI.KEY_TOP, 0.75))
+	draw_circle(c, r * 0.62, Color(0, 0, 0, 0.18))
+	draw_arc(c, r - 1.5, PI * 1.15, PI * 1.85, 32, Color(1, 1, 1, 0.22), 2.0, true)

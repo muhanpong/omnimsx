@@ -115,6 +115,18 @@ func run(r: Node, d: String) -> void:
 		gv.touch.set_pad_dirs([TouchPad.RIGHT])
 		await shot("06b-play-pressed")
 		gv.touch.release_all()
+		if gv.console != null:
+			gv.console.show_panel("menu")
+			await shot("06e-body-menu")
+			gv.console.show_panel("keys")
+			await shot("06f-body-keys")
+			gv.console.show_panel("")
+		Omni.settings.pad = "stick"
+		gv.touch.set_pad(gv.touch.pad_center + Vector2(60, -60))
+		gv.touch.queue_redraw()
+		await shot("06g-stick")
+		gv.touch.release_all()
+		Omni.settings.pad = "dpad"
 	for h in gv.menu_button.get_children():
 		if h is Hold:
 			h.press_pos = gv.menu_button.get_global_rect().get_center()

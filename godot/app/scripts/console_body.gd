@@ -1,0 +1,184 @@
+class_name ConsoleBody
+extends Control
+# Portrait play screen as a handheld console (Arthur 12-16: themes 1+2+3):
+# the picture sits in a bezel at the top (game.gd), and this body below it
+# holds the home-computer keys F1-F5 and two fold-out panels:
+#   빠른 메뉴: save, load, reset, disk, screen, full menu, without pausing
+#              into the menu sheet (the clamshell's lower screen)
+#   키보드:    an MSX keyboard (sticky SHIFT/CTRL/GRAPH)
+# Only one panel is open at a time; which one stays open is remembered.
+# The D-pad and A/B (TouchPad) stay at the bottom, below the panels.
+
+var gv            # the running game (game.gd)
+var top_y := 0.0  # where the body starts (under the bezel)
+var bottom_y := 0.0  # where the touch controls start
+var strip: VBoxContainer
+var panel: PanelContainer
+var menu_toggle: Button
+var keys_toggle: Button
+var sticky := {}  # modifier keycode -> Button, held until the next key
+
+const KEY_ROWS := [
+	[["ESC", KEY_ESCAPE], ["1", KEY_1], ["2", KEY_2], ["3", KEY_3], ["4", KEY_4], ["5", KEY_5], ["6", KEY_6], ["7", KEY_7], ["8", KEY_8], ["9", KEY_9], ["0", KEY_0], ["BS", KEY_BACKSPACE]],
+	[["TAB", KEY_TAB], ["Q", KEY_Q], ["W", KEY_W], ["E", KEY_E], ["R", KEY_R], ["T", KEY_T], ["Y", KEY_Y], ["U", KEY_U], ["I", KEY_I], ["O", KEY_O], ["P", KEY_P], ["-", KEY_MINUS]],
+	[["CTRL", KEY_CTRL], ["A", KEY_A], ["S", KEY_S], ["D", KEY_D], ["F", KEY_F], ["G", KEY_G], ["H", KEY_H], ["J", KEY_J], ["K", KEY_K], ["L", KEY_L], [";", KEY_SEMICOLON], ["RET", KEY_ENTER]],
+	[["SHIFT", KEY_SHIFT], ["Z", KEY_Z], ["X", KEY_X], ["C", KEY_C], ["V", KEY_V], ["B", KEY_B], ["N", KEY_N], ["M", KEY_M], [",", KEY_COMMA], [".", KEY_PERIOD], ["/", KEY_SLASH], ["DEL", KEY_DELETE]],
+	[["GRAPH", KEY_ALT], ["HOME", KEY_HOME], ["INS", KEY_INSERT], ["SPACE", KEY_SPACE], ["←", KEY_LEFT], ["↑", KEY_UP], ["↓", KEY_DOWN], ["→", KEY_RIGHT]],
+]
+const MODIFIERS := [KEY_SHIFT, KEY_CTRL, KEY_ALT]
+
+func _init(game_view) -> void:
+	gv = game_view
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+func _ready() -> void:
+	strip = VBoxContainer.new()
+	strip.add_theme_constant_override("separation", 10)
+	add_child(strip)
+	# F1-F5: function keys sit on the body like a home computer's
+	var fkeys := HBoxContainer.new()
+	fkeys.add_theme_constant_override("separation", 8)
+	for i in 5:
+		fkeys.add_child(key_button("F%d" % (i + 1), KEY_F1 + i, true))
+	strip.add_child(fkeys)
+	var toggles := HBoxContainer.new()
+	toggles.add_theme_constant_override("separation", 8)
+	menu_toggle = toggle_button("more", "빠른 메뉴", "menu")
+	keys_toggle = toggle_button("keyboard", "키보드", "keys")
+	toggles.add_child(menu_toggle)
+	toggles.add_child(keys_toggle)
+	strip.add_child(toggles)
+	panel = PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", UI.screen_box(14, 10))
+	add_child(panel)
+	show_panel(Omni.settings.get("portrait_panel", ""))
+
+func place(top: float, bottom: float) -> void:
+	top_y = top
+	bottom_y = bottom
+	var m := 18.0
+	strip.position = Vector2(m, top + 12)
+	strip.size = Vector2(size.x - m * 2, 0)
+	strip.reset_size()
+	strip.size.x = size.x - m * 2
+	layout_panel()
+
+func layout_panel() -> void:
+	var m := 18.0
+	var y := strip.position.y + strip.get_combined_minimum_size().y + 10
+	panel.position = Vector2(m, y)
+	panel.size = Vector2(size.x - m * 2, max(0.0, bottom_y - y - 8))
+
+func toggle_button(icon_name: String, text: String, which: String) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.icon = UI.tex(icon_name)
+	b.add_theme_constant_override("icon_max_width", 20)
+	b.toggle_mode = true
+	b.focus_mode = Control.FOCUS_NONE
+	b.custom_minimum_size = Vector2(0, UI.HIT)
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	UI.keycap(b, UI.KEY_TOP, 12)
+	# open: the key stays down and its words turn amber
+	b.add_theme_color_override("font_pressed_color", UI.ACCENT)
+	b.add_theme_color_override("font_hover_pressed_color", UI.ACCENT)
+	b.add_theme_color_override("icon_pressed_color", UI.ACCENT)
+	b.add_theme_color_override("icon_hover_pressed_color", UI.ACCENT)
+	b.pressed.connect(func(): show_panel("" if Omni.settings.get("portrait_panel", "") == which else which))
+	return b
+
+func key_button(text: String, code: int, wide := false) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.focus_mode = Control.FOCUS_NONE
+	b.custom_minimum_size = Vector2(0, 40 if wide else 38)
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b.add_theme_font_size_override("font_size", 13 if text.length() <= 2 else 10)
+	if text.length() >= 4 and text != "SPACE":
+		b.size_flags_stretch_ratio = 1.6
+	UI.keycap(b, UI.KEY_TOP, 6, UI.KEY_LIP, 2, 3)
+	if code in MODIFIERS:
+		b.toggle_mode = true
+		b.toggled.connect(func(on: bool):
+			gv.core.key_event(code, on)
+			if on:
+				sticky[code] = b
+			else:
+				sticky.erase(code))
+	else:
+		b.button_down.connect(func(): gv.core.key_event(code, true))
+		b.button_up.connect(func():
+			gv.core.key_event(code, false)
+			release_sticky())
+	return b
+
+func release_sticky() -> void:
+	for code in sticky.keys():
+		var b: Button = sticky[code]
+		sticky.erase(code)
+		b.set_pressed_no_signal(false)
+		gv.core.key_event(code, false)
+
+func show_panel(which: String) -> void:
+	Omni.settings.portrait_panel = which
+	Omni.save_settings()
+	menu_toggle.set_pressed_no_signal(which == "menu")
+	keys_toggle.set_pressed_no_signal(which == "keys")
+	release_sticky()
+	for c in panel.get_children():
+		c.queue_free()
+	panel.visible = which != ""
+	if which == "menu":
+		panel.add_child(quick_menu())
+	elif which == "keys":
+		panel.add_child(keyboard())
+	if is_inside_tree():
+		layout_panel()
+
+func quick_menu() -> Control:
+	var grid := GridContainer.new()
+	grid.columns = 3
+	grid.add_theme_constant_override("h_separation", 8)
+	grid.add_theme_constant_override("v_separation", 8)
+	var items := [
+		["save", "상태 저장", func():
+			var r: Dictionary = gv.cmd("savestate " + gv.quick_name())
+			gv.show_toast("저장했습니다" if r.ok else "저장 실패")],
+		["load", "불러오기", func():
+			if not FileAccess.file_exists(Omni.user_dir + "/savestates/" + gv.quick_name() + ".oms"):
+				gv.show_toast("저장된 상태가 없습니다")
+				return
+			gv.cmd("savestate " + gv.game.key + "_undo")
+			var r: Dictionary = gv.cmd("loadstate " + gv.quick_name())
+			gv.show_toast("불러왔습니다 · 메뉴에서 되돌리기" if r.ok else "불러오지 못했습니다")],
+		["reset", "리셋", func():
+			gv.do_reset()
+			gv.show_toast("리셋했습니다")],
+		["floppy", "디스크", func():
+			gv.set_paused(true)
+			gv.pages.push(gv.media_page())],
+		["monitor", "화면", func():
+			gv.set_paused(true)
+			gv.pages.push(gv.screen_page())],
+		["panel", "전체 메뉴", func(): gv.set_paused(true)],
+	]
+	for it in items:
+		var b := UI.tile(it[0], it[1], false, it[2])
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.custom_minimum_size = Vector2(0, 64)
+		grid.add_child(b)
+	return grid
+
+func keyboard() -> Control:
+	var rows := VBoxContainer.new()
+	rows.add_theme_constant_override("separation", 6)
+	for row in KEY_ROWS:
+		var h := HBoxContainer.new()
+		h.add_theme_constant_override("separation", 4)
+		for k in row:
+			var b := key_button(k[0], k[1])
+			if k[0] == "SPACE":
+				b.size_flags_stretch_ratio = 3.0
+			h.add_child(b)
+		rows.add_child(h)
+	return rows
