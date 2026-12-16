@@ -34,8 +34,8 @@ func _init() -> void:
 	back_button.custom_minimum_size = Vector2(UI.HIT, UI.HIT)
 	back_button.add_theme_constant_override("icon_max_width", 24)
 	back_button.add_theme_stylebox_override("normal", UI.box(Color.TRANSPARENT, 10))
-	back_button.add_theme_stylebox_override("hover", UI.box(UI.SURFACE2, 10))
-	back_button.add_theme_stylebox_override("pressed", UI.box(UI.PRESS, 10))
+	back_button.add_theme_stylebox_override("hover", UI.key(UI.KEY_HOVER, 999, UI.KEY_LIP, 12, 3))
+	back_button.add_theme_stylebox_override("pressed", UI.key(UI.PRESS, 999, UI.KEY_LIP, 12, 3, true))
 	back_button.pressed.connect(back)
 	header.add_child(back_button)
 	title_label = UI.title("")
@@ -57,6 +57,8 @@ func _init() -> void:
 	# touch scrolling is ours (below); Godot's own fling ran far and could
 	# not be stopped by a touch
 	scroll.scroll_deadzone = 1000000
+	# the list sits in a recessed screen, like the console's display
+	scroll.add_theme_stylebox_override("panel", UI.screen_box())
 	add_child(scroll)
 	body = VBoxContainer.new()
 	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL

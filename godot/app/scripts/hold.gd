@@ -104,7 +104,7 @@ func open() -> void:
 		b.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		b.custom_minimum_size = Vector2(0, UI.HIT + 8)
 		b.add_theme_font_size_override("font_size", 16)
-		b.add_theme_stylebox_override("normal", UI.box(UI.SURFACE2, 999, UI.LINE_STRONG, 16))
+		b.add_theme_stylebox_override("normal", UI.key(UI.SURFACE2, 999, UI.CHIP_LIP, 16, 3))
 		bar.add_child(b)
 	layer.add_child(bar)
 	# beside the button: above it if there is room, else below; never under
@@ -126,7 +126,8 @@ func highlight(pos: Vector2) -> void:
 	var found := -1
 	for b in bar.get_children():
 		var hit: bool = (b as Control).get_global_rect().grow(6).has_point(pos)
-		(b as Button).add_theme_stylebox_override("normal", UI.box(UI.FG if hit else UI.SURFACE2, 999, UI.LINE_STRONG, 16))
+		# the pill under the finger is pushed in and lit (white = selected)
+		(b as Button).add_theme_stylebox_override("normal", UI.key(UI.FG, 999, UI.MUTE, 16, 3, true) if hit else UI.key(UI.SURFACE2, 999, UI.CHIP_LIP, 16, 3))
 		(b as Button).add_theme_color_override("font_color", UI.BG if hit else UI.FG)
 		if hit:
 			found = i

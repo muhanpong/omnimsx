@@ -20,6 +20,21 @@ const ACCENT_TINT := Color("#2A2416")
 const DANGER := Color("#E5604D")
 const OK := Color("#8FD18A")
 const HIT := 48
+# handheld-console motif (design v2): molded body, recessed screen bezel,
+# raised keys with a lit top edge and a dark lip that sinks when pressed
+const BODY_HI := Color("#1D212A")      # top of the body, catching the light
+const BODY_LO := Color("#0C0E12")      # bottom of the body
+const SCREEN := Color("#0B0D11")       # recessed screen glass
+const BEZEL := Color(0, 0, 0, 0.75)    # inner shadow of the screen bezel
+const RIM := Color(1, 1, 1, 0.07)      # light catching an edge
+const KEY_TOP := Color("#1E222B")      # key cap face
+const KEY_HOVER := Color("#252A35")
+const KEY_LIP := Color("#121419")      # side of a key below its face
+const KEY_SHADOW := Color(0, 0, 0, 0.45)
+const SHEEN := Color(1, 1, 1, 0.13)    # top highlight of a key cap
+const ACCENT_LIP := Color("#9C6218")
+const CHIP_LIP := Color("#08090C")
+const DEPTH := 4                       # key travel, px
 
 static func make_theme() -> Theme:
 	var font := SystemFont.new()
@@ -32,14 +47,17 @@ static func make_theme() -> Theme:
 	t.set_color("font_hover_color", "Button", FG)
 	t.set_color("font_pressed_color", "Button", FG)
 	t.set_color("font_focus_color", "Button", FG)
-	t.set_stylebox("normal", "Button", box(SURFACE, 10, LINE))
-	t.set_stylebox("hover", "Button", box(SURFACE2, 10, LINE))
-	t.set_stylebox("pressed", "Button", box(PRESS, 10, LINE_STRONG))
+	t.set_stylebox("normal", "Button", key(KEY_TOP, 10, KEY_LIP))
+	t.set_stylebox("hover", "Button", key(KEY_HOVER, 10, KEY_LIP))
+	t.set_stylebox("pressed", "Button", key(PRESS, 10, KEY_LIP, 12, DEPTH, true))
+	t.set_stylebox("disabled", "Button", key(SURFACE, 10, KEY_LIP))
 	t.set_stylebox("focus", "Button", StyleBoxEmpty.new())
-	t.set_stylebox("panel", "PanelContainer", box(SURFACE, 14, LINE))
+	t.set_stylebox("panel", "PanelContainer", screen_box())
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = LINE_STRONG
 	sb.set_corner_radius_all(4)
+	sb.content_margin_left = 4
+	sb.content_margin_right = 4
 	t.set_stylebox("grabber", "VScrollBar", sb)
 	t.set_stylebox("grabber_highlight", "VScrollBar", sb)
 	t.set_stylebox("scroll", "VScrollBar", StyleBoxEmpty.new())
@@ -57,6 +75,84 @@ static func box(c: Color, r: int, border := Color.TRANSPARENT, pad := 12) -> Sty
 	s.content_margin_top = 8
 	s.content_margin_bottom = 8
 	return s
+
+# A raised key: face colour, a dark lip under it (the key's side) and a
+# soft drop shadow. Pressed, the face sinks onto the lip: the lip and the
+# shadow shrink and the content moves down by the same travel.
+static func key(face: Color, r: int, lip := KEY_LIP, pad := 12, depth := DEPTH, pressed := false) -> StyleBoxFlat:
+	var s := box(face, r, Color.TRANSPARENT, pad)
+	s.border_color = lip
+	s.border_width_bottom = 1 if pressed else depth
+	s.shadow_color = KEY_SHADOW
+	s.shadow_size = 1 if pressed else 5
+	s.shadow_offset = Vector2(0, 1 if pressed else 3)
+	var travel := depth - 1 if pressed else 0
+	s.expand_margin_top = -travel
+	s.content_margin_top = 8 + travel
+	s.content_margin_bottom = 8 + (1 if pressed else depth) - travel
+	s.anti_aliasing_size = 0.8
+	return s
+
+# A recessed screen: dark glass with an inner shadow under the bezel's top
+# edge and a faint lit rim below it.
+static func screen_box(r := 14, pad := 10, glass := SCREEN) -> StyleBoxFlat:
+	var s := box(glass, r, Color.TRANSPARENT, pad)
+	s.border_color = BEZEL
+	s.border_blend = true
+	s.border_width_top = 6
+	s.border_width_left = 3
+	s.border_width_right = 3
+	s.border_width_bottom = 1
+	s.shadow_color = RIM
+	s.shadow_size = 1
+	s.shadow_offset = Vector2(0, 1)
+	s.content_margin_top = pad
+	s.content_margin_bottom = pad
+	return s
+
+# The lit top edge of a key cap: drawn over the button (no input), moved
+# down with the face while the key is held.
+static func sheen(b: Button, r: int, color := SHEEN) -> void:
+	var p := Panel.new()
+	var s := StyleBoxFlat.new()
+	s.bg_color = Color.TRANSPARENT
+	s.set_corner_radius_all(r)
+	s.border_color = color
+	s.border_width_top = 1
+	s.border_blend = false
+	p.add_theme_stylebox_override("panel", s)
+	p.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	b.add_child(p)
+	b.button_down.connect(func(): p.offset_top = DEPTH - 1)
+	b.button_up.connect(func(): p.offset_top = 0)
+
+# key styles for normal / hover / pressed (and disabled) in one go
+static func keycap(b: Button, face: Color, r: int, lip := KEY_LIP, pad := 12, depth := DEPTH) -> void:
+	b.add_theme_stylebox_override("normal", key(face, r, lip, pad, depth))
+	b.add_theme_stylebox_override("hover", key(face.lightened(0.06), r, lip, pad, depth))
+	b.add_theme_stylebox_override("pressed", key(face.darkened(0.08), r, lip, pad, depth, true))
+	b.add_theme_stylebox_override("hover_pressed", key(face.darkened(0.08), r, lip, pad, depth, true))
+
+# The molded body behind everything: lit from above, darker at the bottom.
+static func body() -> TextureRect:
+	var g := Gradient.new()
+	g.set_color(0, BODY_HI)
+	g.set_color(1, BODY_LO)
+	g.add_point(0.35, BG)
+	var t := GradientTexture2D.new()
+	t.gradient = g
+	t.width = 4
+	t.height = 256
+	t.fill_from = Vector2(0, 0)
+	t.fill_to = Vector2(0, 1)
+	var r := TextureRect.new()
+	r.texture = t
+	r.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	r.stretch_mode = TextureRect.STRETCH_SCALE
+	r.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	r.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return r
 
 static func label(text: String, size := 16, color := FG) -> Label:
 	var l := Label.new()
@@ -79,11 +175,10 @@ static func primary(text: String, cb: Callable) -> Button:
 	b.focus_mode = Control.FOCUS_NONE
 	b.custom_minimum_size = Vector2(0, 56)
 	b.add_theme_font_size_override("font_size", 18)
-	b.add_theme_stylebox_override("normal", box(ACCENT, 12))
-	b.add_theme_stylebox_override("hover", box(ACCENT.lightened(0.08), 12))
-	b.add_theme_stylebox_override("pressed", box(ACCENT.darkened(0.1), 12))
-	for k in ["font_color", "font_hover_color", "font_pressed_color"]:
+	keycap(b, ACCENT, 14, ACCENT_LIP, 12, DEPTH + 1)
+	for k in ["font_color", "font_hover_color", "font_pressed_color", "font_hover_pressed_color"]:
 		b.add_theme_color_override(k, ON_ACCENT)
+	sheen(b, 14, Color(1, 1, 1, 0.45))
 	b.pressed.connect(cb)
 	return b
 
@@ -92,6 +187,7 @@ static func button(text: String, cb: Callable) -> Button:
 	b.text = text
 	b.focus_mode = Control.FOCUS_NONE
 	b.custom_minimum_size = Vector2(0, HIT)
+	sheen(b, 10)
 	b.pressed.connect(cb)
 	return b
 
@@ -101,14 +197,19 @@ static func row(main: String, sub := "", value := "", cb := Callable()) -> Butto
 	b.focus_mode = Control.FOCUS_NONE
 	b.custom_minimum_size = Vector2(0, 64 if sub != "" else 52)
 	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	b.add_theme_stylebox_override("normal", box(SURFACE, 12, LINE, 16))
-	b.add_theme_stylebox_override("hover", box(SURFACE2, 12, LINE, 16))
-	b.add_theme_stylebox_override("pressed", box(PRESS, 12, LINE_STRONG, 16))
-	b.add_theme_stylebox_override("disabled", box(SURFACE, 12, LINE, 16))
+	keycap(b, KEY_TOP, 12, KEY_LIP, 16, 3)
+	# not pressable: printed on the screen, not a key
+	b.add_theme_stylebox_override("disabled", box(Color(SURFACE, 0.5), 12, LINE, 16))
 	var h := HBoxContainer.new()
 	h.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	h.offset_left = 16
 	h.offset_right = -16
+	if cb.is_valid():
+		sheen(b, 12)
+		# the content rides the key: up off the lip, down with the face
+		h.offset_bottom = -3
+		b.button_down.connect(func(): h.offset_top = 2; h.offset_bottom = 0)
+		b.button_up.connect(func(): h.offset_top = 0; h.offset_bottom = -3)
 	h.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var v := VBoxContainer.new()
 	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -148,14 +249,16 @@ static func chip(text: String, selected: bool, cb: Callable) -> Button:
 	b.focus_mode = Control.FOCUS_NONE
 	b.custom_minimum_size = Vector2(0, 40)
 	if selected:
-		b.add_theme_stylebox_override("normal", box(FG, 999))
-		b.add_theme_stylebox_override("hover", box(FG, 999))
-		b.add_theme_stylebox_override("pressed", box(FG, 999))
-		for k in ["font_color", "font_hover_color", "font_pressed_color"]:
+		# a lit, pressed-in white pill
+		var on := key(FG, 999, MUTE, 12, 2, true)
+		for st in ["normal", "hover", "pressed", "hover_pressed"]:
+			b.add_theme_stylebox_override(st, on)
+		for k in ["font_color", "font_hover_color", "font_pressed_color", "font_hover_pressed_color"]:
 			b.add_theme_color_override(k, BG)
 	else:
-		b.add_theme_stylebox_override("normal", box(SURFACE, 999, LINE))
-		b.add_theme_stylebox_override("hover", box(SURFACE2, 999, LINE))
+		# a rubber pill that stands up from the body
+		keycap(b, SURFACE2, 999, CHIP_LIP, 14, 3)
+		sheen(b, 999, Color(1, 1, 1, 0.08))
 	b.pressed.connect(cb)
 	return b
 
@@ -187,12 +290,15 @@ static func tile(icon_name: String, text: String, main: bool, cb: Callable) -> B
 	b.focus_mode = Control.FOCUS_NONE
 	b.custom_minimum_size = Vector2(88, 84)
 	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var bg := ACCENT if main else SURFACE
-	b.add_theme_stylebox_override("normal", box(bg, 14, Color.TRANSPARENT if main else LINE))
-	b.add_theme_stylebox_override("hover", box(bg.lightened(0.06), 14, Color.TRANSPARENT if main else LINE))
-	b.add_theme_stylebox_override("pressed", box(bg.darkened(0.1), 14, Color.TRANSPARENT if main else LINE_STRONG))
+	# a big key cap; the main one is the amber face button
+	var depth := DEPTH + 2
+	keycap(b, ACCENT if main else KEY_TOP, 16, ACCENT_LIP if main else KEY_LIP, 12, depth)
+	sheen(b, 16, Color(1, 1, 1, 0.45) if main else Color(1, 1, 1, 0.12))
 	var v := VBoxContainer.new()
 	v.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	v.offset_bottom = -depth
+	b.button_down.connect(func(): v.offset_top = depth - 1; v.offset_bottom = -1)
+	b.button_up.connect(func(): v.offset_top = 0; v.offset_bottom = -depth)
 	v.alignment = BoxContainer.ALIGNMENT_CENTER
 	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var ic := icon(icon_name, 26, ON_ACCENT if main else FG)
@@ -211,7 +317,7 @@ static func tile(icon_name: String, text: String, main: bool, cb: Callable) -> B
 # that fix it (no hidden option, no dead end).
 static func reason(text: String, fixes: Array) -> Control:
 	var panel := PanelContainer.new()
-	panel.add_theme_stylebox_override("panel", box(ACCENT_TINT, 12, LINE_STRONG, 12))
+	panel.add_theme_stylebox_override("panel", screen_box(12, 12, ACCENT_TINT))
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 6)
 	panel.add_child(v)

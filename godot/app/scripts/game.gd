@@ -52,8 +52,10 @@ func _ready() -> void:
 	menu_button.focus_mode = Control.FOCUS_NONE
 	menu_button.custom_minimum_size = Vector2(UI.HIT, UI.HIT)
 	menu_button.add_theme_constant_override("icon_max_width", 24)
-	menu_button.add_theme_stylebox_override("normal", UI.box(Color(UI.SURFACE, 0.55), 24))
-	menu_button.add_theme_stylebox_override("hover", UI.box(Color(UI.SURFACE2, 0.85), 24))
+	# a round, quiet key over the picture
+	menu_button.add_theme_stylebox_override("normal", UI.key(Color(UI.KEY_TOP, 0.6), 999, Color(UI.KEY_LIP, 0.6), 12, 3))
+	menu_button.add_theme_stylebox_override("hover", UI.key(Color(UI.KEY_HOVER, 0.85), 999, Color(UI.KEY_LIP, 0.85), 12, 3))
+	menu_button.add_theme_stylebox_override("pressed", UI.key(Color(UI.PRESS, 0.9), 999, Color(UI.KEY_LIP, 0.9), 12, 3, true))
 	menu_button.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
 	menu_button.position = Vector2(-64, -64)
 	menu_button.anchor_left = 1; menu_button.anchor_top = 1
@@ -77,7 +79,11 @@ func _ready() -> void:
 	add_child(menu_button)
 
 	toast = UI.label("", 15, UI.FG)
-	toast.add_theme_stylebox_override("normal", UI.box(Color(UI.SURFACE, 0.9), 10, UI.LINE))
+	var ts := UI.box(Color(UI.SURFACE2, 0.94), 12, UI.LINE_STRONG, 16)
+	ts.shadow_color = UI.KEY_SHADOW
+	ts.shadow_size = 8
+	ts.shadow_offset = Vector2(0, 3)
+	toast.add_theme_stylebox_override("normal", ts)
 	toast.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	toast.anchor_left = 0.5; toast.anchor_right = 0.5
 	toast.offset_top = 16
@@ -332,14 +338,31 @@ func build_sheet() -> void:
 			set_paused(false))
 	menu_layer.add_child(dim)
 	sheet = PanelContainer.new()
-	var st := UI.box(UI.BG, 18, UI.LINE, 16)
+	# the console's lower half: molded body with a lit top edge
+	var st := UI.box(UI.BODY_HI, 22, Color.TRANSPARENT, 16)
 	st.corner_radius_bottom_left = 0
 	st.corner_radius_bottom_right = 0
-	st.content_margin_top = 12
+	st.border_color = UI.LINE_STRONG
+	st.border_width_top = 2
+	st.border_blend = true
+	st.shadow_color = Color(0, 0, 0, 0.6)
+	st.shadow_size = 18
+	st.content_margin_top = 16
 	st.content_margin_bottom = 16
 	sheet.add_theme_stylebox_override("panel", st)
 	sheet.anchor_left = 0; sheet.anchor_right = 1; sheet.anchor_top = 0.42; sheet.anchor_bottom = 1
 	menu_layer.add_child(sheet)
+	# a moulded grip slot on the top edge (decoration only)
+	var grip := Panel.new()
+	var gs := UI.screen_box(3, 0, UI.BODY_LO)
+	gs.border_width_top = 2
+	gs.border_width_left = 1
+	gs.border_width_right = 1
+	grip.add_theme_stylebox_override("panel", gs)
+	grip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	grip.anchor_left = 0.5; grip.anchor_right = 0.5; grip.anchor_top = 0.42; grip.anchor_bottom = 0.42
+	grip.offset_left = -24; grip.offset_right = 24; grip.offset_top = 6; grip.offset_bottom = 11
+	menu_layer.add_child(grip)
 	pages = PageStack.new()
 	pages.allow_back_on_root = true
 	pages.emptied.connect(func(): set_paused(false))
