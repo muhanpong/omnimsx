@@ -34,6 +34,7 @@ import java.util.Set;
 public class OmniPlugin extends GodotPlugin {
     private static final String TAG = "OmniMSX";
     private static final int PICK_FOLDER = 0x4f4d;
+    private static final int PICK_FILES = 0x4f4e;
     private final List<String> inbox = new ArrayList<>();
 
     public OmniPlugin(Godot godot) {
@@ -87,8 +88,57 @@ public class OmniPlugin extends GodotPlugin {
         });
     }
 
+    /** Opens the system file picker (several files); the chosen files go
+      * the same way as files opened with the app (signal files_received). */
+    @UsedByGodot
+    public void pickFiles() {
+        Activity a = getActivity();
+        if (a == null) return;
+        a.runOnUiThread(() -> {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("*/*");
+            i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+            try {
+                a.startActivityForResult(i, PICK_FILES);
+            } catch (Exception e) {
+                Log.w(TAG, "file picker", e);
+            }
+        });
+    }
+
+    /** The system share sheet with a text (diagnostics). */
+    @UsedByGodot
+    public void shareText(String subject, String text) {
+        Activity a = getActivity();
+        if (a == null) return;
+        a.runOnUiThread(() -> {
+            Intent i = new Intent(Intent.ACTION_SEND);
+            i.setType("text/plain");
+            i.putExtra(Intent.EXTRA_SUBJECT, subject);
+            i.putExtra(Intent.EXTRA_TEXT, text);
+            try {
+                a.startActivity(Intent.createChooser(i, subject));
+            } catch (Exception e) {
+                Log.w(TAG, "share", e);
+            }
+        });
+    }
+
     @Override
     public void onMainActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == PICK_FILES) {
+            Activity a = getActivity();
+            if (a == null || resultCode != Activity.RESULT_OK || data == null) return;
+            List<Uri> uris = new ArrayList<>();
+            if (data.getClipData() != null) {
+                for (int k = 0; k < data.getClipData().getItemCount(); k++) uris.add(data.getClipData().getItemAt(k).getUri());
+            } else if (data.getData() != null) {
+                uris.add(data.getData());
+            }
+            if (copyIn(a, uris) > 0) emitSignal("files_received", inbox.size());
+            return;
+        }
         if (requestCode != PICK_FOLDER) return;
         boolean ok = false;
         Activity a = getActivity();
@@ -179,6 +229,11 @@ public class OmniPlugin extends GodotPlugin {
         }
         if (uris.isEmpty()) return 0;
         intent.setAction(Intent.ACTION_MAIN);   // once only, also after rotation
+        return copyIn(a, uris);
+    }
+
+    /** Copies the files into the inbox folder; received() hands them out. */
+    private int copyIn(Activity a, List<Uri> uris) {
         File dir = new File(a.getCacheDir(), "inbox");
         dir.mkdirs();
         int n = 0;

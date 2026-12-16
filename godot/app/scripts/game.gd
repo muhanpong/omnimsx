@@ -178,7 +178,7 @@ func diagnostics_text() -> String:
 	lines.append("core: " + core_path())
 	lines.append("running: %s, frames: %d, fps: %.2f, frame: %s" % [running, frames_run, core.get_fps() if core else 0.0, str(core.get_frame_size()) if core else "-"])
 	lines.append("machine: " + str(Omni.game_record(game.key).get("machine", Omni.DEFAULT_MACHINE)))
-	lines.append("user folder: " + Omni.user_dir)
+	lines.append("user folder: " + Omni.folder_label() + (" (mirror " + Omni.user_dir + ")" if Omni.android != null else ""))
 	lines.append("--- core log ---")
 	if core:
 		lines.append_array(core.get_log())
@@ -193,8 +193,12 @@ func show_diagnostics(title: String) -> void:
 	if f:
 		f.store_string(title + "\n" + text + "\n")
 		f.close()
+	var where := Omni.user_dir + "/logs/omnimsx-last.txt"
 	if Omni.android != null:
-		Omni.android.syncUpFolder(dir, "logs")
+		if Omni.android.hasFolder() and Omni.android.syncUpFolder(dir, "logs"):
+			where = Omni.folder_label() + "/logs/omnimsx-last.txt"
+		else:
+			where = "앱 내부에만 (폴더가 연결되지 않아 Documents에 쓰지 못함)"
 	var layer := PanelContainer.new()
 	layer.add_theme_stylebox_override("panel", UI.box(Color(UI.BG, 0.96), 0, Color.TRANSPARENT, 16))
 	layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -202,7 +206,7 @@ func show_diagnostics(title: String) -> void:
 	v.add_theme_constant_override("separation", 10)
 	layer.add_child(v)
 	v.add_child(UI.label(title, 18))
-	v.add_child(UI.caption("아래 내용은 Documents/OmniMSX/logs/omnimsx-last.txt에도 저장했습니다. 이 화면을 캡처하거나 파일을 보내 주세요."))
+	v.add_child(UI.caption("저장한 곳: " + where + "\n복사나 공유로 보내 주세요."))
 	var box := TextEdit.new()
 	box.text = text
 	box.editable = false
@@ -212,8 +216,17 @@ func show_diagnostics(title: String) -> void:
 	v.add_child(box)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 10)
-	row.add_child(UI.primary("나가기", exit_game))
+	var copied := UI.caption("")
+	row.add_child(UI.primary("복사", func():
+		DisplayServer.clipboard_set(title + "\n" + text)
+		copied.text = "복사했습니다"))
+	if Omni.android != null:
+		row.add_child(UI.button("공유", func(): Omni.android.shareText("OmniMSX 진단 기록", title + "\n" + text)))
+	row.add_child(UI.button("나가기", exit_game))
 	row.add_child(UI.button("닫기", func(): layer.queue_free()))
+	copied.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	copied.autowrap_mode = TextServer.AUTOWRAP_OFF
+	row.add_child(copied)
 	v.add_child(row)
 	add_child(layer)
 

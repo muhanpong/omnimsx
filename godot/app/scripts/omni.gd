@@ -40,6 +40,7 @@ var library: Array = []      # [{key, title, files:[path], kind}]
 # private mirror (user_dir) that is synced down and up around games.
 var android: Object = null
 var syncing := false
+var sync_up_pending := false   # asked while another sync ran
 
 func _ready() -> void:
 	data_dir = OS.get_user_data_dir()
@@ -97,7 +98,10 @@ func sync_down() -> void:
 
 # mirror -> folder: what openMSX wrote, and files received here
 func sync_up() -> void:
-	if android == null or syncing:
+	if android == null:
+		return
+	if syncing:
+		sync_up_pending = true
 		return
 	syncing = true
 	WorkerThreadPool.add_task(func():
@@ -111,6 +115,14 @@ func _sync_done(rescan: bool) -> void:
 		scan_sysroms()
 		scan_library()
 	storage_changed.emit()
+	if sync_up_pending:
+		sync_up_pending = false
+		sync_up()
+
+# Android: the system file picker; chosen files arrive like "open with"
+func pick_files() -> void:
+	if android != null:
+		android.pickFiles()
 
 func take_received() -> void:
 	if android == null:

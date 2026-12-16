@@ -45,8 +45,10 @@ func show_notice(text: String) -> void:
 # --- library ---------------------------------------------------------------
 
 func library_page() -> Dictionary:
-	return {"title": "라이브러리", "build": build_library,
-		"related": [["시스템 ROM", func(): pages.push(sysrom_page())], ["정보", func(): pages.push(about_page())]]}
+	var related := [["시스템 ROM", func(): pages.push(sysrom_page())], ["정보", func(): pages.push(about_page())]]
+	if Omni.android != null and Omni.has_folder():
+		related.push_front(["파일 추가", func(): Omni.pick_files()])
+	return {"title": "라이브러리", "build": build_library, "related": related}
 
 func build_library(body: VBoxContainer) -> void:
 	if not Omni.has_folder():
@@ -57,7 +59,8 @@ func build_library(body: VBoxContainer) -> void:
 	if Omni.library.is_empty():
 		body.add_child(UI.label("아직 게임이 없습니다.", 18))
 		if Omni.android != null:
-			body.add_child(UI.caption("파일 앱에서 게임 파일(.rom .dsk .cas .zip)이나 시스템 ROM을 OmniMSX로 열거나 공유하면 알맞은 폴더로 정리됩니다. Documents/OmniMSX/share 아래에 직접 넣어도 됩니다."))
+			body.add_child(UI.caption("게임 파일(.rom .dsk .cas .zip)이나 시스템 ROM을 추가하면 알맞은 폴더로 정리됩니다. 파일 앱에서 OmniMSX G로 열거나 공유해도 되고, Documents/OmniMSX/share 아래에 직접 넣어도 됩니다."))
+			body.add_child(UI.primary("파일 추가", func(): Omni.pick_files()))
 			body.add_child(UI.row("폴더 다시 읽기", Omni.folder_label(), "", func(): Omni.sync_down()))
 		else:
 			body.add_child(UI.caption("게임 파일(.rom .dsk .cas .zip)이나 시스템 ROM을 이 창에 끌어다 놓으면 알맞은 폴더로 정리됩니다. 폴더에 직접 넣어도 됩니다."))
