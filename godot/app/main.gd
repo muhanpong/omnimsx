@@ -7,6 +7,7 @@ var launcher: Launcher
 var game_view: GameView
 
 func _ready() -> void:
+	setup_ui_scale()
 	theme = UI.make_theme()
 	launcher = Launcher.new()
 	add_child(launcher)
@@ -17,6 +18,30 @@ func _ready() -> void:
 		var tour := preload("res://scripts/tour.gd").new()
 		add_child(tour)
 		tour.run(self, OS.get_environment("OMNIMSX_SHOT"))
+
+# Phones: lay the UI out in density-independent pixels (Android dp:
+# 160 dpi = 1), in portrait and landscape, instead of stretching the
+# 1280x800 desktop canvas (which left text tiny on a phone in portrait).
+# OMNIMSX_UI_SCALE=<factor> tries it on a desktop.
+var ui_scale := 0.0
+
+func setup_ui_scale() -> void:
+	var env := OS.get_environment("OMNIMSX_UI_SCALE")
+	if env != "":
+		ui_scale = env.to_float()
+	elif OS.has_feature("mobile"):
+		ui_scale = clamp(DisplayServer.screen_get_dpi() / 160.0, 1.0, 4.0)
+	if ui_scale <= 0.0:
+		return
+	var win := get_window()
+	win.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
+	win.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_EXPAND
+	win.size_changed.connect(apply_ui_scale)
+	apply_ui_scale()
+
+func apply_ui_scale() -> void:
+	var win := get_window()
+	win.content_scale_size = Vector2i((Vector2(win.size) / ui_scale).round())
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:

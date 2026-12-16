@@ -29,6 +29,7 @@ static const char* dlerror() {
 #include <dlfcn.h>
 #endif
 #include <cstdarg>
+#include <deque>
 #include <cstdio>
 #include <cstring>
 #include <godot_cpp/core/class_db.hpp>
@@ -69,6 +70,20 @@ void poll_tramp() {}
 int16_t input_tramp(unsigned port, unsigned dev, unsigned idx, unsigned id) {
 	return g_core ? g_core->on_input(port, dev, idx, id) : 0;
 }
+// The last lines the core logged, for the app's diagnostics page (no
+// logcat on a tester's phone).
+// (std types: a Godot type as a global would be built before Godot is
+// ready, when the library is loaded)
+std::deque<std::string> g_log;
+void remember(const String& line) {
+	g_log.push_back(line.utf8().get_data());
+	if (g_log.size() > 80) g_log.pop_front();
+}
+void report_error(const String& message) {
+	remember("[E] " + message);
+	UtilityFunctions::push_error(message);
+}
+
 void log_tramp(enum retro_log_level level, const char* fmt, ...) {
 	char buf[1024];
 	va_list ap;
@@ -77,6 +92,7 @@ void log_tramp(enum retro_log_level level, const char* fmt, ...) {
 	va_end(ap);
 	size_t n = strlen(buf);
 	if (n && buf[n - 1] == '\n') buf[n - 1] = 0;
+	remember(String(level >= RETRO_LOG_ERROR ? "[E] " : level >= RETRO_LOG_WARN ? "[W] " : "") + String::utf8(buf));
 	if (level >= RETRO_LOG_WARN) UtilityFunctions::push_warning(String::utf8(buf));
 	else UtilityFunctions::print(String::utf8(buf));
 }
@@ -119,13 +135,13 @@ MsxCore::MsxCore() {}
 MsxCore::~MsxCore() { stop(); }
 
 #define LOAD(name) api.name = reinterpret_cast<decltype(api.name)>(dlsym(handle, "retro_" #name)); \
-	if (!api.name) { UtilityFunctions::push_error("missing retro_" #name); return false; }
+	if (!api.name) { report_error("missing retro_" #name); return false; }
 
 bool MsxCore::start(const String& core_path, const String& content,
                     const String& system_dir, const String& save_dir) {
-	if (g_core) { UtilityFunctions::push_error("a core is already running"); return false; }
+	if (g_core) { report_error("a core is already running"); return false; }
 	handle = dlopen(core_path.utf8().get_data(), RTLD_NOW | RTLD_LOCAL);
-	if (!handle) { UtilityFunctions::push_error(String("dlopen: ") + dlerror()); return false; }
+	if (!handle) { report_error(String("dlopen ") + core_path + ": " + dlerror()); return false; }
 	LOAD(set_environment) LOAD(set_video_refresh) LOAD(set_audio_sample)
 	LOAD(set_audio_sample_batch) LOAD(set_input_poll) LOAD(set_input_state)
 	LOAD(init) LOAD(deinit) LOAD(load_game) LOAD(unload_game) LOAD(run) LOAD(reset)
@@ -148,7 +164,7 @@ bool MsxCore::start(const String& core_path, const String& content,
 	retro_game_info info{};
 	info.path = content.is_empty() ? nullptr : content_c.get_data();
 	if (!api.load_game(content.is_empty() ? nullptr : &info)) {
-		UtilityFunctions::push_error("retro_load_game failed");
+		report_error("retro_load_game failed");
 		api.deinit();
 		g_core = nullptr;
 		return false;
@@ -168,6 +184,11 @@ void MsxCore::stop() {
 }
 
 void MsxCore::run_frame() { if (loaded) api.run(); }
+PackedStringArray MsxCore::get_log() const {
+	PackedStringArray out;
+	for (const auto& line : g_log) out.push_back(String::utf8(line.c_str()));
+	return out;
+}
 void MsxCore::reset() { if (loaded) api.reset(); }
 void MsxCore::set_option(const String& key, const String& value) { options[key] = value; }
 void MsxCore::clear_options() { options.clear(); }
@@ -245,7 +266,9 @@ bool MsxCore::on_environment(unsigned cmd, void* data) {
 	case RETRO_ENVIRONMENT_SET_CONTROLLER_INFO:
 	case RETRO_ENVIRONMENT_SET_MESSAGE:
 		return true;
-	case RETRO_ENVIRONMENT_SET_HW_RENDER:       // spike: software output only
+	case RETRO_ENVIRONMENT_SET_HW_RENDER:       // software output only
+		remember("[W] core asked for hardware rendering (refused)");
+		return false;
 	default:
 		return false;
 	}
@@ -313,4 +336,5 @@ void MsxCore::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("save_state"), &MsxCore::save_state);
 	ClassDB::bind_method(D_METHOD("load_state", "data"), &MsxCore::load_state);
 	ClassDB::bind_method(D_METHOD("get_frame_size"), &MsxCore::get_frame_size);
+	ClassDB::bind_method(D_METHOD("get_log"), &MsxCore::get_log);
 }

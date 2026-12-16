@@ -23,6 +23,8 @@ var paused := false
 var acc := 0.0
 var running := false
 var touch: TouchPad
+var frames_run := 0
+var diag_shown := false
 
 func _init(g: Dictionary) -> void:
 	game = g
@@ -79,7 +81,10 @@ func _exit_tree() -> void:
 		core.stop()
 		running = false
 
+var started_at := 0
+
 func start_core() -> void:
+	started_at = Time.get_ticks_msec()
 	core = MsxCore.new()
 	add_child(core)
 	Omni.core_env()
@@ -96,7 +101,7 @@ func start_core() -> void:
 		content = game.files[0]
 	var ok := core.start(core_path(), content, Omni.data_dir + "/system", Omni.data_dir + "/saves")
 	if not ok:
-		show_toast("게임을 시작하지 못했습니다")
+		show_diagnostics("게임을 시작하지 못했습니다")
 		return
 	running = true
 	if DisplayServer.is_touchscreen_available() or OS.get_environment("OMNIMSX_TOUCH") != "":
@@ -149,6 +154,7 @@ func _process(delta: float) -> void:
 	var n := 0
 	while acc >= step and n < 4:
 		core.run_frame()
+		frames_run += 1
 		acc -= step
 		n += 1
 	if acc > step:
@@ -157,6 +163,59 @@ func _process(delta: float) -> void:
 		screen.texture = core.get_texture()
 		var mat := screen.material as ShaderMaterial
 		mat.set_shader_parameter("src_size", Vector2(core.get_frame_size()))
+	if screen.texture == null and frames_run >= 180 and not diag_shown:
+		show_diagnostics("3초가 지나도 화면이 오지 않습니다")
+	elif frames_run == 0 and not diag_shown and Time.get_ticks_msec() - started_at > 3000:
+		show_diagnostics("코어가 프레임을 돌리지 않습니다")
+
+# --- diagnostics -----------------------------------------------------------
+# What the core said, on screen and in the user folder (logs/), so a tester
+# can send it without logcat.
+
+func diagnostics_text() -> String:
+	var lines := PackedStringArray()
+	lines.append("OmniMSX %s, %s" % [ProjectSettings.get_setting("application/config/version", ""), OS.get_name()])
+	lines.append("core: " + core_path())
+	lines.append("running: %s, frames: %d, fps: %.2f, frame: %s" % [running, frames_run, core.get_fps() if core else 0.0, str(core.get_frame_size()) if core else "-"])
+	lines.append("machine: " + str(Omni.game_record(game.key).get("machine", Omni.DEFAULT_MACHINE)))
+	lines.append("user folder: " + Omni.user_dir)
+	lines.append("--- core log ---")
+	if core:
+		lines.append_array(core.get_log())
+	return "\n".join(lines)
+
+func show_diagnostics(title: String) -> void:
+	diag_shown = true
+	var text := diagnostics_text()
+	var dir := Omni.user_dir + "/logs"
+	DirAccess.make_dir_recursive_absolute(dir)
+	var f := FileAccess.open(dir + "/omnimsx-last.txt", FileAccess.WRITE)
+	if f:
+		f.store_string(title + "\n" + text + "\n")
+		f.close()
+	if Omni.android != null:
+		Omni.android.syncUpFolder(dir, "logs")
+	var layer := PanelContainer.new()
+	layer.add_theme_stylebox_override("panel", UI.box(Color(UI.BG, 0.96), 0, Color.TRANSPARENT, 16))
+	layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 10)
+	layer.add_child(v)
+	v.add_child(UI.label(title, 18))
+	v.add_child(UI.caption("아래 내용은 Documents/OmniMSX/logs/omnimsx-last.txt에도 저장했습니다. 이 화면을 캡처하거나 파일을 보내 주세요."))
+	var box := TextEdit.new()
+	box.text = text
+	box.editable = false
+	box.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+	box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	box.add_theme_font_size_override("font_size", 12)
+	v.add_child(box)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	row.add_child(UI.primary("나가기", exit_game))
+	row.add_child(UI.button("닫기", func(): layer.queue_free()))
+	v.add_child(row)
+	add_child(layer)
 
 # Android back: opens the menu; in the menu it goes back a page, and from
 # the first page back to the game.
@@ -215,8 +274,10 @@ func root_page() -> Dictionary:
 		"related": [["미디어", func(): pages.push(media_page())], ["화면", func(): pages.push(screen_page())], ["기계", func(): pages.push(machine_page())]]}
 
 func build_root(body: VBoxContainer) -> void:
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 10)
+	# wraps on narrow (portrait) screens
+	var row := HFlowContainer.new()
+	row.add_theme_constant_override("h_separation", 10)
+	row.add_theme_constant_override("v_separation", 10)
 	row.add_child(UI.tile("play", "계속하기", true, func(): set_paused(false)))
 	row.add_child(UI.tile("save", "상태 저장", false, do_save))
 	row.add_child(UI.tile("load", "불러오기", false, do_load))
@@ -359,6 +420,7 @@ func build_machine(body: VBoxContainer) -> void:
 	var exts := cmd("list_extensions")
 	body.add_child(UI.row("확장", exts.result if exts.ok and exts.result != "" else "없음"))
 	body.add_child(UI.caption("기종과 확장은 런처의 게임 페이지에서 바꿉니다 (다음 시작 때 적용)."))
+	body.add_child(UI.row("진단 기록", "코어가 남긴 기록 보기, logs 폴더에 저장", "", func(): show_diagnostics("진단 기록")))
 	var slots := cmd("slotmap")
 	if slots.ok:
 		body.add_child(UI.section("슬롯"))

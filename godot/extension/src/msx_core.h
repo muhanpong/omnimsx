@@ -10,6 +10,7 @@
 #include <godot_cpp/variant/packed_byte_array.hpp>
 #include <godot_cpp/variant/packed_vector2_array.hpp>
 #include <godot_cpp/variant/dictionary.hpp>
+#include <godot_cpp/variant/packed_string_array.hpp>
 
 namespace godot {
 
@@ -31,6 +32,7 @@ public:
 	double get_sample_rate() const;
 	void key_event(int godot_keycode, bool pressed);
 	void set_pad(int button, bool pressed);  // RETRO_DEVICE_ID_JOYPAD_*
+	PackedStringArray get_log() const;       // the core's last log lines
 	PackedByteArray save_state();
 	bool load_state(const PackedByteArray& data);
 	void reset();
