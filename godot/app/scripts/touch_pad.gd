@@ -120,23 +120,65 @@ func release_all() -> void:
 	queue_redraw()
 
 func _draw() -> void:
-	var line := Color(1, 1, 1, 0.28)
-	var fill := Color(UI.ACCENT, 0.45)
-	draw_arc(pad_center, pad_radius, 0, TAU, 64, line, 2.0, true)
+	# Handheld-console controls: a raised cross D-pad and round face keys,
+	# each with a darker lip under the face and a soft shadow. A pressed key
+	# sinks onto its lip. Translucent so the game picture stays visible.
+	var depth: float = max(3.0, button_radius * 0.12)
+	draw_dpad(depth)
+	var font := get_theme_default_font()
+	for item in [[a_center, A, "A"], [b_center, B, "B"]]:
+		var c: Vector2 = item[0]
+		var down: bool = held.has(item[1])
+		var r := button_radius
+		draw_circle(c + Vector2(0, depth * 1.6), r * 1.02, Color(0, 0, 0, 0.30))
+		draw_circle(c + Vector2(0, depth), r, Color(UI.KEY_LIP, 0.72))
+		var face := c + (Vector2(0, depth * 0.8) if down else Vector2.ZERO)
+		draw_circle(face, r, Color(UI.ACCENT, 0.70) if down else Color(UI.KEY_TOP, 0.62))
+		draw_arc(face, r - 1.5, PI * 1.15, PI * 1.85, 32, Color(1, 1, 1, 0.22), 2.0, true)
+		draw_arc(face, r, 0, TAU, 48, Color(1, 1, 1, 0.10), 1.0, true)
+		var fs := int(r * 0.6)
+		var w := font.get_string_size(item[2], HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+		var ink := UI.ON_ACCENT if down else Color(1, 1, 1, 0.70)
+		draw_string(font, face + Vector2(-w / 2.0, fs * 0.35), item[2], HORIZONTAL_ALIGNMENT_LEFT, -1, fs, ink)
+
+func dpad_rects(offset: Vector2) -> Array:
+	var arm := pad_radius * 0.92
+	var half := pad_radius * 0.33
+	var c := pad_center + offset
+	return [Rect2(c.x - half, c.y - arm, half * 2, arm * 2), Rect2(c.x - arm, c.y - half, arm * 2, half * 2)]
+
+func draw_dpad(depth: float) -> void:
+	var corner := pad_radius * 0.10
+	for r in dpad_rects(Vector2(0, depth * 1.6)):
+		draw_style_box(rounded(Color(0, 0, 0, 0.30), corner), r)
+	for r in dpad_rects(Vector2(0, depth)):
+		draw_style_box(rounded(Color(UI.KEY_LIP, 0.72), corner), r)
+	for r in dpad_rects(Vector2.ZERO):
+		draw_style_box(rounded(Color(UI.KEY_TOP, 0.62), corner), r)
+	# centre dimple
+	draw_circle(pad_center, pad_radius * 0.14, Color(0, 0, 0, 0.18))
+	var half := pad_radius * 0.33
 	for i in 4:
 		var dir := Vector2.RIGHT.rotated(i * PI / 2.0)
 		var b: int = [RIGHT, DOWN, LEFT, UP][i]
-		var tip := pad_center + dir * pad_radius * 0.82
-		var side := dir.orthogonal() * pad_radius * 0.16
-		var base := pad_center + dir * pad_radius * 0.55
-		var tri := PackedVector2Array([tip, base + side, base - side])
-		draw_colored_polygon(tri, fill if held.has(b) else Color(1, 1, 1, 0.22))
-	for item in [[a_center, A, "A"], [b_center, B, "B"]]:
-		var c: Vector2 = item[0]
-		if held.has(item[1]):
-			draw_circle(c, button_radius, fill)
-		draw_arc(c, button_radius, 0, TAU, 48, line, 2.0, true)
-		var font := get_theme_default_font()
-		var fs := int(button_radius * 0.6)
-		var w := font.get_string_size(item[2], HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
-		draw_string(font, c + Vector2(-w / 2.0, fs * 0.35), item[2], HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(1, 1, 1, 0.55))
+		var down := held.has(b)
+		if down:
+			# the pressed arm sinks: darken it and tint amber
+			var a0 := pad_center + dir * half
+			var a1 := pad_center + dir * pad_radius * 0.92
+			var side := dir.orthogonal() * half
+			draw_colored_polygon(PackedVector2Array([a0 + side, a1 + side, a1 - side, a0 - side]), Color(UI.ACCENT, 0.45))
+		var tip := pad_center + dir * pad_radius * 0.80
+		var sw := dir.orthogonal() * pad_radius * 0.13
+		var base := pad_center + dir * pad_radius * 0.58
+		draw_colored_polygon(PackedVector2Array([tip, base + sw, base - sw]), UI.ON_ACCENT if down else Color(1, 1, 1, 0.38))
+	# top-light edge on the upper arm
+	var top := dpad_rects(Vector2.ZERO)[0] as Rect2
+	draw_line(top.position + Vector2(corner, 1.5), top.position + Vector2(top.size.x - corner, 1.5), Color(1, 1, 1, 0.22), 2.0, true)
+
+func rounded(c: Color, r: float) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = c
+	sb.set_corner_radius_all(int(r))
+	sb.anti_aliasing = true
+	return sb

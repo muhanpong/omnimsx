@@ -110,6 +110,20 @@ func run(r: Node, d: String) -> void:
 		frames(gv, 3)
 	frames(gv, 600 if not g.files.is_empty() else 30)
 	await shot("06-game")
+	if gv.touch:
+		gv.touch.press(TouchPad.A, true)
+		gv.touch.set_pad_dirs([TouchPad.RIGHT])
+		await shot("06b-play-pressed")
+		gv.touch.release_all()
+	for h in gv.menu_button.get_children():
+		if h is Hold:
+			h.press_pos = gv.menu_button.get_global_rect().get_center()
+			h.open()
+			await shot("06c-hold-bar")
+			if h.bar:
+				h.highlight(h.bar.get_child(0).get_global_rect().get_center())
+			await shot("06d-hold-pick")
+			h.close()
 	for c in ["openmsx_info version", "machine_info config_name", "list_extensions"]:
 		var res: Dictionary = gv.cmd(c)
 		print("cmd %s -> ok=%s %s" % [c, res.ok, str(res.result).substr(0, 120).replace("\n", " | ")])

@@ -13,6 +13,8 @@ const SCREEN_MODES := [["sharp", "선명"], ["smooth", "부드럽게"], ["scanli
 var game: Dictionary
 var core: MsxCore
 var screen: TextureRect
+var body: Control
+var bezel: Panel
 var menu_button: Button
 var menu_layer: Control
 var sheet: PanelContainer
@@ -36,6 +38,18 @@ func _ready() -> void:
 	bg.color = Color.BLACK
 	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(bg)
+	# portrait with the touch pad: the phone becomes a handheld console,
+	# picture in a bezel at the top, controls on the body below (handheld())
+	body = UI.body()
+	body.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	body.visible = false
+	add_child(body)
+	bezel = Panel.new()
+	bezel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bezel.add_theme_stylebox_override("panel", UI.screen_box(18, 0, Color.BLACK))
+	bezel.visible = false
+	add_child(bezel)
+	resized.connect(handheld)
 	screen = TextureRect.new()
 	screen.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	screen.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -159,6 +173,7 @@ func start_core() -> void:
 		touch = TouchPad.new(core)
 		add_child(touch)
 		move_child(touch, screen.get_index() + 1)
+		handheld()
 	var player := AudioStreamPlayer.new()
 	var gen := AudioStreamGenerator.new()
 	gen.mix_rate = core.get_sample_rate()
@@ -739,3 +754,21 @@ func build_machine(body: VBoxContainer) -> void:
 		body.add_child(UI.section("슬롯"))
 		var l := UI.label(slots.result, 13, UI.FG2)
 		body.add_child(l)
+
+func handheld() -> void:
+	var portrait := touch != null and size.y > size.x * 1.2
+	body.visible = portrait
+	bezel.visible = portrait
+	if not portrait:
+		screen.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		return
+	var m := 18.0
+	var frame := 14.0
+	var w := size.x - m * 2
+	var h := (w - frame * 2) * 0.75 + frame * 2
+	bezel.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	bezel.position = Vector2(m, m)
+	bezel.size = Vector2(w, h)
+	screen.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+	screen.position = Vector2(m + frame, m + frame)
+	screen.size = Vector2(w - frame * 2, h - frame * 2)
