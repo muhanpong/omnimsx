@@ -188,3 +188,46 @@ jobs:
         with:
           name: omnimsx-godot-${{ github.sha }}-apk
           path: godot/build/omnimsx-godot.apk
+
+  # The APK on an Android emulator (x86_64 image, which runs the arm64 app
+  # through its ARM translation): starts the screenshot tour by an intent
+  # extra and keeps logcat (core log, crash backtraces) and a screenshot.
+  # Informational: emulator start can be flaky.
+  android-emulator:
+    name: Android emulator run
+    needs: app
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: omnimsx-godot-${{ github.sha }}-apk
+          path: apk
+      - name: KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run on the emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: |
+            adb install -r apk/omnimsx-godot.apk
+            adb logcat -c
+            adb shell am start -n io.github.muhanpong.omnimsx.godot/com.godot.game.GodotApp --es omnimsx_tour 1
+            sleep 90
+            adb exec-out screencap -p > screen.png || true
+            adb logcat -d > logcat.txt
+            grep -E "openMSX|godot|OmniMSX|DEBUG|FATAL|libc|tour|cmd |load ok|autosave" logcat.txt | tail -300 || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-emulator-${{ github.sha }}
+          path: |
+            logcat.txt
+            screen.png
