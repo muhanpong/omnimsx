@@ -264,6 +264,7 @@ func diagnostics_text() -> String:
 	lines.append("core: " + core_path())
 	lines.append("running: %s, frames: %d, fps: %.2f, frame: %s" % [running, frames_run, core.get_fps() if core else 0.0, str(core.get_frame_size()) if core else "-"])
 	lines.append("machine: " + str(Omni.game_record(game.key).get("machine", Omni.DEFAULT_MACHINE)))
+	lines.append("audio: " + audio_summary())
 	lines.append("user folder: " + Omni.folder_label() + (" (mirror " + Omni.user_dir + ")" if Omni.android != null else ""))
 	lines.append("--- core log ---")
 	if core:
@@ -424,7 +425,7 @@ func controls_page() -> Dictionary:
 			UI.chip("접어 두기", panel_now == "", func(): set_portrait_panel("")),
 			UI.chip("빠른 메뉴 펼침", panel_now == "menu", func(): set_portrait_panel("menu")),
 			UI.chip("키보드 펼침", panel_now == "keys", func(): set_portrait_panel("keys"))])),
-		"related": [["화면", func(): pages.push(screen_page())]]}
+		"related": [["화면", func(): pages.push(screen_page())], ["소리", func(): pages.push(audio_page())]]}
 
 func set_portrait_panel(which: String) -> void:
 	if console != null:
@@ -744,11 +745,64 @@ func build_game_machine(body: VBoxContainer, need := "") -> void:
 			Omni.game_running = false
 			restart_requested.emit()))
 
-# where the sound goes (speaker, headphones, Bluetooth, USB), switched live
+# Sound: what reaches the app from the core, two test tones (one through
+# the core, one straight from the app) to tell where sound stops, and
+# where it goes (speaker, headphones, Bluetooth, USB), switched live
 func audio_page() -> Dictionary:
-	return {"title": "소리 출력 장치", "build": build_audio, "related": []}
+	return {"title": "소리", "build": build_audio, "related": [["진단 기록", func(): show_diagnostics("진단 기록")]]}
+
+func audio_summary() -> String:
+	if core == null:
+		return "코어 없음"
+	var a: Dictionary = core.get_audio_stats()
+	var rate: float = max(1.0, a.sample_rate)
+	return "코어가 보낸 소리 %.1f초 · 가장 큰 소리 %d%% · 앱으로 넘김 %.1f초 · 넘치거나 버림 %.1f초 · 코어 %d Hz · 앱 출력 %d Hz · 장치 %s · 음량 %s" % [
+		a.frames_in / rate, int(a.peak * 100 / 32768), a.frames_pushed / rate, a.frames_dropped / rate,
+		int(a.sample_rate), int(AudioServer.get_mix_rate()), AudioServer.output_device,
+		cmd("set master_volume").result if running else "-"]
+
+func core_tone() -> void:
+	# PSG channel A, 1 second (the core's own sound chip)
+	cmd("debug write {PSG regs} 0 100; debug write {PSG regs} 1 0; debug write {PSG regs} 7 0xBE; debug write {PSG regs} 8 15")
+	get_tree().create_timer(1.0).timeout.connect(func(): if running: cmd("debug write {PSG regs} 8 0"))
+
+func app_tone() -> void:
+	# 440 Hz for a second, made by the app alone (no core)
+	var p := AudioStreamPlayer.new()
+	var gen := AudioStreamGenerator.new()
+	gen.mix_rate = 44100
+	gen.buffer_length = 1.2
+	p.stream = gen
+	add_child(p)
+	p.play()
+	var pb := p.get_stream_playback() as AudioStreamGeneratorPlayback
+	var buf := PackedVector2Array()
+	buf.resize(44100)
+	for i in 44100:
+		var v := sin(TAU * 440.0 * i / 44100.0) * 0.3
+		buf[i] = Vector2(v, v)
+	pb.push_buffer(buf)
+	get_tree().create_timer(1.3).timeout.connect(p.queue_free)
 
 func build_audio(body: VBoxContainer) -> void:
+	body.add_child(UI.section("지금 상태"))
+	var stat := UI.label(audio_summary(), 14, UI.FG2)
+	stat.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	body.add_child(stat)
+	body.add_child(UI.section("시험음 (메뉴를 닫지 않고 1초)"))
+	body.add_child(UI.chips([
+		UI.chip("게임기 소리 칩", false, func():
+			set_paused(false)
+			core_tone()
+			get_tree().create_timer(1.2).timeout.connect(func():
+				set_paused(true)
+				pages.push(audio_page())
+				pages.result("게임기 소리 칩 시험: 들렸으면 소리는 정상이고 게임이 조용한 것입니다", []))),
+		UI.chip("앱 직접", false, func():
+			app_tone()
+			pages.result("앱 직접 시험: 이것만 들리면 코어에서 소리가 오지 않는 것입니다", []))]))
+	body.add_child(UI.caption("둘 다 안 들리면 기기 음량(미디어)이나 출력 장치를 확인해 주세요. 진단 기록에도 이 상태가 들어갑니다."))
+	body.add_child(UI.section("출력 장치"))
 	var devices := AudioServer.get_output_device_list()
 	if devices.size() <= 1:
 		body.add_child(UI.caption("이 기기에서는 고를 수 있는 출력 장치가 없습니다. 시스템이 고른 장치(Default)로 나갑니다."))
@@ -788,7 +842,7 @@ func build_machine(body: VBoxContainer) -> void:
 			continue
 		body.add_child(UI.row(Omni.extension_name(id), "누르면 뺍니다", "끄기", func(): set_extension(id, false)))
 	body.add_child(UI.row("확장 켜기", "자주 쓰는 확장, 모든 확장", "", func(): pages.push(add_extension_page())))
-	body.add_child(UI.row("소리 출력 장치", AudioServer.output_device, "", func(): pages.push(audio_page())))
+	body.add_child(UI.row("소리", "상태, 시험음, 출력 장치 (" + AudioServer.output_device + ")", "", func(): pages.push(audio_page())))
 	body.add_child(UI.row("진단 기록", "코어가 남긴 기록 보기, logs 폴더에 저장", "", func(): show_diagnostics("진단 기록")))
 	var slots := cmd("slotmap")
 	if slots.ok:

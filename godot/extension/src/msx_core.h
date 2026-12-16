@@ -30,6 +30,7 @@ public:
 	void set_audio_playback(const Ref<AudioStreamGeneratorPlayback>& p) { playback = p; }
 	double get_fps() const;
 	double get_sample_rate() const;
+	Dictionary get_audio_stats() const;
 	void key_event(int godot_keycode, bool pressed);
 	void set_pad(int button, bool pressed);  // RETRO_DEVICE_ID_JOYPAD_*
 	PackedStringArray get_log() const;
@@ -65,6 +66,10 @@ private:
 	Ref<ImageTexture> texture;
 	Ref<AudioStreamGeneratorPlayback> playback;
 	PackedVector2Array audio_buf;
+	// sound reaching the frontend: frames from the core, frames that went
+	// into Godot's buffer, frames dropped (buffer full), loudest sample
+	int64_t audio_in = 0, audio_pushed = 0, audio_dropped = 0;
+	int audio_peak = 0;
 	uint32_t pad_state = 0;
 	void* keyboard_cb = nullptr;  // retro_keyboard_event_t
 	double fps = 60.0, sample_rate = 44100.0;

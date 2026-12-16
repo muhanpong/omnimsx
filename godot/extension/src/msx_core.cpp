@@ -412,6 +412,17 @@ Dictionary MsxCore::command(const String& tcl) {
 double MsxCore::get_fps() const { return fps; }
 double MsxCore::get_sample_rate() const { return sample_rate; }
 
+Dictionary MsxCore::get_audio_stats() const {
+	Dictionary d;
+	d["sample_rate"] = sample_rate;
+	d["frames_in"] = audio_in;
+	d["frames_pushed"] = audio_pushed;
+	d["frames_dropped"] = audio_dropped;
+	d["peak"] = audio_peak;
+	d["has_playback"] = playback.is_valid();
+	return d;
+}
+
 PackedByteArray MsxCore::save_state() {
 	PackedByteArray out;
 	if (!loaded) return out;
@@ -506,11 +517,18 @@ void MsxCore::on_video(const void* data, unsigned w, unsigned h, size_t pitch) {
 }
 
 size_t MsxCore::on_audio(const int16_t* data, size_t frames) {
-	if (playback.is_null()) return frames;
+	audio_in += (int64_t)frames;
+	for (size_t i = 0; i < 2 * frames; ++i) {
+		int v = data[i] < 0 ? -(int)data[i] : data[i];
+		if (v > audio_peak) audio_peak = v;
+	}
+	if (playback.is_null()) { audio_dropped += (int64_t)frames; return frames; }
 	int n = (int)frames;
 	int room = playback->get_frames_available();
-	if (n > room) n = room;  // drop what doesn't fit (spike)
+	if (n > room) n = room;  // drop what doesn't fit
+	audio_dropped += (int64_t)frames - (n > 0 ? n : 0);
 	if (n <= 0) return frames;
+	audio_pushed += n;
 	audio_buf.resize(n);
 	Vector2* out = audio_buf.ptrw();
 	for (int i = 0; i < n; ++i)
@@ -537,6 +555,7 @@ void MsxCore::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_audio_playback", "playback"), &MsxCore::set_audio_playback);
 	ClassDB::bind_method(D_METHOD("get_fps"), &MsxCore::get_fps);
 	ClassDB::bind_method(D_METHOD("get_sample_rate"), &MsxCore::get_sample_rate);
+	ClassDB::bind_method(D_METHOD("get_audio_stats"), &MsxCore::get_audio_stats);
 	ClassDB::bind_method(D_METHOD("key_event", "godot_keycode", "pressed"), &MsxCore::key_event);
 	ClassDB::bind_method(D_METHOD("set_pad", "button", "pressed"), &MsxCore::set_pad);
 	ClassDB::bind_method(D_METHOD("save_state"), &MsxCore::save_state);

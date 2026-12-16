@@ -110,6 +110,14 @@ func run(r: Node, d: String) -> void:
 		frames(gv, 3)
 	frames(gv, 600 if not g.files.is_empty() else 30)
 	await shot("06-game")
+	print("audio stats: ", gv.core.get_audio_stats())
+	# a PSG tone on channel A: the peak must rise above 0
+	print("psg: ", gv.cmd("debug write {PSG regs} 0 100; debug write {PSG regs} 7 0xBE; debug write {PSG regs} 8 15").ok)
+	frames(gv, 30)
+	print("audio stats tone: ", gv.core.get_audio_stats())
+	gv.cmd("debug write {PSG regs} 8 0")
+	for c in ["sound_driver", "mute", "master_volume", "frequency"]:
+		print("audio %s = %s" % [c, gv.cmd("set " + c).result])
 	if gv.touch:
 		gv.touch.press(TouchPad.A, true)
 		gv.touch.set_pad_dirs([TouchPad.RIGHT])
