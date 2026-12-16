@@ -6,6 +6,7 @@ extends Control
 # screen, machine) on a page stack; no dropdowns, no floating windows.
 
 signal exited
+signal restart_requested   # machine changed in the menu: start the game again
 
 const SCREEN_MODES := [["sharp", "선명"], ["smooth", "부드럽게"], ["scanline", "스캔라인"]]
 
@@ -68,6 +69,7 @@ func _ready() -> void:
 	toast.offset_top = 16
 	toast.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	toast.visible = false
+	toast.autowrap_mode = TextServer.AUTOWRAP_OFF   # one line; wrapping at width 0 stood it on end
 	add_child(toast)
 
 	build_sheet()
@@ -115,7 +117,8 @@ func start_core() -> void:
 	var rec: Dictionary = Omni.game_record(game.key)
 	core.clear_options()
 	core.set_option("openmsx_machine", rec.get("machine", Omni.DEFAULT_MACHINE))
-	var exts: Array = rec.get("exts", [])
+	var machine: String = rec.get("machine", Omni.DEFAULT_MACHINE)
+	var exts: Array = Omni.start_extensions(game.kind, machine, rec.get("exts", []))
 	for i in exts.size():
 		core.set_option("openmsx_ext%d" % (i + 1), exts[i])
 	var content := ""
@@ -131,6 +134,7 @@ func start_core() -> void:
 		return
 	running = true
 	Omni.game_running = true
+	toast.visible = false   # "준비 중"
 	if DisplayServer.is_touchscreen_available() or OS.get_environment("OMNIMSX_TOUCH") != "":
 		touch = TouchPad.new(core)
 		add_child(touch)
@@ -146,6 +150,15 @@ func start_core() -> void:
 	core.set_audio_playback(playback)
 	rec["played"] = Time.get_unix_time_from_system()
 	Omni.save_game_record(game.key, rec)
+	# an extension or the machine that would not start: the core then runs
+	# C-BIOS without extensions; say so instead of leaving it unnoticed
+	var running_exts := running_extensions()
+	var missing := exts.filter(func(id): return not id in running_exts)
+	var cfg := cmd("machine_info config_name")
+	if cfg.ok and cfg.result != machine:
+		show_toast("기종을 켜지 못해 C-BIOS로 시작했습니다 (기계 > 진단 기록)")
+	elif not missing.is_empty():
+		show_toast("확장 %d개를 켜지 못했습니다: %s" % [missing.size(), ", ".join(missing.map(func(id): return Omni.extension_name(id)))])
 	if game.get("resume", false):
 		var r: Dictionary = core.command("loadstate " + Omni.autosave_name(game.key))
 		show_toast("이어서 합니다" if r.ok else "이어 하기 파일을 읽지 못했습니다")
@@ -369,11 +382,15 @@ func exit_game() -> void:
 	Omni.game_running = false
 	exited.emit()
 
-func show_toast(text: String) -> void:
+var toast_serial := 0
+
+func show_toast(text: String, seconds := 3.0) -> void:
+	toast_serial += 1
+	var mine := toast_serial
 	toast.text = text
 	toast.visible = true
-	await get_tree().create_timer(3.0).timeout
-	if is_instance_valid(toast):
+	await get_tree().create_timer(seconds).timeout
+	if is_instance_valid(toast) and mine == toast_serial:   # a newer toast keeps its time
 		toast.visible = false
 
 # --- media -----------------------------------------------------------------
@@ -461,15 +478,120 @@ func apply_screen_mode() -> void:
 
 # --- machine ---------------------------------------------------------------
 
+# Plugs an extension in or out while the game runs (openMSX "ext" and
+# "remove_extension"), and keeps the choice for the next start.
+func set_extension(id: String, on: bool) -> void:
+	var r := cmd(("ext " + id) if on else ("remove_extension " + id))
+	if not r.ok:
+		var text: String = r.result
+		if text.contains("free cartridge slots"):
+			text = "카트리지 슬롯이 모자랍니다. 다른 확장을 끄거나, 런처의 확장 설정에서 고르면 슬롯 확장기가 함께 들어갑니다."
+		status_label.text = text
+		pages.refresh()
+		return
+	var rec := Omni.game_record(game.key)
+	var exts: Array = rec.get("exts", [])
+	if on and not id in exts:
+		exts.append(id)
+		var uses: Dictionary = rec.get("ext_uses", {})
+		uses[id] = int(uses.get(id, 0)) + 1
+		rec["ext_uses"] = uses
+	elif not on:
+		exts.erase(id)
+	rec["exts"] = exts
+	Omni.save_game_record(game.key, rec)
+	status_label.text = ("켰습니다: " if on else "뺐습니다: ") + Omni.extension_name(id)
+	if on:
+		pages.back()
+	else:
+		pages.refresh()
+
+func add_extension_page() -> Dictionary:
+	return {"title": "확장 켜기", "build": build_add_extension, "related": []}
+
+func build_add_extension(body: VBoxContainer) -> void:
+	var running_exts := running_extensions()
+	body.add_child(UI.caption("누르면 바로 끼웁니다. 다음 시작 때도 켜져 있습니다. 게임에 따라 리셋해야 알아보기도 합니다."))
+	var frequent := Omni.frequent_extensions().filter(func(id): return not id in running_exts)
+	if not frequent.is_empty():
+		body.add_child(UI.section("자주 쓰는 확장"))
+		var quick := []
+		for id in frequent:
+			quick.append(UI.chip(Omni.extension_name(id), false, func(): set_extension(id, true)))
+		body.add_child(UI.chips(quick))
+	body.add_child(UI.section("모든 확장"))
+	for e in Omni.extensions:
+		if e.id in running_exts or e.id == Omni.EXPANDER or not Omni.extension_ready(e):
+			continue
+		body.add_child(UI.row(e.get("name", e.code), "%s · %s%s" % [e.mf, e.type, " · 카트리지 슬롯" if int(e.get("slot", 0)) == 1 else ""], "", func(): set_extension(e.id, true)))
+
+# changing the machine means a new start (a saved state is for one machine)
+func game_machine_page() -> Dictionary:
+	return {"title": "기종 바꾸기", "build": build_game_machine, "related": []}
+
+func build_game_machine(body: VBoxContainer) -> void:
+	var rec := Omni.game_record(game.key)
+	var current: String = rec.get("machine", Omni.DEFAULT_MACHINE)
+	body.add_child(UI.caption("고르면 게임을 그 기종으로 처음부터 다시 켭니다 (지금 상태는 이어 하기로 저장)."))
+	for m in Omni.machines:
+		if not Omni.machine_ready(m):
+			continue
+		var sub: String = ("%s · %s" % [m.type, m.year]) if m.has("year") else str(m.type)
+		body.add_child(UI.row(Omni.machine_name(m.id), sub, "지금" if m.id == current else "", func():
+			if m.id == current:
+				pages.back()
+				return
+			rec["machine"] = m.id
+			Omni.save_game_record(game.key, rec)
+			cmd("savestate " + Omni.autosave_name(game.key))
+			core.stop()
+			running = false
+			Omni.game_running = false
+			restart_requested.emit()))
+
+# where the sound goes (speaker, headphones, Bluetooth, USB), switched live
+func audio_page() -> Dictionary:
+	return {"title": "소리 출력 장치", "build": build_audio, "related": []}
+
+func build_audio(body: VBoxContainer) -> void:
+	var devices := AudioServer.get_output_device_list()
+	if devices.size() <= 1:
+		body.add_child(UI.caption("이 기기에서는 고를 수 있는 출력 장치가 없습니다. 시스템이 고른 장치(Default)로 나갑니다."))
+	for d in devices:
+		body.add_child(UI.row("기본 (시스템이 고름)" if d == "Default" else d, "", "지금" if d == AudioServer.output_device else "", func():
+			AudioServer.output_device = d
+			Omni.settings["audio_device"] = d
+			Omni.save_settings()
+			pages.refresh()))
+
 func machine_page() -> Dictionary:
 	return {"title": "기계", "build": build_machine, "related": [["미디어", func(): pages.push(media_page())]]}
 
+# extensions running now (ids; the game's own media are left out)
+func running_extensions() -> Array:
+	var r := cmd("list_extensions")
+	if not r.ok:
+		return []
+	var out := []
+	for name in r.result.split(" ", false):
+		if not Omni.extension_by_id(name).is_empty() or name == Omni.EXPANDER:
+			out.append(name)
+	return out
+
 func build_machine(body: VBoxContainer) -> void:
 	var name := cmd("machine_info config_name")
-	body.add_child(UI.row("기종", Omni.machine_name(name.result) if name.ok else "-"))
-	var exts := cmd("list_extensions")
-	body.add_child(UI.row("확장", exts.result if exts.ok and exts.result != "" else "없음"))
-	body.add_child(UI.caption("기종과 확장은 런처의 게임 페이지에서 바꿉니다 (다음 시작 때 적용)."))
+	body.add_child(UI.row("기종", Omni.machine_name(name.result) if name.ok else "-", "바꾸기", func(): pages.push(game_machine_page())))
+	body.add_child(UI.section("확장 (지금 바로 켜고 끔)"))
+	var running_exts := running_extensions()
+	if running_exts.is_empty():
+		body.add_child(UI.caption("켜진 확장이 없습니다."))
+	for id in running_exts:
+		if id == Omni.EXPANDER:
+			body.add_child(UI.row(Omni.extension_name(id), "카트리지 슬롯을 늘리려고 앱이 끼운 것"))
+			continue
+		body.add_child(UI.row(Omni.extension_name(id), "누르면 뺍니다", "끄기", func(): set_extension(id, false)))
+	body.add_child(UI.row("확장 켜기", "자주 쓰는 확장, 모든 확장", "", func(): pages.push(add_extension_page())))
+	body.add_child(UI.row("소리 출력 장치", AudioServer.output_device, "", func(): pages.push(audio_page())))
 	body.add_child(UI.row("진단 기록", "코어가 남긴 기록 보기, logs 폴더에 저장", "", func(): show_diagnostics("진단 기록")))
 	var slots := cmd("slotmap")
 	if slots.ok:

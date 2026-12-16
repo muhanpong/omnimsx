@@ -366,6 +366,24 @@ public final class OmniStorage {
     public static void syncUp(Context c, File local, String rel) {
         try (Held h = hold(c)) { syncUpLocked(c, local, rel); }
     }
+    /** Deletes file 'rel' (path below the folder root) from the folder. */
+    public static boolean delete(Context c, String rel) {
+        try (Held h = hold(c)) {
+            if (!hasAccess(c)) return false;
+            ContentResolver r = c.getContentResolver();
+            int slash = rel.lastIndexOf('/');
+            String parent = slash >= 0 ? rel.substring(0, slash) : "";
+            String name = rel.substring(slash + 1);
+            String id = dirId(r, tree(c), parent, false);
+            if (id == null) return false;
+            Entry e = child(children(r, tree(c), id), name);
+            if (e == null || e.isDir() || !e.name.equals(name)) return false;
+            return DocumentsContract.deleteDocument(r, DocumentsContract.buildDocumentUriUsingTree(tree(c), e.id));
+        } catch (Exception ex) {
+            Log.w(TAG, "delete " + rel, ex);
+            return false;
+        }
+    }
     public static List<Media> listSoftware(Context c) {
         try (Held h = hold(c)) { return listSoftwareLocked(c); }
     }

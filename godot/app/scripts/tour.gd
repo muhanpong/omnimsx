@@ -131,8 +131,65 @@ func run(r: Node, d: String) -> void:
 	gv.apply_screen_mode()
 	var loaded: Dictionary = gv.cmd("loadstate " + gv.quick_name())
 	print("load ok: ", loaded.ok)
+	# extensions live: plug one in and out from the menu
+	gv.set_paused(true)
+	gv.pages.push(gv.machine_page())
+	gv.set_extension("ESE_SCC", true)
+	print("live ext on: ", "ESE_SCC" in gv.running_extensions())
+	gv.pages.push(gv.machine_page())
+	await shot("12-ingame-machine")
+	gv.set_extension("ESE_SCC", false)
+	print("live ext off: ", not "ESE_SCC" in gv.running_extensions())
+	gv.pages.push(gv.add_extension_page())
+	await shot("13-add-extension")
+	gv.pages.back()
+	gv.pages.push(gv.audio_page())
+	await shot("14-audio")
+	gv.set_paused(false)
 	gv.exit_game()
 	await root.get_tree().process_frame
 	await shot("11-library-after")
 	print("autosave exists: ", Omni.has_autosave(g.key))
+	# a second game in the same process, with more cartridges than slots:
+	# the app adds a slot expander
+	var rec := Omni.game_record(g.key)
+	rec["exts"] = ["ESE_SCC", "megaram"]
+	Omni.save_game_record(g.key, rec)
+	launcher.pages.push(launcher.extension_page(g))
+	await shot("15-extensions-in-use")
+	launcher.pages.reset(launcher.library_page())
+	root.start_game(g, false)
+	gv = root.game_view
+	for i in 10:
+		await root.get_tree().process_frame
+		if gv.running:
+			break
+	print("second start: ", gv.running)
+	if gv.running:
+		frames(gv, 30)
+		print("second start extensions: ", " ".join(gv.running_extensions()))
+		gv.exit_game()
+	rec.erase("exts")
+	Omni.save_game_record(g.key, rec)
+	await root.get_tree().process_frame
+	# library editing: rename, hide and bring back, delete
+	var dummy := Omni.user_dir + "/share/software/roms/Tour Delete.rom"
+	DirAccess.make_dir_recursive_absolute(dummy.get_base_dir())
+	FileAccess.open(dummy, FileAccess.WRITE).store_buffer(FileAccess.get_file_as_bytes("res://content/hello.rom"))
+	Omni.scan_library()
+	var dg: Dictionary = Omni.library.filter(func(x): return x.file_title == "Tour Delete")[0]
+	var drec := Omni.game_record(dg.key)
+	drec["title"] = "다른 이름"
+	Omni.save_game_record(dg.key, drec)
+	Omni.scan_library()
+	print("rename: ", Omni.library.any(func(x): return x.title == "다른 이름"))
+	drec["hidden"] = true
+	Omni.save_game_record(dg.key, drec)
+	Omni.scan_library()
+	print("hide: ", Omni.hidden_games.size() == 1 and not Omni.library.any(func(x): return x.key == dg.key))
+	launcher.pages.reset(launcher.library_page())
+	await shot("16-library-hidden")
+	dg = Omni.hidden_games[0]
+	Omni.delete_game(dg)
+	print("delete: ", not FileAccess.file_exists(dummy) and Omni.hidden_games.is_empty())
 	root.get_tree().quit()

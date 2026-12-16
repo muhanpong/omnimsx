@@ -135,6 +135,9 @@ jobs:
           grep -q "cmd machine_info config_name -> ok=true" run.log
           grep -q "load ok: true" run.log
           grep -q "autosave exists: true" run.log
+          grep -q "live ext on: true" run.log
+          grep -q "second start: true" run.log
+          grep -q "second start extensions: slotexpander" run.log
           test -s shots/06-game.png && test -s shots/07-menu.png
       - uses: actions/upload-artifact@v4
         if: matrix.target == 'linux'

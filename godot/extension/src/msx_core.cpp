@@ -370,7 +370,12 @@ void MsxCore::stop() {
 	if (loaded) { Busy busy("retro_unload_game"); api.unload_game(); api.deinit(); loaded = false; }
 	keyboard_cb = nullptr;
 	pad_state = 0;
-	if (handle) { dlclose(handle); handle = nullptr; }
+	// The core stays loaded for the life of the process: openMSX's Tcl
+	// points the C library's environment at its own copy, and threads or
+	// handlers may outlive the game; after an unload the next getenv()
+	// (Tcl's on the next start, or anyone's) would read freed memory.
+	// Loading it again later only takes another reference.
+	handle = nullptr;
 	if (g_core == this) g_core = nullptr;
 	if (g_crash_fd >= 0) {
 		crash_write("*** clean stop\n");

@@ -71,6 +71,11 @@ func start_game(g: Dictionary, resume: bool) -> void:
 	launcher.visible = false
 	game_view = GameView.new(gg)
 	game_view.exited.connect(end_game)
+	game_view.restart_requested.connect(func():
+		var again: Dictionary = game_view.game
+		game_view.queue_free()
+		game_view = null
+		start_game(again, false))
 	add_child(game_view)
 
 func end_game() -> void:

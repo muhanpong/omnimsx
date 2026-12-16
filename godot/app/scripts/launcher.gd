@@ -78,6 +78,24 @@ func build_library(body: VBoxContainer) -> void:
 		if g.files.size() > 1:
 			sub += " · 디스크 %d장" % g.files.size()
 		body.add_child(UI.row(g.title, sub, "", func(): pages.push(game_page(g))))
+	if not Omni.hidden_games.is_empty():
+		body.add_child(UI.row("숨긴 게임 %d개" % Omni.hidden_games.size(), "목록에 다시 넣기", "", func(): pages.push(hidden_page())))
+
+func hidden_page() -> Dictionary:
+	return {"title": "숨긴 게임", "build": build_hidden, "related": []}
+
+func build_hidden(body: VBoxContainer) -> void:
+	body.add_child(UI.caption("누르면 라이브러리에 다시 나옵니다."))
+	for g in Omni.hidden_games:
+		body.add_child(UI.row(g.title, g.files[0].get_file() if not g.files.is_empty() else "", "", func():
+			var rec := Omni.game_record(g.key)
+			rec.erase("hidden")
+			Omni.save_game_record(g.key, rec)
+			Omni.scan_library()
+			if Omni.hidden_games.is_empty():
+				pages.back()
+			else:
+				pages.refresh()))
 
 static func ago(t: float) -> String:
 	var d := Time.get_unix_time_from_system() - t
@@ -106,9 +124,60 @@ func build_game(body: VBoxContainer, g: Dictionary) -> void:
 	var exts: Array = rec.get("exts", [])
 	var ext_text := "없음" if exts.is_empty() else ", ".join(exts.map(func(e): return Omni.extension_name(e)))
 	body.add_child(UI.row("확장", ext_text, "", func(): pages.push(extension_page(g))))
+	var plan := Omni.slot_plan(g.kind, machine, exts)
+	if plan.expander:
+		body.add_child(UI.caption("카트리지 슬롯이 모자라 슬롯 확장기를 함께 끼웁니다."))
+	elif not plan.ok:
+		body.add_child(UI.caption("카트리지 슬롯이 모자랍니다 (필요 %d, 있음 %d). 확장을 줄여 주세요." % [plan.need, plan.have]))
 	body.add_child(UI.section("파일"))
 	for f in g.files:
 		body.add_child(UI.row(f.get_file(), f.get_base_dir().trim_prefix(Omni.user_dir + "/")))
+	body.add_child(UI.section("편집"))
+	body.add_child(UI.row("이름 바꾸기", "목록에 보이는 이름 (파일 이름은 그대로)", "", func(): pages.push(rename_page(g))))
+	body.add_child(UI.row("목록에서 숨기기", "파일은 그대로 두고 라이브러리에서만 뺍니다", "", func():
+		rec["hidden"] = true
+		Omni.save_game_record(g.key, rec)
+		Omni.scan_library()
+		pages.reset(library_page())))
+	var del := UI.row("게임 지우기", "파일과 저장 상태를 사용자 폴더에서 지웁니다", "", Callable())
+	del.disabled = false
+	var armed := [false]
+	del.pressed.connect(func():
+		if not armed[0]:
+			armed[0] = true
+			(del.get_child(0).get_child(0).get_child(0) as Label).text = "한 번 더 누르면 지웁니다"
+			return
+		Omni.delete_game(g)
+		pages.reset(library_page())
+		show_notice("지웠습니다: " + g.title))
+	body.add_child(del)
+
+func rename_page(g: Dictionary) -> Dictionary:
+	return {"title": "이름 바꾸기", "build": func(body): build_rename(body, g), "related": []}
+
+func build_rename(body: VBoxContainer, g: Dictionary) -> void:
+	var edit := LineEdit.new()
+	edit.text = g.title
+	edit.custom_minimum_size = Vector2(0, 52)
+	edit.select_all_on_focus = true
+	body.add_child(edit)
+	var save := func():
+		var rec := Omni.game_record(g.key)
+		var t := edit.text.strip_edges()
+		if t == "" or t == g.get("file_title", ""):
+			rec.erase("title")
+		else:
+			rec["title"] = t
+		Omni.save_game_record(g.key, rec)
+		Omni.scan_library()
+		g.title = t if t != "" else g.get("file_title", g.title)
+		pages.back()
+	edit.text_submitted.connect(func(_t): save.call())
+	body.add_child(UI.primary("저장", save))
+	body.add_child(UI.button("파일 이름으로 되돌리기", func():
+		edit.text = g.get("file_title", g.title)
+		save.call()))
+	edit.grab_focus.call_deferred()
 
 # --- machines --------------------------------------------------------------
 
@@ -145,7 +214,38 @@ func extension_page(g: Dictionary) -> Dictionary:
 func build_extensions(body: VBoxContainer, g: Dictionary) -> void:
 	var rec: Dictionary = Omni.game_record(g.key)
 	var chosen: Array = rec.get("exts", [])
-	body.add_child(UI.caption("다음 시작 때 적용됩니다. 최대 10개."))
+	var toggle := func(id: String):
+		if id in chosen:
+			chosen.erase(id)
+		elif chosen.size() < 9:   # room for a slot expander
+			chosen.append(id)
+		rec["exts"] = chosen
+		Omni.save_game_record(g.key, rec)
+		pages.refresh()
+	body.add_child(UI.caption("다음 시작 때 적용됩니다. 게임 중에는 메뉴의 기계 > 확장에서 바로 켜고 끕니다."))
+	# in use: on top, one tap turns it off
+	body.add_child(UI.section("사용 중"))
+	if chosen.is_empty():
+		body.add_child(UI.caption("없음"))
+	for id in chosen:
+		var e := Omni.extension_by_id(id)
+		body.add_child(UI.row(Omni.extension_name(id), ("%s · %s" % [e.get("mf", ""), e.get("type", "")]) if not e.is_empty() else "", "끄기", func(): toggle.call(id)))
+	var plan := Omni.slot_plan(g.kind, Omni.game_record(g.key).get("machine", Omni.DEFAULT_MACHINE), chosen)
+	var slot_text := "카트리지 슬롯: 필요 %d · 기종에 %d" % [plan.need, Omni.machine_slots(rec.get("machine", Omni.DEFAULT_MACHINE))]
+	if plan.expander:
+		slot_text += " → 슬롯 확장기를 함께 끼웁니다"
+	elif not plan.ok:
+		slot_text += " → 모자랍니다. 확장을 줄여 주세요"
+	body.add_child(UI.caption(slot_text))
+	# quick pick: the ones used most over all games
+	var frequent := Omni.frequent_extensions()
+	if not frequent.is_empty():
+		body.add_child(UI.section("자주 쓰는 확장"))
+		var quick := []
+		for id in frequent:
+			quick.append(UI.chip(Omni.extension_name(id), id in chosen, func(): toggle.call(id)))
+		body.add_child(UI.chips(quick))
+	body.add_child(UI.section("모든 확장"))
 	var groups := ["all"]
 	for e in Omni.extensions:
 		var grp: String = Omni.EXT_GROUPS.get(e.get("cat", "etc"), "기타·개발용")
@@ -165,15 +265,9 @@ func build_extensions(body: VBoxContainer, g: Dictionary) -> void:
 		if not Omni.extension_ready(e):
 			missing += 1
 			continue
-		var on: bool = e.id in chosen
-		body.add_child(UI.row(e.get("name", e.code), "%s · %s" % [e.mf, e.type], "켜짐" if on else "", func():
-			if on:
-				chosen.erase(e.id)
-			elif chosen.size() < 10:
-				chosen.append(e.id)
-			rec["exts"] = chosen
-			Omni.save_game_record(g.key, rec)
-			pages.refresh()))
+		if e.id in chosen or e.id == Omni.EXPANDER:
+			continue   # in use: listed on top; the expander goes in by itself
+		body.add_child(UI.row(e.get("name", e.code), "%s · %s%s" % [e.mf, e.type, " · 카트리지 슬롯" if int(e.get("slot", 0)) == 1 else ""], "", func(): toggle.call(e.id)))
 	if missing > 0:
 		body.add_child(UI.caption("ROM이 없어 못 쓰는 확장 %d개는 숨겼습니다." % missing))
 

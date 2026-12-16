@@ -214,6 +214,15 @@ public class OmniPlugin extends GodotPlugin {
         }
     }
 
+    /** Deletes a file of the folder ('rel' below Documents/OmniMSX), so the
+      * next sync does not bring back what the user deleted in the app. */
+    @UsedByGodot
+    public boolean deleteInFolder(String rel) {
+        Activity a = getActivity();
+        if (a == null || rel.contains("..")) return false;
+        return OmniStorage.delete(a, rel);
+    }
+
     /** A string extra of the intent that started the app, or "" (tests:
       * adb shell am start ... --es omnimsx_tour 1). */
     @UsedByGodot

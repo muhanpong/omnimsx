@@ -35,6 +35,7 @@ var extensions: Array = []
 var settings := {"screen": "sharp"}
 var sysrom_sha1 := {}        # sha1 -> path
 var library: Array = []      # [{key, title, files:[path], kind}]
+var hidden_games: Array = []  # games the user took off the list (record "hidden")
 # Android: the OmniMSX plugin (godot/android/plugin). The user folder is
 # Documents/OmniMSX by the Storage Access Framework; openMSX runs on a
 # private mirror (user_dir) that is synced down and up around games.
@@ -57,6 +58,9 @@ func _ready() -> void:
 	machines = CBIOS.duplicate(true) + load_json("res://data/machines.json", [])
 	extensions = load_json("res://data/extensions.json", [])
 	settings.merge(load_json(ui_path("settings.json"), {}), true)
+	var device: String = settings.get("audio_device", "")
+	if device != "" and device in AudioServer.get_output_device_list():
+		AudioServer.output_device = device
 	write_openmsx_settings()
 	scan_sysroms()
 	scan_library()
@@ -287,6 +291,67 @@ func machine_name(id: String) -> String:
 		return id
 	return "%s %s" % [m.mf, m.code]
 
+func extension_by_id(id: String) -> Dictionary:
+	for e in extensions:
+		if e.id == id:
+			return e
+	return {}
+
+# --- cartridge slots ---------------------------------------------------------
+# A game cartridge and cartridge extensions (sound cartridges, disk drives,
+# flash carts) share the machine's cartridge slots, mostly two. When they do
+# not fit, a slot expander goes in first: it takes one slot and gives four
+# (openMSX "slotexpander"). Checked in openMSX: C-BIOS MSX2+ with a game ROM
+# and two cartridge extensions fails to start ("Not enough free cartridge
+# slots"; the core then starts C-BIOS without extensions), with the
+# expander all of them run.
+const EXPANDER := "slotexpander"
+
+func machine_slots(machine_id: String) -> int:
+	return int(machine_by_id(machine_id).get("slots", 2))
+
+# {need, have, expander (added by the app), ok}
+func slot_plan(game_kind: String, machine_id: String, exts: Array) -> Dictionary:
+	var need := 1 if game_kind == "rom" else 0
+	var has_expander := false
+	for id in exts:
+		if id == EXPANDER:
+			has_expander = true
+		elif int(extension_by_id(id).get("slot", 0)) == 1:
+			need += 1
+	var have := machine_slots(machine_id)
+	if has_expander:
+		have += 3
+	var plan := {"need": need, "have": have, "expander": false, "ok": need <= have}
+	if not plan.ok and not has_expander and need <= have + 2:   # expander uses one of them
+		plan.expander = true
+		plan.have = have + 3
+		plan.ok = true
+	return plan
+
+# the extensions a game starts with: the chosen ones, an expander first if needed
+func start_extensions(game_kind: String, machine_id: String, exts: Array) -> Array:
+	var out := exts.duplicate()
+	if slot_plan(game_kind, machine_id, exts).expander:
+		out.push_front(EXPANDER)
+	return out.slice(0, 10)
+
+# extensions most used over all games (quick pick), most first
+func frequent_extensions(limit := 8) -> Array:
+	var count := {}
+	var dir := ui_path("game")
+	for f in DirAccess.get_files_at(dir):
+		if not f.ends_with(".json"):
+			continue
+		var rec: Dictionary = load_json(dir + "/" + f, {})
+		for id in rec.get("exts", []):
+			count[id] = count.get(id, 0) + 1
+		for id in rec.get("ext_uses", {}):
+			count[id] = count.get(id, 0) + int(rec.ext_uses[id])
+	var ids := count.keys().filter(func(id): return id != EXPANDER and extension_ready(extension_by_id(id)))
+	ids.sort_custom(func(a, b): return count[a] > count[b])
+	return ids.slice(0, limit)
+
 func extension_name(id: String) -> String:
 	for e in extensions:
 		if e.id == id:
@@ -346,15 +411,47 @@ func scan_library() -> void:
 		if not games.has(key):
 			games[key] = {"key": key, "title": title, "files": [], "kind": kind}
 		games[key].files.append(path)
-	library = games.values()
-	for g in library:
+	library = []
+	hidden_games = []
+	for g in games.values():
 		g.files.sort()
 		g["record"] = game_record(g.key)
+		g["file_title"] = g.title
+		if g.record.get("title", "") != "":
+			g.title = g.record.title
+		if g.record.get("hidden", false):
+			hidden_games.append(g)
+		else:
+			library.append(g)
 	library.sort_custom(func(a, b):
 		var ta: float = a.record.get("played", 0.0)
 		var tb: float = b.record.get("played", 0.0)
 		return ta > tb if ta != tb else a.title.naturalnocasecmp_to(b.title) < 0)
 	library_changed.emit()
+
+# Removes a game's files from the user folder (and on Android from
+# Documents/OmniMSX), with its records and saves.
+func delete_game(g: Dictionary) -> void:
+	var rels := PackedStringArray()
+	for f in g.files:
+		DirAccess.remove_absolute(f)
+		if f.begins_with(user_dir + "/"):
+			rels.append(f.trim_prefix(user_dir + "/"))
+	for st in [autosave_name(g.key), g.key + "_quick"]:
+		for ext in [".oms", ".png"]:
+			var rel: String = "savestates/" + st + ext
+			if FileAccess.file_exists(user_dir + "/" + rel):
+				DirAccess.remove_absolute(user_dir + "/" + rel)
+				rels.append(rel)
+	DirAccess.remove_absolute(ui_path("game/%s.json" % g.key))
+	if android != null and not rels.is_empty():
+		# the mirror would bring the files back otherwise; the folder lock
+		# may be held by a sync, so not on the main thread
+		var a: Object = android
+		WorkerThreadPool.add_task(func():
+			for rel in rels:
+				a.deleteInFolder(rel))
+	scan_library()
 
 func game_record(key: String) -> Dictionary:
 	return load_json(ui_path("game/%s.json" % key), {})
