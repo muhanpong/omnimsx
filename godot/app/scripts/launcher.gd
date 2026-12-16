@@ -172,6 +172,8 @@ func build_game(body: VBoxContainer, g: Dictionary) -> void:
 	var exts: Array = rec.get("exts", [])
 	var ext_text := "없음" if exts.is_empty() else ", ".join(exts.map(func(e): return Omni.extension_name(e)))
 	body.add_child(UI.row("확장", ext_text, "", func(): pages.push(extension_page(g))))
+	if g.kind == "rom" and not g.files.is_empty():
+		body.add_child(UI.row("매퍼", Omni.mapper_name(rec.get("romtype", "")), "", func(): pages.push(mapper_page(g))))
 	setup_problems(body, g)
 	body.add_child(UI.section("파일"))
 	for f in g.files:
@@ -399,3 +401,13 @@ func build_about(body: VBoxContainer) -> void:
 		body.add_child(UI.row("사용자 폴더", Omni.user_dir, "", func(): OS.shell_open(Omni.user_dir)))
 	body.add_child(UI.row("앱 데이터", Omni.data_dir, "", func(): OS.shell_open(Omni.data_dir)))
 	body.add_child(UI.caption("openMSX (GPL-2.0) libretro 코어를 씁니다. Godot Engine (MIT)."))
+
+func mapper_page(g: Dictionary) -> Dictionary:
+	return {"title": "매퍼", "build": func(body: VBoxContainer):
+		var rec := Omni.game_record(g.key)
+		Omni.build_mapper_body(body, "", rec.get("romtype", ""), func(id: String):
+			rec["romtype"] = id
+			Omni.save_game_record(g.key, rec)
+			pages.back()
+			pages.result("매퍼: " + Omni.mapper_name(id) + " · 다음에 켤 때부터", [["시작", func(): play.emit(g, false)]])),
+		"related": [["기종", func(): pages.push(machine_page(g))], ["확장", func(): pages.push(extension_page(g))]]}

@@ -32,6 +32,9 @@ var user_dir := ""
 var data_dir := ""
 var machines: Array = []
 var extensions: Array = []
+var romtypes: Array = []   # [{id, name}] from openMSX (data/romtypes.json)
+# the mappers most cartridges need when openMSX guesses wrong
+const COMMON_MAPPERS := ["ASCII8", "ASCII16", "Konami", "KonamiSCC", "Mirrored", "Normal", "ASCII8SRAM8", "ASCII16SRAM2", "RType", "CrossBlaim", "GameMaster2", "Zemina80in1"]
 var settings := {"screen": "sharp"}
 var sysrom_sha1 := {}        # sha1 -> path
 var library: Array = []      # [{key, title, files:[path], kind}]
@@ -57,6 +60,7 @@ func _ready() -> void:
 	ensure_layout()
 	machines = CBIOS.duplicate(true) + load_json("res://data/machines.json", [])
 	extensions = load_json("res://data/extensions.json", [])
+	romtypes = load_json("res://data/romtypes.json", [])
 	settings.merge(load_json(ui_path("settings.json"), {}), true)
 	var device: String = settings.get("audio_device", "")
 	if device != "" and device in AudioServer.get_output_device_list():
@@ -579,3 +583,33 @@ func place(_src: String, bytes: PackedByteArray, sha: String, dest_dir: String, 
 		return "skipped"
 	f.store_buffer(bytes)
 	return "placed"
+
+
+# --- cartridge mapper (romtype) ---------------------------------------------
+# openMSX guesses a ROM's mapper from its database and contents; when it
+# guesses wrong the game shows garbage or hangs. The pick is kept per game
+# (record "romtype", "" = automatic).
+
+func mapper_name(id: String) -> String:
+	if id == "":
+		return "자동"
+	for t in romtypes:
+		if t.id == id:
+			return "%s (%s)" % [id, t.name]
+	return id
+
+# a page body: the current mapper, the common ones, then all of them
+func build_mapper_body(body: VBoxContainer, current: String, chosen: String, pick: Callable) -> void:
+	if current != "":
+		body.add_child(UI.caption("지금 쓰는 매퍼: " + mapper_name(current) + ("" if chosen != "" else " · 자동으로 고른 것")))
+	body.add_child(UI.section("자주 쓰는 매퍼"))
+	var common := [UI.chip("자동", chosen == "", func(): pick.call(""))]
+	for id in COMMON_MAPPERS:
+		common.append(UI.chip(id, chosen == id, func(): pick.call(id)))
+	body.add_child(UI.chips(common))
+	body.add_child(UI.caption("게임이 깨지거나 멈추면 다른 매퍼를 골라 보세요. 고른 매퍼는 이 게임에 기억됩니다."))
+	body.add_child(UI.section("모든 매퍼 (%d개)" % romtypes.size()))
+	for t in romtypes:
+		if t.id in COMMON_MAPPERS:
+			continue
+		body.add_child(UI.row(t.id, t.name, "지금" if t.id == chosen else "", func(): pick.call(t.id)))

@@ -153,6 +153,15 @@ func run(r: Node, d: String) -> void:
 	await shot("07-menu")
 	gv.pages.push(gv.media_page())
 	await shot("08-media")
+	if not gv.game_cart().is_empty():
+		gv.set_mapper("ASCII8")
+		print("mapper set: ", gv.game_cart().mapper, " remembered ", Omni.game_record(gv.game.key).get("romtype"))
+		gv.pages.push(gv.mapper_page())
+		await shot("08b-mapper")
+		gv.set_mapper("")
+		print("mapper auto: ", gv.game_cart().mapper)
+		gv.pages.reset(gv.root_page())
+		gv.pages.push(gv.media_page())
 	gv.pages.back()
 	gv.pages.push(gv.screen_page())
 	Omni.settings.screen = "scanline"

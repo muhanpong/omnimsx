@@ -169,6 +169,8 @@ func start_core() -> void:
 		return
 	running = true
 	Omni.game_running = true
+	if Omni.game_record(game.key).get("romtype", "") != "":
+		set_mapper(Omni.game_record(game.key).romtype, true)
 	toast.visible = false   # "준비 중"
 	if DisplayServer.is_touchscreen_available() or OS.get_environment("OMNIMSX_TOUCH") != "":
 		touch = TouchPad.new(core)
@@ -583,6 +585,50 @@ func show_toast(text: String, seconds := 3.0) -> void:
 
 # --- media -----------------------------------------------------------------
 
+# The game's own cartridge: which slot command holds it and its mapper
+func game_cart() -> Dictionary:
+	if game.kind != "rom" or game.files.is_empty():
+		return {}
+	var path: String = game.files[0]
+	for slot in ["carta", "cartb", "cartc", "cartd"]:
+		var r := cmd(slot)
+		if r.ok and path in str(r.result):
+			var info := cmd("foreach d [machine_info device] { if {[string first {%s} $d] == 0} { return [dict get [machine_info device $d] mappertype] } }" % path)
+			return {"slot": slot, "path": path, "mapper": str(info.result) if info.ok else ""}
+	return {}
+
+func mapper_page() -> Dictionary:
+	return {"title": "매퍼", "build": func(body: VBoxContainer):
+		var gc := game_cart()
+		Omni.build_mapper_body(body, gc.get("mapper", ""), Omni.game_record(game.key).get("romtype", ""), set_mapper),
+		"related": [["미디어", func(): pages.back()]]}
+
+# put the game's cartridge back in with another mapper and reset; the
+# result line can undo it
+func set_mapper(id: String, quiet := false) -> void:
+	var gc := game_cart()
+	if gc.is_empty():
+		return
+	var rec := Omni.game_record(game.key)
+	var before: String = rec.get("romtype", "")
+	var r := cmd("%s {%s}%s" % [gc.slot, gc.path, (" -romtype " + id) if id != "" else ""])
+	if not r.ok:
+		if not quiet:
+			pages.result("매퍼를 바꾸지 못했습니다: " + str(r.result))
+		return
+	cmd("reset")
+	reset_pending = false
+	rec["romtype"] = id
+	Omni.save_game_record(game.key, rec)
+	if quiet:
+		return
+	if not paused:
+		show_toast("매퍼: " + Omni.mapper_name(id) + " · 리셋했습니다")
+		return
+	pages.reset(root_page())
+	pages.result("매퍼: %s · 리셋했습니다" % Omni.mapper_name(game_cart().get("mapper", id)), [
+		["되돌리기", func(): set_mapper(before)], ["계속하기", func(): set_paused(false)]])
+
 func media_page() -> Dictionary:
 	return {"title": "미디어", "build": build_media,
 		"related": [["기계", func(): pages.push(machine_page())]]}
@@ -591,7 +637,7 @@ static func current_of(result: String) -> String:
 	# "diska: /path/game.dsk" (or "diska:" with "empty" flags)
 	var line := result.split("\n")[0]
 	var i := line.find(": ")
-	var v := line.substr(i + 2).strip_edges() if i >= 0 else ""
+	var v := line.substr(i + 2).strip_edges().trim_prefix("{").trim_suffix("}") if i >= 0 else ""
 	return "비어 있음" if v == "" or v.begins_with("empty") else v.get_file()
 
 func build_media(body: VBoxContainer) -> void:
@@ -623,6 +669,18 @@ func build_media(body: VBoxContainer) -> void:
 	if cart.ok:
 		body.add_child(UI.section("카트리지 A"))
 		body.add_child(UI.row("지금: " + current_of(cart.result), "카트리지를 바꾸면 리셋됩니다"))
+	var gc := game_cart()
+	if not gc.is_empty():
+		if gc.slot != "carta":
+			body.add_child(UI.section("게임 카트리지 (슬롯 %s)" % gc.slot.right(1).to_upper()))
+		var row := UI.row("매퍼", Omni.mapper_name(gc.mapper) + ("" if Omni.game_record(game.key).get("romtype", "") != "" else " · 자동"), "바꾸기", func(): pages.push(mapper_page()))
+		body.add_child(row)
+		# hold: the common mappers right beside the row (Tauri 0.12)
+		Hold.attach(row, func():
+			var items := [["자동", func(): set_mapper("")]]
+			for id in ["ASCII8", "ASCII16", "Konami", "KonamiSCC"]:
+				items.append([id, func(): set_mapper(id)])
+			return items)
 	var tape := cmd("cassetteplayer")
 	if tape.ok:
 		body.add_child(UI.section("테이프"))

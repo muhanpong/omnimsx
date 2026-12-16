@@ -1,0 +1,366 @@
+[
+ {
+  "id": "Arc",
+  "name": "Parallax' ARC"
+ },
+ {
+  "id": "AlAlamiah30-in-1",
+  "name": "Al Alamiah 30-in-1"
+ },
+ {
+  "id": "ASCII8",
+  "name": "ASCII 8kB"
+ },
+ {
+  "id": "ASCII8-R",
+  "name": "ASCII 8kB with reversed bank registers"
+ },
+ {
+  "id": "ASCII8SRAM2",
+  "name": "ASCII 8kB with 2kB SRAM"
+ },
+ {
+  "id": "ASCII8SRAM32",
+  "name": "ASCII 8kB with 32kB SRAM"
+ },
+ {
+  "id": "ASCII8SRAM8",
+  "name": "ASCII 8kB with 8kB SRAM"
+ },
+ {
+  "id": "ASCII16",
+  "name": "ASCII 16kB"
+ },
+ {
+  "id": "ASCII16SRAM2",
+  "name": "ASCII 16kB with 2kB SRAM"
+ },
+ {
+  "id": "ASCII16SRAM8",
+  "name": "ASCII 16kB with 8kB SRAM"
+ },
+ {
+  "id": "ASCII16-X",
+  "name": "ASCII-X 16kB"
+ },
+ {
+  "id": "ColecoMegaCart",
+  "name": "ColecoVision MegaCart"
+ },
+ {
+  "id": "CrossBlaim",
+  "name": "Cross Blaim"
+ },
+ {
+  "id": "Dooly",
+  "name": "Baby Dinosaur Dooly"
+ },
+ {
+  "id": "DRAM",
+  "name": "MSXturboR DRAM"
+ },
+ {
+  "id": "FSA1FM1",
+  "name": "Panasonic FS-A1FM internal mapper 1"
+ },
+ {
+  "id": "FSA1FM2",
+  "name": "Panasonic FS-A1FM internal mapper 2"
+ },
+ {
+  "id": "GameMaster2",
+  "name": "Konami's Game Master 2"
+ },
+ {
+  "id": "8kB",
+  "name": "Generic 8kB"
+ },
+ {
+  "id": "16kB",
+  "name": "Generic 16kB"
+ },
+ {
+  "id": "Halnote",
+  "name": "Halnote"
+ },
+ {
+  "id": "HamarajaNight",
+  "name": "Best of Hamaraja Night"
+ },
+ {
+  "id": "HarryFox",
+  "name": "Harry Fox"
+ },
+ {
+  "id": "AlQuranDecoded",
+  "name": "Holy Qu'ran (pre-decrypted)"
+ },
+ {
+  "id": "AlQuran",
+  "name": "Holy Qu'ran"
+ },
+ {
+  "id": "KeyboardMaster",
+  "name": "Konami Keyboard Master with VLM5030"
+ },
+ {
+  "id": "KoeiSRAM8",
+  "name": "Koei with 8kB SRAM"
+ },
+ {
+  "id": "KoeiSRAM32",
+  "name": "Koei with 32kB SRAM"
+ },
+ {
+  "id": "Konami",
+  "name": "Konami MegaROM"
+ },
+ {
+  "id": "KonamiSCC",
+  "name": "Konami with SCC"
+ },
+ {
+  "id": "ReproCartridgeV1",
+  "name": "Repro Cartridge V1"
+ },
+ {
+  "id": "ReproCartridgeV2",
+  "name": "Repro Cartridge V2"
+ },
+ {
+  "id": "KonamiUltimateCollection",
+  "name": "Konami Ultimate Collection"
+ },
+ {
+  "id": "Korean128in1",
+  "name": "Korean 128 in 1"
+ },
+ {
+  "id": "Majutsushi",
+  "name": "Hai no Majutsushi"
+ },
+ {
+  "id": "Manbow2",
+  "name": "Manbow2"
+ },
+ {
+  "id": "Manbow2_2",
+  "name": "Manbow2 - Second Release"
+ },
+ {
+  "id": "RBSC_Flash_KonamiSCC",
+  "name": "RBSC 2MB flash, Konami SCC mapper"
+ },
+ {
+  "id": "MatraInk",
+  "name": "Matra Ink"
+ },
+ {
+  "id": "MatraCompilation",
+  "name": "Matra Compilation"
+ },
+ {
+  "id": "MegaFlashRomScc",
+  "name": "Mega Flash ROM SCC"
+ },
+ {
+  "id": "MegaFlashRomSccPlus",
+  "name": "Mega Flash ROM SCC Plus"
+ },
+ {
+  "id": "Mirrored",
+  "name": "Plain rom, mirrored (any size)"
+ },
+ {
+  "id": "Mirrored0000",
+  "name": "Plain rom, mirrored start at 0x0000"
+ },
+ {
+  "id": "Mirrored4000",
+  "name": "Plain rom, mirrored start at 0x4000"
+ },
+ {
+  "id": "Mirrored8000",
+  "name": "Plain rom, mirrored start at 0x8000"
+ },
+ {
+  "id": "MirroredC000",
+  "name": "Plain rom, mirrored start at 0xC000"
+ },
+ {
+  "id": "MitsubishiMLTS2",
+  "name": "Mitsubishi ML-TS2 firmware"
+ },
+ {
+  "id": "MSXDOS2",
+  "name": "MSX-DOS2"
+ },
+ {
+  "id": "MSXtra",
+  "name": "PTC MSXtra"
+ },
+ {
+  "id": "MSXWrite",
+  "name": "Japanese MSX Write"
+ },
+ {
+  "id": "MultiRom",
+  "name": "MultiRom Collection"
+ },
+ {
+  "id": "Namco",
+  "name": "Namco 16kB"
+ },
+ {
+  "id": "National",
+  "name": "National internal mapper"
+ },
+ {
+  "id": "NEO-8",
+  "name": "NEO-8 mapper"
+ },
+ {
+  "id": "NEO-16",
+  "name": "NEO-16 mapper"
+ },
+ {
+  "id": "NettouYakyuu",
+  "name": "Nettou Yakuu"
+ },
+ {
+  "id": "Normal",
+  "name": "Plain rom (any size)"
+ },
+ {
+  "id": "Normal0000",
+  "name": "Plain rom start at 0x0000"
+ },
+ {
+  "id": "Normal4000",
+  "name": "Plain rom start at 0x4000"
+ },
+ {
+  "id": "Normal8000",
+  "name": "Plain rom start at 0x8000"
+ },
+ {
+  "id": "NormalC000",
+  "name": "Plain rom start at 0xC000"
+ },
+ {
+  "id": "Padial8",
+  "name": "Padial 8kB"
+ },
+ {
+  "id": "Padial16",
+  "name": "Padial 16kB"
+ },
+ {
+  "id": "Page0",
+  "name": "Plain 16kB page 0"
+ },
+ {
+  "id": "Page1",
+  "name": "Plain 16kB page 1"
+ },
+ {
+  "id": "Page01",
+  "name": "Plain 32kB page 0-1"
+ },
+ {
+  "id": "Page2",
+  "name": "Plain 16kB page 2 (BASIC)"
+ },
+ {
+  "id": "Page12",
+  "name": "Plain 32kB page 1-2"
+ },
+ {
+  "id": "Page012",
+  "name": "Plain 48kB page 0-2"
+ },
+ {
+  "id": "Page3",
+  "name": "Plain 16kB page 3"
+ },
+ {
+  "id": "Page23",
+  "name": "Plain 32kB page 2-3"
+ },
+ {
+  "id": "Page123",
+  "name": "Plain 48kB page 1-3"
+ },
+ {
+  "id": "Page0123",
+  "name": "Plain 64kB"
+ },
+ {
+  "id": "Panasonic",
+  "name": "Panasonic internal mapper"
+ },
+ {
+  "id": "PlayBall",
+  "name": "Sony's PlayBall"
+ },
+ {
+  "id": "R-Type",
+  "name": "R-Type"
+ },
+ {
+  "id": "RAMFILE",
+  "name": "Tecall MSX RAMFILE"
+ },
+ {
+  "id": "RetroHardMultiCart31in1",
+  "name": "RetroHard MultiCart 31 in 1"
+ },
+ {
+  "id": "ROMHunterMk2",
+  "name": "ROM Hunter Mk2"
+ },
+ {
+  "id": "SuperLodeRunner",
+  "name": "Super Lode Runner"
+ },
+ {
+  "id": "SuperSwangi",
+  "name": "Super Swangi"
+ },
+ {
+  "id": "Synthesizer",
+  "name": "Konami's Synthesizer"
+ },
+ {
+  "id": "Wizardry",
+  "name": "Wizardry"
+ },
+ {
+  "id": "WonderKid",
+  "name": "Wonder Kid"
+ },
+ {
+  "id": "Y8960Cartridge",
+  "name": "Y8960 Cartridge"
+ },
+ {
+  "id": "Yamanooto",
+  "name": "Yamanooto"
+ },
+ {
+  "id": "Zemina25in1",
+  "name": "Zemina 25 in 1"
+ },
+ {
+  "id": "Zemina80in1",
+  "name": "Zemina 80 in 1"
+ },
+ {
+  "id": "Zemina90in1",
+  "name": "Zemina 90 in 1"
+ },
+ {
+  "id": "Zemina126in1",
+  "name": "Zemina 126 in 1"
+ }
+]
