@@ -68,6 +68,8 @@ func run(r: Node, d: String) -> void:
 	if not Omni.library.is_empty():
 		g = Omni.library[0]
 		var machine := OS.get_environment("OMNIMSX_TOUR_MACHINE")
+		if machine == "" and Omni.android != null:
+			machine = Omni.android.startExtra("omnimsx_machine")
 		if machine != "":
 			var rec := Omni.game_record(g.key)
 			rec["machine"] = machine

@@ -187,6 +187,16 @@ public class OmniPlugin extends GodotPlugin {
         return true;
     }
 
+    /** A string extra of the intent that started the app, or "" (tests:
+      * adb shell am start ... --es omnimsx_tour 1). */
+    @UsedByGodot
+    public String startExtra(String key) {
+        Activity a = getActivity();
+        if (a == null || a.getIntent() == null) return "";
+        String v = a.getIntent().getStringExtra(key);
+        return v != null ? v : "";
+    }
+
     // ---- received files --------------------------------------------------
 
     @Override

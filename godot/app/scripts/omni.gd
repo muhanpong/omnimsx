@@ -107,6 +107,7 @@ func sync_up() -> void:
 	WorkerThreadPool.add_task(func():
 		android.syncUp(user_dir)
 		android.syncUpFolder(user_dir + "/share/systemroms", "share/systemroms")
+		android.syncUpFolder(user_dir + "/logs", "logs")
 		_sync_done.call_deferred(false))
 
 func _sync_done(rescan: bool) -> void:
@@ -118,6 +119,29 @@ func _sync_done(rescan: bool) -> void:
 	if sync_up_pending:
 		sync_up_pending = false
 		sync_up()
+
+# --- crash record -------------------------------------------------------------
+# The core writes its log to logs/core-last.txt while a game runs and adds
+# the call stack if the app crashes; a clean stop ends it with a marker.
+
+func crash_log_path() -> String:
+	return user_dir + "/logs/core-last.txt"
+
+# the record of a game that ended in a crash, or "" (read once per start)
+var crash_checked := false
+var crash_text := ""
+
+func last_crash() -> String:
+	if not crash_checked:
+		crash_checked = true
+		var t := FileAccess.get_file_as_string(crash_log_path())
+		if t != "" and not t.contains("*** clean stop"):
+			crash_text = t
+	return crash_text
+
+func forget_crash() -> void:
+	crash_text = ""
+	DirAccess.rename_absolute(crash_log_path(), user_dir + "/logs/core-crash-seen.txt")
 
 # Android: the system file picker; chosen files arrive like "open with"
 func pick_files() -> void:

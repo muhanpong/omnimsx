@@ -54,6 +54,8 @@ func build_library(body: VBoxContainer) -> void:
 	if not Omni.has_folder():
 		build_link_folder(body)
 		return
+	if Omni.last_crash() != "":
+		body.add_child(UI.row("지난번 게임이 비정상 종료됐습니다", "기록 보기, 복사, 공유", "", func(): pages.push(crash_page())))
 	if Omni.syncing:
 		body.add_child(UI.caption("Documents/OmniMSX 폴더를 읽는 중입니다…"))
 	if Omni.library.is_empty():
@@ -184,6 +186,35 @@ func build_link_folder(body: VBoxContainer) -> void:
 	body.add_child(UI.primary("폴더 연결", func(): Omni.request_folder()))
 	body.add_child(UI.row("C-BIOS로 시험 카트리지 실행", "게임 없이 화면, 소리, 메뉴 확인", "", func():
 		play.emit({"key": "hello", "title": "시험 카트리지", "files": [], "kind": "rom", "record": {}}, false)))
+
+func crash_page() -> Dictionary:
+	return {"title": "비정상 종료 기록", "build": build_crash, "related": []}
+
+func build_crash(body: VBoxContainer) -> void:
+	var text := Omni.last_crash()
+	body.add_child(UI.caption("게임 중에 앱이 멈췄을 때 코어가 남긴 기록입니다. 복사하거나 공유해서 보내 주세요. 파일: " + Omni.folder_label() + "/logs/core-last.txt"))
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	var note := UI.caption("")
+	row.add_child(UI.primary("복사", func():
+		DisplayServer.clipboard_set(text)
+		note.text = "복사했습니다"))
+	if Omni.android != null:
+		row.add_child(UI.button("공유", func(): Omni.android.shareText("OmniMSX 비정상 종료 기록", text)))
+	row.add_child(UI.button("지우기", func():
+		Omni.forget_crash()
+		pages.back()))
+	note.autowrap_mode = TextServer.AUTOWRAP_OFF
+	note.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(note)
+	body.add_child(row)
+	var box := TextEdit.new()
+	box.text = text
+	box.editable = false
+	box.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+	box.custom_minimum_size = Vector2(0, 420)
+	box.add_theme_font_size_override("font_size", 12)
+	body.add_child(box)
 
 func sysrom_page() -> Dictionary:
 	return {"title": "시스템 ROM", "build": build_sysroms, "related": []}

@@ -8,6 +8,8 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include <io.h>
+#include <fcntl.h>
 #define RTLD_NOW 0
 #define RTLD_LOCAL 0
 static void* dlopen(const char* path, int) {
@@ -27,6 +29,10 @@ static const char* dlerror() {
 }
 #else
 #include <dlfcn.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <unistd.h>
+#include <unwind.h>
 #endif
 #include <cstdarg>
 #include <deque>
@@ -39,6 +45,70 @@ static const char* dlerror() {
 using namespace godot;
 
 namespace {
+
+// --- crash record -----------------------------------------------------------
+// Every core log line also goes to a file, and a crash (signal) adds the
+// signal and the call stack (module + offset, for addr2line on the
+// unstripped core) before the process dies. stop() marks a clean end; the
+// app reads the file at its next start. No logcat on a tester's phone.
+int g_crash_fd = -1;
+
+void crash_write(const char* text) {
+	if (g_crash_fd >= 0 && text) {
+		ssize_t r = write(g_crash_fd, text, strlen(text));
+		(void)r;
+	}
+}
+
+#ifndef _WIN32
+struct sigaction g_old_actions[32];
+const int CRASH_SIGNALS[] = {SIGSEGV, SIGABRT, SIGBUS, SIGFPE, SIGILL};
+
+_Unwind_Reason_Code unwind_frame(struct _Unwind_Context* ctx, void* arg) {
+	int* depth = static_cast<int*>(arg);
+	uintptr_t pc = _Unwind_GetIP(ctx);
+	if (!pc || ++*depth > 48) return _URC_END_OF_STACK;
+	char line[512];
+	Dl_info info{};
+	if (dladdr(reinterpret_cast<void*>(pc), &info) && info.dli_fname) {
+		const char* name = strrchr(info.dli_fname, '/');
+		snprintf(line, sizeof(line), "  #%02d %s+0x%lx %s\n", *depth, name ? name + 1 : info.dli_fname,
+		         (unsigned long)(pc - reinterpret_cast<uintptr_t>(info.dli_fbase)),
+		         info.dli_sname ? info.dli_sname : "");
+	} else {
+		snprintf(line, sizeof(line), "  #%02d 0x%lx\n", *depth, (unsigned long)pc);
+	}
+	crash_write(line);
+	return _URC_NO_REASON;
+}
+
+void crash_handler(int sig, siginfo_t* si, void* uc) {
+	char line[160];
+	snprintf(line, sizeof(line), "\n*** CRASH signal %d at %p\n", sig, si ? si->si_addr : nullptr);
+	crash_write(line);
+	int depth = 0;
+	_Unwind_Backtrace(unwind_frame, &depth);
+	crash_write("*** end\n");
+	if (g_crash_fd >= 0) fsync(g_crash_fd);
+	// hand over to the previous handler (Godot's, the system's)
+	sigaction(sig, &g_old_actions[sig], nullptr);
+	raise(sig);
+	(void)uc;
+}
+
+void install_crash_handler() {
+	static bool installed = false;
+	if (installed) return;
+	installed = true;
+	struct sigaction sa{};
+	sa.sa_sigaction = crash_handler;
+	sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
+	sigemptyset(&sa.sa_mask);
+	for (int sig : CRASH_SIGNALS) sigaction(sig, &sa, &g_old_actions[sig]);
+}
+#else
+void install_crash_handler() {}
+#endif
 
 MsxCore* g_core = nullptr;
 
@@ -77,6 +147,8 @@ int16_t input_tramp(unsigned port, unsigned dev, unsigned idx, unsigned id) {
 std::deque<std::string> g_log;
 void remember(const String& line) {
 	g_log.push_back(line.utf8().get_data());
+	crash_write(g_log.back().c_str());
+	crash_write("\n");
 	if (g_log.size() > 80) g_log.pop_front();
 }
 void report_error(const String& message) {
@@ -150,6 +222,15 @@ bool MsxCore::start(const String& core_path, const String& content,
 	api.omnimsx_command = reinterpret_cast<decltype(api.omnimsx_command)>(dlsym(handle, "retro_omnimsx_command"));
 
 	g_core = this;
+	if (!crash_file.is_empty()) {
+#ifdef _WIN32
+		g_crash_fd = _open(crash_file.utf8().get_data(), _O_WRONLY | _O_CREAT | _O_TRUNC, 0644);
+#else
+		g_crash_fd = open(crash_file.utf8().get_data(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+#endif
+		install_crash_handler();
+		crash_write(("core: " + core_path + "\n").utf8().get_data());
+	}
 	system_dir_c = system_dir.utf8();
 	save_dir_c = save_dir.utf8();
 	content_c = content.utf8();
@@ -177,10 +258,17 @@ bool MsxCore::start(const String& core_path, const String& content,
 	return true;
 }
 
+void MsxCore::set_crash_file(const String& path) { crash_file = path; }
+
 void MsxCore::stop() {
 	if (loaded) { api.unload_game(); api.deinit(); loaded = false; }
 	if (handle) { dlclose(handle); handle = nullptr; }
 	if (g_core == this) g_core = nullptr;
+	if (g_crash_fd >= 0) {
+		crash_write("*** clean stop\n");
+		close(g_crash_fd);
+		g_crash_fd = -1;
+	}
 }
 
 void MsxCore::run_frame() { if (loaded) api.run(); }
@@ -337,4 +425,5 @@ void MsxCore::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("load_state", "data"), &MsxCore::load_state);
 	ClassDB::bind_method(D_METHOD("get_frame_size"), &MsxCore::get_frame_size);
 	ClassDB::bind_method(D_METHOD("get_log"), &MsxCore::get_log);
+	ClassDB::bind_method(D_METHOD("set_crash_file", "path"), &MsxCore::set_crash_file);
 }

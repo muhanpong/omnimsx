@@ -14,10 +14,13 @@ func _ready() -> void:
 	launcher.play.connect(start_game)
 	get_window().files_dropped.connect(on_drop)
 	Omni.files_received.connect(func(r): launcher.show_notice(Omni.describe_received(r)))
-	if OS.get_environment("OMNIMSX_SHOT") != "":
+	var shot_dir := OS.get_environment("OMNIMSX_SHOT")
+	if shot_dir == "" and Omni.android != null and Omni.android.startExtra("omnimsx_tour") != "":
+		shot_dir = Omni.data_dir + "/tour"   # emulator test (adb pulls it)
+	if shot_dir != "":
 		var tour := preload("res://scripts/tour.gd").new()
 		add_child(tour)
-		tour.run(self, OS.get_environment("OMNIMSX_SHOT"))
+		tour.run(self, shot_dir)
 
 # Phones: lay the UI out in density-independent pixels (Android dp:
 # 160 dpi = 1), in portrait and landscape, instead of stretching the

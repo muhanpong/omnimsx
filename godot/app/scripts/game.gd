@@ -99,6 +99,8 @@ func start_core() -> void:
 		content = copy_out("res://content/hello.rom", Omni.data_dir + "/content/hello.rom")
 	else:
 		content = game.files[0]
+	DirAccess.make_dir_recursive_absolute(Omni.user_dir + "/logs")
+	core.set_crash_file(Omni.crash_log_path())
 	var ok := core.start(core_path(), content, Omni.data_dir + "/system", Omni.data_dir + "/saves")
 	if not ok:
 		show_diagnostics("게임을 시작하지 못했습니다")
