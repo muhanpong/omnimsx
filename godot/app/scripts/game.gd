@@ -235,7 +235,9 @@ func _process(delta: float) -> void:
 	var step := 1.0 / core.get_fps()
 	var n := 0
 	while acc >= step and n < 4:
+		var t := Time.get_ticks_usec()
 		core.run_frame()
+		perf_note(Time.get_ticks_usec() - t)
 		frames_run += 1
 		acc -= step
 		n += 1
@@ -254,6 +256,60 @@ func _process(delta: float) -> void:
 	elif frames_run == 0 and not diag_shown and Time.get_ticks_msec() - started_at > 3000:
 		show_diagnostics("코어가 프레임을 돌리지 않습니다")
 
+# --- performance -----------------------------------------------------------
+# How long the core takes per MSX frame (retro_run), measured on this device:
+# the budget is one frame, 16.7 ms at 60 Hz (20 ms PAL).
+
+var perf_sum := 0
+var perf_count := 0
+var perf_worst := 0
+var perf_slow := 0       # frames over the budget
+var perf_started := 0
+
+func perf_note(us: int) -> void:
+	perf_sum += us
+	perf_count += 1
+	perf_worst = max(perf_worst, us)
+	if us > 1000000.0 / core.get_fps():
+		perf_slow += 1
+
+func perf_reset() -> void:
+	perf_sum = 0
+	perf_count = 0
+	perf_worst = 0
+	perf_slow = 0
+	perf_started = Time.get_ticks_msec()
+
+func perf_summary() -> String:
+	if perf_count == 0:
+		return "아직 잰 프레임이 없습니다"
+	var budget := 1000.0 / core.get_fps()
+	var avg := perf_sum / float(perf_count) / 1000.0
+	return "프레임당 평균 %.2f ms · 가장 느린 %.2f ms · 한 프레임 시간(%.1f ms)의 %d%% · 넘친 프레임 %d/%d · 화면 %d fps" % [
+		avg, perf_worst / 1000.0, budget, int(avg / budget * 100.0), perf_slow, perf_count, Engine.get_frames_per_second()]
+
+func perf_page() -> Dictionary:
+	return {"title": "성능", "build": func(body: VBoxContainer):
+		var name := cmd("machine_info config_name")
+		body.add_child(UI.caption("기종 %s · 확장 %s" % [Omni.machine_name(name.result) if name.ok else "-", ", ".join(running_extensions().map(func(id): return Omni.extension_name(id))) if not running_extensions().is_empty() else "없음"]))
+		var l := UI.label(perf_summary(), 15, UI.FG)
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		body.add_child(l)
+		body.add_child(UI.caption("코어가 MSX 한 프레임을 만드는 데 걸린 시간입니다. 100%를 넘으면 느려지거나 소리가 끊깁니다."))
+		body.add_child(UI.chips([UI.chip("게임하며 10초 재기", false, perf_run)])),
+		"related": [["소리", func(): pages.push(audio_page())], ["진단 기록", func(): show_diagnostics("진단 기록")]]}
+
+func perf_run() -> void:
+	set_paused(false)
+	perf_reset()
+	show_toast("10초 동안 재는 중", 2.0)
+	get_tree().create_timer(10.0).timeout.connect(func():
+		if not running:
+			return
+		set_paused(true)
+		pages.push(perf_page())
+		pages.result("10초 측정 끝", []))
+
 # --- diagnostics -----------------------------------------------------------
 # What the core said, on screen and in the user folder (logs/), so a tester
 # can send it without logcat.
@@ -265,6 +321,7 @@ func diagnostics_text() -> String:
 	lines.append("running: %s, frames: %d, fps: %.2f, frame: %s" % [running, frames_run, core.get_fps() if core else 0.0, str(core.get_frame_size()) if core else "-"])
 	lines.append("machine: " + str(Omni.game_record(game.key).get("machine", Omni.DEFAULT_MACHINE)))
 	lines.append("audio: " + audio_summary())
+	lines.append("perf: " + perf_summary())
 	lines.append("user folder: " + Omni.folder_label() + (" (mirror " + Omni.user_dir + ")" if Omni.android != null else ""))
 	lines.append("--- core log ---")
 	if core:
@@ -843,6 +900,7 @@ func build_machine(body: VBoxContainer) -> void:
 		body.add_child(UI.row(Omni.extension_name(id), "누르면 뺍니다", "끄기", func(): set_extension(id, false)))
 	body.add_child(UI.row("확장 켜기", "자주 쓰는 확장, 모든 확장", "", func(): pages.push(add_extension_page())))
 	body.add_child(UI.row("소리", "상태, 시험음, 출력 장치 (" + AudioServer.output_device + ")", "", func(): pages.push(audio_page())))
+	body.add_child(UI.row("성능", perf_summary(), "", func(): pages.push(perf_page())))
 	body.add_child(UI.row("진단 기록", "코어가 남긴 기록 보기, logs 폴더에 저장", "", func(): show_diagnostics("진단 기록")))
 	var slots := cmd("slotmap")
 	if slots.ok:
