@@ -41,6 +41,9 @@ func _init() -> void:
 	scroll = ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	# touch scrolling is ours (below); Godot's own fling ran far and could
+	# not be stopped by a touch
+	scroll.scroll_deadzone = 1000000
 	add_child(scroll)
 	body = VBoxContainer.new()
 	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -51,6 +54,94 @@ func _init() -> void:
 	related_row.add_theme_constant_override("h_separation", 8)
 	related_row.add_theme_constant_override("v_separation", 8)
 	add_child(related_row)
+
+# --- touch scrolling --------------------------------------------------------
+# Like a phone list: the list follows the finger once it moved more than a
+# few dp (before that it is a tap), lifting with speed flings it with
+# friction, and a touch stops a fling. A row pressed when a drag starts is
+# let go without firing.
+
+const DRAG_START := 10.0       # dp before a touch becomes a drag
+const FRICTION := 4.0          # fling speed falls by e every 1/FRICTION s
+const MAX_SPEED := 3500.0      # dp/s
+var touch_index := -1
+var touch_start := Vector2.ZERO
+var dragging := false
+var drag_origin_scroll := 0.0
+var samples: Array = []        # [time_s, y]
+var fling := 0.0               # dp/s, + = content moves up
+var fling_pos := 0.0
+
+func _input(event: InputEvent) -> void:
+	if not is_visible_in_tree():
+		return
+	if event is InputEventScreenTouch:
+		if event.pressed:
+			if touch_index == -1 and scroll.get_global_rect().has_point(event.position):
+				touch_index = event.index
+				touch_start = event.position
+				dragging = false
+				fling = 0.0
+				drag_origin_scroll = scroll.scroll_vertical
+				samples = [[Time.get_ticks_usec() / 1e6, event.position.y]]
+		elif event.index == touch_index:
+			touch_index = -1
+			if dragging:
+				dragging = false
+				fling = clamp(release_speed(), -MAX_SPEED, MAX_SPEED)
+				fling_pos = scroll.scroll_vertical
+				get_viewport().set_input_as_handled()
+	elif event is InputEventScreenDrag and event.index == touch_index:
+		if not dragging and event.position.distance_to(touch_start) > DRAG_START:
+			dragging = true
+			cancel_press()
+			touch_start = event.position
+			drag_origin_scroll = scroll.scroll_vertical
+		if dragging:
+			scroll.scroll_vertical = int(drag_origin_scroll - (event.position.y - touch_start.y))
+			var now := Time.get_ticks_usec() / 1e6
+			samples.append([now, event.position.y])
+			while samples.size() > 2 and now - samples[0][0] > 0.1:
+				samples.pop_front()
+			get_viewport().set_input_as_handled()
+
+# speed over the last 0.1 s of the drag (dp/s, + = finger moved up)
+func release_speed() -> float:
+	if samples.size() < 2:
+		return 0.0
+	var a: Array = samples[0]
+	var b: Array = samples[-1]
+	var dt: float = b[0] - a[0]
+	if Time.get_ticks_usec() / 1e6 - b[0] > 0.08 or dt <= 0.0:
+		return 0.0   # the finger rested before lifting
+	return (a[1] - b[1]) / dt
+
+# The row under the finger got a (mouse) press; a release far outside lets
+# it go without firing.
+func cancel_press() -> void:
+	# first move the pointer out, so the button no longer counts the press
+	# as inside, then let go
+	var away := InputEventMouseMotion.new()
+	away.position = Vector2(-10000, -10000)
+	away.global_position = away.position
+	away.button_mask = MOUSE_BUTTON_MASK_LEFT
+	get_viewport().push_input(away)
+	var up := InputEventMouseButton.new()
+	up.button_index = MOUSE_BUTTON_LEFT
+	up.pressed = false
+	up.position = Vector2(-10000, -10000)
+	up.global_position = up.position
+	get_viewport().push_input(up)
+
+func _process(delta: float) -> void:
+	if fling == 0.0:
+		return
+	fling_pos += fling * delta
+	var before := scroll.scroll_vertical
+	scroll.scroll_vertical = int(fling_pos)
+	fling *= exp(-FRICTION * delta)
+	if abs(fling) < 20.0 or (scroll.scroll_vertical == before and abs(fling * delta) >= 1.0):
+		fling = 0.0   # slow enough, or at an end
 
 func header_extra(c: Control) -> void:
 	header.add_child(c)
@@ -80,6 +171,7 @@ func depth() -> int:
 	return stack.size()
 
 func _show(scroll_to: int) -> void:
+	fling = 0.0
 	var page: Dictionary = stack.back()
 	title_label.text = page.get("title", "")
 	back_button.visible = stack.size() > 1 or allow_back_on_root

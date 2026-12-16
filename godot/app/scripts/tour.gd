@@ -19,6 +19,39 @@ func frames(game_view: GameView, n: int) -> void:
 	if game_view.screen.texture == null:
 		game_view.screen.texture = game_view.core.get_texture()
 
+# a touch swipe up on a long list, then a touch that stops the fling
+func swipe_test(ps: PageStack) -> void:
+	var r := ps.scroll.get_global_rect()
+	var x := r.position.x + r.size.x / 2.0
+	var y0 := r.position.y + r.size.y * 0.8
+	var t := InputEventScreenTouch.new()
+	t.index = 0; t.position = Vector2(x, y0); t.pressed = true
+	Input.parse_input_event(t)
+	for i in 8:
+		await root.get_tree().process_frame
+		var d := InputEventScreenDrag.new()
+		d.index = 0; d.position = Vector2(x, y0 - 40.0 * (i + 1))
+		Input.parse_input_event(d)
+	var u := InputEventScreenTouch.new()
+	u.index = 0; u.position = Vector2(x, y0 - 320.0); u.pressed = false
+	Input.parse_input_event(u)
+	await root.get_tree().process_frame
+	var after_drag := ps.scroll.scroll_vertical
+	for i in 20:
+		await root.get_tree().process_frame
+	var mid := ps.scroll.scroll_vertical
+	var t2 := InputEventScreenTouch.new()
+	t2.index = 0; t2.position = Vector2(x, y0); t2.pressed = true
+	Input.parse_input_event(t2)
+	await root.get_tree().process_frame
+	var stopped := ps.scroll.scroll_vertical
+	for i in 10:
+		await root.get_tree().process_frame
+	t2.pressed = false
+	Input.parse_input_event(t2)
+	print("swipe: after drag %d, fling %d, stop %d -> %d, fling left %.0f" % [after_drag, mid, stopped, ps.scroll.scroll_vertical, ps.fling])
+	ps.scroll.scroll_vertical = 0
+
 func run(r: Node, d: String) -> void:
 	root = r
 	dir = d
@@ -43,6 +76,7 @@ func run(r: Node, d: String) -> void:
 		await shot("02-game-page")
 		launcher.pages.push(launcher.machine_page(g))
 		await shot("03-machines")
+		await swipe_test(launcher.pages)
 		launcher.pages.back()
 		launcher.pages.push(launcher.extension_page(g))
 		await shot("04-extensions")
