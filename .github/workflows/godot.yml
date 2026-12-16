@@ -159,6 +159,16 @@ jobs:
         with:
           name: omnimsx-godot-${{ github.sha }}-${{ matrix.target }}
           path: godot/build/${{ matrix.target }}/
+      - name: Gradle downloads (cache)
+        if: matrix.target == 'android'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          # Maven Central answers bursts with 429; keep what was fetched
+          key: godot-gradle-${{ hashFiles('godot/android/plugin/*.gradle') }}-${{ env.GODOT_VERSION }}
+          restore-keys: godot-gradle-
       - name: Android plugin and build template
         if: matrix.target == 'android'
         run: JAVA_HOME=$JAVA_HOME_17_X64 godot/scripts/prepare-android-build.sh

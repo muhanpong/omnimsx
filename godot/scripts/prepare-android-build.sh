@@ -15,7 +15,7 @@ echo "sdk.dir=$ANDROID_HOME" > local.properties
 for i in 1 2 3 4 5; do
 	if gradle --no-daemon -q --max-workers=1 copyAar; then break; fi
 	[ "$i" = 5 ] && exit 1
-	sleep $((i * 15))
+	sleep $((i * 30))
 done
 ls -l "$here/app/addons/omnimsx_android/bin"
 
