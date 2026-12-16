@@ -41,6 +41,8 @@ var library: Array = []      # [{key, title, files:[path], kind}]
 var android: Object = null
 var syncing := false
 var sync_up_pending := false   # asked while another sync ran
+var game_running := false      # set by the game view
+var sync_down_pending := false
 
 func _ready() -> void:
 	data_dir = OS.get_user_data_dir()
@@ -88,7 +90,10 @@ func _on_folder_result(ok: bool) -> void:
 
 # folder -> mirror, in a worker thread (it reads the whole folder)
 func sync_down() -> void:
-	if android == null or syncing:
+	if android == null:
+		return
+	if syncing:
+		sync_down_pending = true   # e.g. a folder linked during an upload
 		return
 	syncing = true
 	storage_changed.emit()
@@ -119,6 +124,9 @@ func _sync_done(rescan: bool) -> void:
 	if sync_up_pending:
 		sync_up_pending = false
 		sync_up()
+	elif sync_down_pending and not game_running:
+		sync_down_pending = false
+		sync_down()
 
 # --- crash record -------------------------------------------------------------
 # The core writes its log to logs/core-last.txt while a game runs and adds
@@ -135,9 +143,15 @@ func last_crash() -> String:
 	if not crash_checked:
 		crash_checked = true
 		var t := FileAccess.get_file_as_string(crash_log_path())
-		if t != "" and not t.contains("*** clean stop"):
+		if t != "" and not t.contains("*** clean stop") and not ended_in_background(t):
 			crash_text = t
 	return crash_text
+
+# the last mark is "*** backgrounded": the system ended the app while it
+# was in the background (it does that), not a crash
+static func ended_in_background(t: String) -> bool:
+	var at := t.rfind("*** ")
+	return at >= 0 and t.substr(at).begins_with("*** backgrounded")
 
 func forget_crash() -> void:
 	crash_text = ""
@@ -157,7 +171,10 @@ func take_received() -> void:
 	var r := receive(paths)
 	for p in paths:
 		DirAccess.remove_absolute(p)
-	sync_up()
+	if game_running:
+		sync_up_pending = true   # openMSX may be writing; after the game
+	else:
+		sync_up()
 	files_received.emit(r)
 
 static func describe_received(r: Dictionary) -> String:

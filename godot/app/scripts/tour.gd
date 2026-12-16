@@ -89,7 +89,11 @@ func run(r: Node, d: String) -> void:
 
 	root.start_game(g, false)
 	var gv: GameView = root.game_view
-	await root.get_tree().process_frame
+	# the game view starts the core a few frames in (it shows "preparing" first)
+	for i in 10:
+		await root.get_tree().process_frame
+		if gv.running:
+			break
 	gv.set_process(false)
 	if not gv.running:
 		print("tour: core did not start")

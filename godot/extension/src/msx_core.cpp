@@ -119,11 +119,16 @@ void install_crash_handler() {
 // call goes on. Killing the frozen app leaves the record without
 // "*** clean stop", and the next start offers it.
 constexpr int HANG_SIGNAL = SIGURG; // default action: ignore; nobody else uses it
-constexpr int64_t HANG_SECONDS = 5;
-std::atomic<int64_t> g_busy_since{0}; // monotonic seconds, 0 = no call
+// Each call gets a generation number; the watchdog signals only the call it
+// timed (compare-and-swap), and the handler writes only while that call
+// still runs.
+std::atomic<uint64_t> g_busy_gen{0};      // current call, 0 = none
+std::atomic<uint64_t> g_busy_signalled{0}; // call that was signalled
+std::atomic<int64_t> g_busy_since{0};
+std::atomic<int64_t> g_busy_limit{5};
 std::atomic<const char*> g_busy_call{nullptr};
-std::atomic<bool> g_busy_reported{false};
-pthread_t g_busy_thread;
+std::atomic<pthread_t> g_busy_thread{};
+uint64_t g_next_gen = 0; // host thread only
 
 int64_t now_seconds() {
 	timespec ts{};
@@ -132,6 +137,8 @@ int64_t now_seconds() {
 }
 
 void hang_handler(int, siginfo_t*, void*) {
+	uint64_t gen = g_busy_gen.load();
+	if (gen == 0 || gen != g_busy_signalled.load()) return; // the call ended meanwhile
 	char line[160];
 	const char* call = g_busy_call.load();
 	snprintf(line, sizeof(line), "\n*** HANG in %s (no return for %lds)\n",
@@ -146,10 +153,16 @@ void hang_handler(int, siginfo_t*, void*) {
 void* watchdog(void*) {
 	for (;;) {
 		sleep(1);
+		uint64_t gen = g_busy_gen.load();
+		if (gen == 0 || g_crash_fd < 0) continue;
+		pthread_t thread = g_busy_thread.load();
 		int64_t since = g_busy_since.load();
-		if (since && !g_busy_reported.load() && now_seconds() - since >= HANG_SECONDS && g_crash_fd >= 0) {
-			g_busy_reported = true;
-			pthread_kill(g_busy_thread, HANG_SIGNAL);
+		if (now_seconds() - since < g_busy_limit.load()) continue;
+		uint64_t before = g_busy_signalled.load();
+		if (before == gen) continue; // reported already
+		// still the same call? then mark it signalled, exactly once
+		if (g_busy_gen.load() == gen && g_busy_signalled.compare_exchange_strong(before, gen)) {
+			pthread_kill(thread, HANG_SIGNAL);
 		}
 	}
 	return nullptr;
@@ -169,20 +182,23 @@ void install_hang_watch() {
 }
 
 struct Busy {
-	explicit Busy(const char* call) {
+	// limit: seconds before the call counts as hanging (a first start
+	// unpacks openMSX's share folder, which takes a while on a phone)
+	explicit Busy(const char* call, int64_t limit = 5) {
 		g_busy_thread = pthread_self();
 		g_busy_call = call;
-		g_busy_reported = false;
-		g_busy_since = now_seconds() | 1; // never 0 while busy (clock may start at 0)
+		g_busy_limit = limit;
+		g_busy_since = now_seconds();
+		g_busy_gen = ++g_next_gen;
 	}
-	~Busy() { g_busy_since = 0; }
+	~Busy() { g_busy_gen = 0; }
 	Busy(const Busy&) = delete;
 	Busy& operator=(const Busy&) = delete;
 };
 #else
 void install_crash_handler() {}
 void install_hang_watch() {}
-struct Busy { explicit Busy(const char*) {} };
+struct Busy { explicit Busy(const char*, int64_t = 5) {} };
 #endif
 
 MsxCore* g_core = nullptr;
@@ -232,7 +248,7 @@ void report_error(const String& message) {
 }
 
 void log_tramp(enum retro_log_level level, const char* fmt, ...) {
-	char buf[1024];
+	char buf[2048];
 	va_list ap;
 	va_start(ap, fmt);
 	vsnprintf(buf, sizeof(buf), fmt, ap);
@@ -322,7 +338,7 @@ bool MsxCore::start(const String& core_path, const String& content,
 	info.path = content.is_empty() ? nullptr : content_c.get_data();
 	bool started;
 	{
-		Busy busy("retro_load_game");
+		Busy busy("retro_load_game", 30);
 		started = api.load_game(content.is_empty() ? nullptr : &info);
 	}
 	if (!started) {
@@ -341,8 +357,19 @@ bool MsxCore::start(const String& core_path, const String& content,
 
 void MsxCore::set_crash_file(const String& path) { crash_file = path; }
 
+// A line in the crash record, such as "*** backgrounded": the app tells
+// a process the system ended while in the background from a crash.
+void MsxCore::note(const String& text) {
+	if (g_crash_fd >= 0) {
+		crash_write(text.utf8().get_data());
+		crash_write("\n");
+	}
+}
+
 void MsxCore::stop() {
 	if (loaded) { Busy busy("retro_unload_game"); api.unload_game(); api.deinit(); loaded = false; }
+	keyboard_cb = nullptr;
+	pad_state = 0;
 	if (handle) { dlclose(handle); handle = nullptr; }
 	if (g_core == this) g_core = nullptr;
 	if (g_crash_fd >= 0) {
@@ -404,6 +431,7 @@ void MsxCore::key_event(int k, bool pressed) {
 }
 
 void MsxCore::set_pad(int button, bool pressed) {
+	if (button < 0 || button > 15) return;
 	if (pressed) pad_state |= (1u << button); else pad_state &= ~(1u << button);
 }
 
@@ -511,4 +539,5 @@ void MsxCore::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_frame_size"), &MsxCore::get_frame_size);
 	ClassDB::bind_method(D_METHOD("get_log"), &MsxCore::get_log);
 	ClassDB::bind_method(D_METHOD("set_crash_file", "path"), &MsxCore::set_crash_file);
+	ClassDB::bind_method(D_METHOD("note", "text"), &MsxCore::note);
 }

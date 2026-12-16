@@ -19,6 +19,8 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * Engine.get_singleton("OmniMSX") in GDScript. The user's folder
@@ -36,6 +38,10 @@ public class OmniPlugin extends GodotPlugin {
     private static final int PICK_FOLDER = 0x4f4d;
     private static final int PICK_FILES = 0x4f4e;
     private final List<String> inbox = new ArrayList<>();
+    /** Copies received files off the UI thread (a big zip or a slow cloud
+      * provider would freeze the app), one batch after another. */
+    private final ExecutorService copier = Executors.newSingleThreadExecutor();
+    private long batch = 0;
 
     public OmniPlugin(Godot godot) {
         super(godot);
@@ -142,7 +148,7 @@ public class OmniPlugin extends GodotPlugin {
             } else if (data.getData() != null) {
                 uris.add(data.getData());
             }
-            if (copyIn(a, uris) > 0) emitOnGodotThread("files_received", inbox.size());
+            copyInLater(a, uris);
             return;
         }
         if (requestCode != PICK_FOLDER) return;
@@ -165,11 +171,16 @@ public class OmniPlugin extends GodotPlugin {
     public boolean syncDown(String local) {
         Activity a = getActivity();
         if (a == null || !OmniStorage.hasAccess(a)) return false;
-        OmniStorage.ensureFolders(a);
-        for (String rel : OmniStorage.DOWN) {
-            OmniStorage.syncDown(a, rel, new File(local, rel));
+        try {
+            OmniStorage.ensureFolders(a);
+            for (String rel : OmniStorage.DOWN) {
+                OmniStorage.syncDown(a, rel, new File(local, rel));
+            }
+            return true;
+        } catch (Exception e) {   // the grant taken away meanwhile, and such
+            Log.w(TAG, "syncDown", e);
+            return false;
         }
-        return true;
     }
 
     /** Writes what openMSX produced in the mirror back to the folder. */
@@ -177,10 +188,15 @@ public class OmniPlugin extends GodotPlugin {
     public boolean syncUp(String local) {
         Activity a = getActivity();
         if (a == null || !OmniStorage.hasAccess(a)) return false;
-        for (String rel : OmniStorage.UP) {
-            OmniStorage.syncUp(a, new File(local, rel), rel);
+        try {
+            for (String rel : OmniStorage.UP) {
+                OmniStorage.syncUp(a, new File(local, rel), rel);
+            }
+            return true;
+        } catch (Exception e) {   // the grant taken away meanwhile, and such
+            Log.w(TAG, "syncUp", e);
+            return false;
         }
-        return true;
     }
 
     /** Copies one file of the mirror ('local'/'rel') up at once (a file the
@@ -189,8 +205,13 @@ public class OmniPlugin extends GodotPlugin {
     public boolean syncUpFolder(String local, String rel) {
         Activity a = getActivity();
         if (a == null || !OmniStorage.hasAccess(a)) return false;
-        OmniStorage.syncUp(a, new File(local, rel), rel);
-        return true;
+        try {
+            OmniStorage.syncUp(a, new File(local, rel), rel);
+            return true;
+        } catch (Exception e) {   // the grant taken away meanwhile, and such
+            Log.w(TAG, "syncUpFolder", e);
+            return false;
+        }
     }
 
     /** A string extra of the intent that started the app, or "" (tests:
@@ -216,7 +237,7 @@ public class OmniPlugin extends GodotPlugin {
     @Override
     public void onMainResume() {
         Activity a = getActivity();
-        if (a != null && take(a, a.getIntent()) > 0) emitOnGodotThread("files_received", inbox.size());
+        if (a != null) take(a, a.getIntent());
     }
 
     /** The paths of files received since the last call (copies in the
@@ -230,8 +251,8 @@ public class OmniPlugin extends GodotPlugin {
         }
     }
 
-    private int take(Activity a, Intent intent) {
-        if (a == null || intent == null) return 0;
+    private void take(Activity a, Intent intent) {
+        if (a == null || intent == null) return;
         List<Uri> uris = new ArrayList<>();
         String action = intent.getAction();
         if (Intent.ACTION_VIEW.equals(action) && intent.getData() != null) {
@@ -243,20 +264,34 @@ public class OmniPlugin extends GodotPlugin {
             ArrayList<Uri> list = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
             if (list != null) uris.addAll(list);
         }
-        if (uris.isEmpty()) return 0;
+        if (uris.isEmpty()) return;
         intent.setAction(Intent.ACTION_MAIN);   // once only, also after rotation
-        return copyIn(a, uris);
+        copyInLater(a, uris);
+    }
+
+    private void copyInLater(Activity a, List<Uri> uris) {
+        final long id = ++batch;
+        copier.execute(() -> {
+            if (copyIn(a, uris, id) > 0) emitOnGodotThread("files_received", inbox.size());
+        });
     }
 
     /** Copies the files into the inbox folder; received() hands them out. */
-    private int copyIn(Activity a, List<Uri> uris) {
-        File dir = new File(a.getCacheDir(), "inbox");
-        dir.mkdirs();
+    private int copyIn(Activity a, List<Uri> uris, long id) {
+        File inboxDir = new File(a.getCacheDir(), "inbox");
+        // folders whose files were all taken already
+        File[] old = inboxDir.listFiles();
+        if (old != null) for (File d : old) if (d.isDirectory()) d.delete();   // only empty ones go
         int n = 0;
+        int k = 0;
         for (Uri u : uris) {
             String name = OmniStorage.nameOfUri(a.getContentResolver(), u);
             if (name == null || name.isEmpty()) name = "received";
-            name = name.replace('/', '_');
+            name = name.replace('/', '_').replace('\\', '_');
+            if (name.equals(".") || name.equals("..")) name = "received";
+            // each file its own folder: two files of the same name both arrive
+            File dir = new File(inboxDir, System.currentTimeMillis() + "-" + id + "-" + (k++));
+            dir.mkdirs();
             File f = new File(dir, name);
             try (InputStream in = a.getContentResolver().openInputStream(u);
                  OutputStream out = new FileOutputStream(f)) {

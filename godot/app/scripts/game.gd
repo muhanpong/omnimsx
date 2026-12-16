@@ -71,15 +71,39 @@ func _ready() -> void:
 	add_child(toast)
 
 	build_sheet()
-	start_core()
 	get_window().files_dropped.connect(on_drop)
+	# the first start unpacks openMSX's files (seconds on a phone): show
+	# that something is happening before the core holds the main thread
+	show_toast("준비 중…")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	if is_inside_tree():
+		start_core()
 
 func _exit_tree() -> void:
 	if get_window().files_dropped.is_connected(on_drop):
 		get_window().files_dropped.disconnect(on_drop)
 	if running:
+		# window closed or app quit with the game on: keep it like "나가기"
+		cmd("savestate " + Omni.autosave_name(game.key))
 		core.stop()
 		running = false
+	Omni.game_running = false
+
+func _notification(what: int) -> void:
+	if not running:
+		return
+	if what == NOTIFICATION_APPLICATION_PAUSED:
+		# Android may end a background app without a word: save the game
+		# now, write it back to the folder, and mark the record so a
+		# process ended out there is not shown as a crash
+		if not paused:
+			set_paused(true)
+		cmd("savestate " + Omni.autosave_name(game.key))
+		core.note("*** backgrounded")
+		Omni.sync_up()
+	elif what == NOTIFICATION_APPLICATION_RESUMED:
+		core.note("*** foreground")
 
 var started_at := 0
 
@@ -106,6 +130,7 @@ func start_core() -> void:
 		show_diagnostics("게임을 시작하지 못했습니다")
 		return
 	running = true
+	Omni.game_running = true
 	if DisplayServer.is_touchscreen_available() or OS.get_environment("OMNIMSX_TOUCH") != "":
 		touch = TouchPad.new(core)
 		add_child(touch)
@@ -148,6 +173,8 @@ func cmd(tcl: String) -> Dictionary:
 
 # --- frames and input ------------------------------------------------------
 
+var shader_size := Vector2.ZERO
+
 func _process(delta: float) -> void:
 	if not running or paused:
 		return
@@ -163,8 +190,12 @@ func _process(delta: float) -> void:
 		acc = 0.0
 	if screen.texture == null and core.get_texture():
 		screen.texture = core.get_texture()
-		var mat := screen.material as ShaderMaterial
-		mat.set_shader_parameter("src_size", Vector2(core.get_frame_size()))
+	if screen.texture != null:
+		# the picture size changes (resolution, PAL/NTSC, machine info)
+		var size := Vector2(core.get_frame_size())
+		if size != shader_size:
+			shader_size = size
+			(screen.material as ShaderMaterial).set_shader_parameter("src_size", size)
 	if screen.texture == null and frames_run >= 180 and not diag_shown:
 		show_diagnostics("3초가 지나도 화면이 오지 않습니다")
 	elif frames_run == 0 and not diag_shown and Time.get_ticks_msec() - started_at > 3000:
@@ -197,7 +228,10 @@ func show_diagnostics(title: String) -> void:
 		f.close()
 	var where := Omni.user_dir + "/logs/omnimsx-last.txt"
 	if Omni.android != null:
-		if Omni.android.hasFolder() and Omni.android.syncUpFolder(dir, "logs"):
+		if Omni.android.hasFolder():
+			# copied in a worker: the folder lock may be held by a sync
+			var android: Object = Omni.android
+			WorkerThreadPool.add_task(func(): android.syncUpFolder(dir, "logs"))
 			where = Omni.folder_label() + "/logs/omnimsx-last.txt"
 		else:
 			where = "앱 내부에만 (폴더가 연결되지 않아 Documents에 쓰지 못함)"
@@ -332,6 +366,7 @@ func exit_game() -> void:
 		cmd("savestate " + Omni.autosave_name(game.key))
 		core.stop()
 		running = false
+	Omni.game_running = false
 	exited.emit()
 
 func show_toast(text: String) -> void:

@@ -76,10 +76,22 @@ public final class OmniStorage {
     public static boolean hasAccess(Context c) {
         Uri t = tree(c);
         if (t == null) return false;
+        boolean granted = false;
         for (UriPermission p : c.getContentResolver().getPersistedUriPermissions()) {
-            if (p.getUri().equals(t) && p.isReadPermission() && p.isWritePermission()) return true;
+            if (p.getUri().equals(t) && p.isReadPermission() && p.isWritePermission()) granted = true;
         }
-        return false;
+        return granted && rootExists(c.getContentResolver(), t);
+    }
+
+    /** The grant outlives the folder: deleted or renamed, it is gone all the same. */
+    private static boolean rootExists(ContentResolver r, Uri t) {
+        try (Cursor cur = r.query(DocumentsContract.buildDocumentUriUsingTree(t, DocumentsContract.getTreeDocumentId(t)),
+                new String[] { Document.COLUMN_DOCUMENT_ID }, null, null, null)) {
+            return cur != null && cur.moveToFirst();
+        } catch (Exception e) {
+            Log.w(TAG, "folder check", e);
+            return false;
+        }
     }
 
     /** Keeps the grant for the folder the user picked. */
@@ -116,6 +128,12 @@ public final class OmniStorage {
     }
 
     private static List<Entry> children(ContentResolver r, Uri tree, String parentId) {
+        List<Entry> out = listing(r, tree, parentId);
+        return out != null ? out : new ArrayList<>();
+    }
+
+    /** The folder's entries, or null if it could not be read. */
+    private static List<Entry> listing(ContentResolver r, Uri tree, String parentId) {
         List<Entry> out = new ArrayList<>();
         Uri uri = DocumentsContract.buildChildDocumentsUriUsingTree(tree, parentId);
         String[] cols = { Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME,
@@ -132,12 +150,15 @@ public final class OmniStorage {
             }
         } catch (Exception ex) {
             Log.w(TAG, "listing " + parentId, ex);
+            return null;
         }
         return out;
     }
 
     private static Entry child(List<Entry> kids, String name) {
         for (Entry e : kids) if (e.name.equals(name)) return e;
+        // shared storage ignores case: "Game.ROM" there is "game.rom" here
+        for (Entry e : kids) if (e.name.equalsIgnoreCase(name)) return e;
         return null;
     }
 
@@ -214,7 +235,7 @@ public final class OmniStorage {
             try {
                 h.file = new RandomAccessFile(new File(c.getFilesDir(), ".omnimsx-folder.lock"), "rw");
                 h.lock = h.file.getChannel().lock();
-            } catch (IOException e) {
+            } catch (Exception e) {   // never leave JVM_LOCK held
                 Log.w(TAG, "folder lock", e);
             }
         }
@@ -370,15 +391,26 @@ public final class OmniStorage {
         for (Entry e : children(r, tree, id)) {
             File f = new File(local, e.name);
             if (e.isDir()) { syncDown(r, tree, e.id, f); continue; }
+            if (e.name.endsWith(".part")) continue;
             if (f.exists() && f.length() == e.size && f.lastModified() + 2000 >= e.mtime) continue;
+            // a newer copy here (a save not yet written back, say after a
+            // crash) is not replaced by the folder's older one; it goes up
+            // with the next sync instead
+            if (f.exists() && e.mtime > 0 && f.lastModified() > e.mtime + 2000) continue;
+            // into a side file first: a cut-off copy (app killed, read
+            // error) never takes the place of a good file
+            File part = new File(local, e.name + ".part");
             try (InputStream in = r.openInputStream(DocumentsContract.buildDocumentUriUsingTree(tree, e.id));
-                 OutputStream out = new FileOutputStream(f)) {
+                 OutputStream out = new FileOutputStream(part)) {
+                if (in == null) throw new IOException("no stream");
                 copy(in, out);
-            } catch (IOException ex) {
+            } catch (Exception ex) {
                 Log.w(TAG, "download " + e.name, ex);
+                part.delete();
                 continue;
             }
-            if (e.mtime > 0) f.setLastModified(e.mtime);
+            if (e.mtime > 0) part.setLastModified(e.mtime);
+            if (!part.renameTo(f)) { Log.w(TAG, "download " + e.name + ": rename failed"); part.delete(); }
         }
     }
 
@@ -393,8 +425,12 @@ public final class OmniStorage {
     private static void syncUp(ContentResolver r, Uri tree, File local, String id) {
         File[] files = local.listFiles();
         if (files == null) return;
-        List<Entry> kids = children(r, tree, id);
+        // unreadable folder: creating every file anew would only make
+        // "name (1)" copies next to the ones that are there
+        List<Entry> kids = listing(r, tree, id);
+        if (kids == null) return;
         for (File f : files) {
+            if (f.getName().endsWith(".part")) continue;
             Entry e = child(kids, f.getName());
             if (f.isDirectory()) {
                 String sub = e != null && e.isDir() ? e.id : null;

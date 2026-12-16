@@ -33,7 +33,8 @@ public:
 	void key_event(int godot_keycode, bool pressed);
 	void set_pad(int button, bool pressed);  // RETRO_DEVICE_ID_JOYPAD_*
 	PackedStringArray get_log() const;
-	void set_crash_file(const String& path);  // log + crash record, before start()       // the core's last log lines
+	void set_crash_file(const String& path);
+	void note(const String& text);  // log + crash record, before start()       // the core's last log lines
 	PackedByteArray save_state();
 	bool load_state(const PackedByteArray& data);
 	void reset();
