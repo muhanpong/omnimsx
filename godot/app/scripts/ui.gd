@@ -207,6 +207,21 @@ static func tile(icon_name: String, text: String, main: bool, cb: Callable) -> B
 	b.pressed.connect(cb)
 	return b
 
+# Where something cannot work as chosen: the reason in its place and chips
+# that fix it (no hidden option, no dead end).
+static func reason(text: String, fixes: Array) -> Control:
+	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", box(ACCENT_TINT, 12, LINE_STRONG, 12))
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 6)
+	panel.add_child(v)
+	v.add_child(label(text, 15, FG))
+	var list := []
+	for f in fixes:
+		list.append(chip(f[0], false, f[1]))
+	v.add_child(chips(list))
+	return panel
+
 static func section(text: String) -> Label:
 	var l := label(text, 13, MUTE)
 	l.add_theme_constant_override("line_spacing", 0)

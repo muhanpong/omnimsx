@@ -2,8 +2,14 @@ class_name PageStack
 extends VBoxContainer
 # Page stack with back navigation (project rule): drilling in pushes a page,
 # back pops it and restores its scroll position. A page is
-#   {"title": String, "build": Callable(body: VBoxContainer), "related": [[text, Callable], ...]}
-# Related menus sit in one row at the bottom of the page (no dropdowns).
+#   {"title": String, "build": Callable(body: VBoxContainer),
+#    "related": [[text, Callable] or [text, Callable, now] or null, ...]}
+# Related menus sit in one row at the bottom of the page (no dropdowns);
+# "now" is the target's current value, shown on the chip so the user sees
+# it without going there; null entries (condition not met) are left out.
+# A result line under the header says what just happened and offers the
+# next step ("켰습니다 · 리셋해야 알아봅니다 [지금 리셋] [VDP 출력 ›]"); it
+# stays until the next page change or result.
 
 signal emptied   # back on the first page
 
@@ -14,6 +20,7 @@ var title_label: Label
 var scroll: ScrollContainer
 var body: VBoxContainer
 var related_row: HFlowContainer
+var result_row: HFlowContainer
 var allow_back_on_root := false
 
 func _init() -> void:
@@ -37,6 +44,12 @@ func _init() -> void:
 	title_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	header.add_child(title_label)
 	add_child(header)
+
+	result_row = HFlowContainer.new()
+	result_row.add_theme_constant_override("h_separation", 8)
+	result_row.add_theme_constant_override("v_separation", 8)
+	result_row.visible = false
+	add_child(result_row)
 
 	scroll = ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -73,7 +86,7 @@ var fling := 0.0               # dp/s, + = content moves up
 var fling_pos := 0.0
 
 func _input(event: InputEvent) -> void:
-	if not is_visible_in_tree():
+	if not is_visible_in_tree() or Hold.active:
 		return
 	if event is InputEventScreenTouch:
 		if event.pressed:
@@ -143,6 +156,22 @@ func _process(delta: float) -> void:
 	if abs(fling) < 20.0 or (scroll.scroll_vertical == before and abs(fling * delta) >= 1.0):
 		fling = 0.0   # slow enough, or at an end
 
+# what just happened, and the next steps as chips
+func result(text: String, actions: Array = []) -> void:
+	for c in result_row.get_children():
+		c.queue_free()
+	result_row.visible = text != ""
+	if text == "":
+		return
+	var l := UI.label(text, 14, UI.FG2)
+	l.autowrap_mode = TextServer.AUTOWRAP_OFF
+	l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	result_row.add_child(l)
+	for a in actions:
+		if a == null:
+			continue
+		result_row.add_child(UI.chip(a[0], false, a[1]))
+
 func header_extra(c: Control) -> void:
 	header.add_child(c)
 
@@ -154,6 +183,7 @@ func push(page: Dictionary) -> void:
 	if not stack.is_empty():
 		stack.back()["scroll"] = scroll.scroll_vertical
 	stack.append(page.duplicate())
+	result("")
 	_show(0)
 
 func back() -> void:
@@ -161,6 +191,7 @@ func back() -> void:
 		emptied.emit()
 		return
 	stack.pop_back()
+	result("")
 	_show(stack.back().get("scroll", 0))
 
 func refresh() -> void:
@@ -180,7 +211,10 @@ func _show(scroll_to: int) -> void:
 	for c in related_row.get_children():
 		c.queue_free()
 	page.build.call(body)
-	var related: Array = page.get("related", [])
+	var rel = page.get("related", [])
+	if rel is Callable:   # worked out at each show, so values stay current
+		rel = rel.call()
+	var related: Array = rel.filter(func(r): return r != null)
 	related_row.visible = not related.is_empty()
 	if not related.is_empty():
 		var cap := UI.caption("관련")
@@ -188,7 +222,10 @@ func _show(scroll_to: int) -> void:
 		cap.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		related_row.add_child(cap)
 		for r in related:
-			var b := UI.chip(r[0], false, r[1])
+			var text: String = r[0]
+			if r.size() > 2 and str(r[2]) != "":
+				text += " · " + str(r[2])
+			var b := UI.chip(text, false, r[1])
 			related_row.add_child(b)
 	await get_tree().process_frame
 	scroll.scroll_vertical = scroll_to

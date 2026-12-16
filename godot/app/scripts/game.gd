@@ -60,6 +60,20 @@ func _ready() -> void:
 	menu_button.offset_left = -64; menu_button.offset_top = -64
 	menu_button.offset_right = -16; menu_button.offset_bottom = -16
 	menu_button.pressed.connect(func(): set_paused(true))
+	# hold the menu button: the common moves without opening the menu
+	Hold.attach(menu_button, func(): return [
+		["빠른 저장", func():
+			var r := cmd("savestate " + quick_name())
+			show_toast("저장했습니다" if r.ok else "저장 실패")],
+		["빠른 불러오기", func():
+			if not FileAccess.file_exists(Omni.user_dir + "/savestates/" + quick_name() + ".oms"):
+				show_toast("저장된 상태가 없습니다")
+				return
+			cmd("savestate " + game.key + "_undo")
+			var r := cmd("loadstate " + quick_name())
+			show_toast("불러왔습니다 (메뉴에서 되돌리기)" if r.ok else "불러오지 못했습니다")],
+		["리셋", do_reset],
+		["나가기", exit_game]])
 	add_child(menu_button)
 
 	toast = UI.label("", 15, UI.FG)
@@ -337,7 +351,18 @@ func build_sheet() -> void:
 
 func root_page() -> Dictionary:
 	return {"title": game.title, "build": build_root,
-		"related": [["미디어", func(): pages.push(media_page())], ["화면", func(): pages.push(screen_page())], ["기계", func(): pages.push(machine_page())]]}
+		"related": func():
+			var exts := running_extensions().filter(func(id): return id != Omni.EXPANDER)
+			var disk := cmd("diska")
+			return [["미디어", func(): pages.push(media_page()), ("디스크 " + current_of(disk.result)) if disk.ok else ""],
+				["화면", func(): pages.push(screen_page()), screen_mode_name()],
+				["기계", func(): pages.push(machine_page()), ("확장 %d개" % exts.size()) if not exts.is_empty() else ""]]}
+
+static func screen_mode_name() -> String:
+	for m in SCREEN_MODES:
+		if m[0] == Omni.settings.get("screen", "sharp"):
+			return m[1]
+	return ""
 
 func build_root(body: VBoxContainer) -> void:
 	# wraps on narrow (portrait) screens
@@ -347,9 +372,8 @@ func build_root(body: VBoxContainer) -> void:
 	row.add_child(UI.tile("play", "계속하기", true, func(): set_paused(false)))
 	row.add_child(UI.tile("save", "상태 저장", false, do_save))
 	row.add_child(UI.tile("load", "불러오기", false, do_load))
-	row.add_child(UI.tile("reset", "리셋", false, func():
-		cmd("reset")
-		set_paused(false)))
+	# a dot while something waits for a reset (an extension plugged in)
+	row.add_child(UI.tile("reset", "리셋 •" if reset_pending else "리셋", false, do_reset))
 	var sources := video_sources()
 	if sources.size() > 1:
 		# GFX9000 / Video9000 plugged in: one tap goes to the next output
@@ -374,16 +398,32 @@ func set_paused(p: bool) -> void:
 func quick_name() -> String:
 	return game.key + "_quick"
 
+var reset_pending := false
+
+func do_reset() -> void:
+	cmd("reset")
+	reset_pending = false
+	set_paused(false)
+
 func do_save() -> void:
 	var r := cmd("savestate " + quick_name())
-	status_label.text = "저장했습니다" if r.ok else "저장 실패"
+	pages.result("저장했습니다" if r.ok else "저장 실패", [["불러오기", do_load]] if r.ok else [])
 
+# Loading replaces the running machine: what was on screen goes to
+# <game>_undo first, and the result line offers to go back to it.
 func do_load() -> void:
+	if not FileAccess.file_exists(Omni.user_dir + "/savestates/" + quick_name() + ".oms"):
+		pages.result("저장된 상태가 없습니다", [["지금 저장", do_save]])
+		return
+	cmd("savestate " + game.key + "_undo")
 	var r := cmd("loadstate " + quick_name())
 	if r.ok:
-		set_paused(false)
+		reset_pending = false
+		pages.result("불러왔습니다", [["되돌리기", func():
+			var u := cmd("loadstate " + game.key + "_undo")
+			pages.result("불러오기 전으로 되돌렸습니다" if u.ok else u.result)], ["계속하기", func(): set_paused(false)]])
 	else:
-		status_label.text = "저장된 상태가 없습니다"
+		pages.result("불러오지 못했습니다: " + str(r.result))
 
 func exit_game() -> void:
 	if running:
@@ -439,7 +479,9 @@ func build_media(body: VBoxContainer) -> void:
 			cmd("diska eject")
 			pages.refresh()))
 	else:
-		body.add_child(UI.caption("이 기종엔 디스크 드라이브가 없습니다. 기종을 바꾸거나 디스크 드라이브 확장을 켜세요."))
+		body.add_child(UI.reason("이 기종엔 디스크 드라이브가 없습니다.", [
+			["디스크 드라이브 확장 켜기", func(): pages.push(add_extension_page("fdd"))],
+			["디스크 있는 기종으로 다시 켜기", func(): pages.push(game_machine_page("fdc"))]]))
 	var cart := cmd("carta")
 	if cart.ok:
 		body.add_child(UI.section("카트리지 A"))
@@ -468,7 +510,9 @@ func on_drop(paths: PackedStringArray) -> void:
 # --- screen ----------------------------------------------------------------
 
 func screen_page() -> Dictionary:
-	return {"title": "화면", "build": build_screen, "related": []}
+	return {"title": "화면", "build": build_screen, "related": func():
+		return [["기계", func(): pages.push(machine_page())],
+			["GFX9000 켜기", func(): set_extension("gfx9000", true)] if video_sources().size() <= 1 and not Omni.extension_by_id("gfx9000").is_empty() else null]}
 
 # --- VDP output (V99x8 / V9990) --------------------------------------------
 # With a GFX9000 or Video9000 the machine has two video chips; openMSX's
@@ -542,8 +586,9 @@ func set_extension(id: String, on: bool) -> void:
 		var text: String = r.result
 		if text.contains("free cartridge slots"):
 			text = "카트리지 슬롯이 모자랍니다. 다른 확장을 끄거나, 런처의 확장 설정에서 고르면 슬롯 확장기가 함께 들어갑니다."
-		status_label.text = text
+		var fixes := [["확장 빼기", func(): pages.reset(root_page()); pages.push(machine_page())]] if text.contains("슬롯") else []
 		pages.refresh()
+		pages.result(text, fixes)
 		return
 	var rec := Omni.game_record(game.key)
 	var exts: Array = rec.get("exts", [])
@@ -556,16 +601,27 @@ func set_extension(id: String, on: bool) -> void:
 		exts.erase(id)
 	rec["exts"] = exts
 	Omni.save_game_record(game.key, rec)
-	status_label.text = ("켰습니다: " if on else "뺐습니다: ") + Omni.extension_name(id)
 	if on:
 		pages.back()
 	else:
 		pages.refresh()
+	# what the change brings with it (Tauri-era map: "생김", "위험")
+	var e := Omni.extension_by_id(id)
+	var next := []
+	if on:
+		reset_pending = true
+		next.append(["지금 리셋", do_reset])
+		if e.get("cat", "") == "gfx" or id in ["gfx9000", "video9000"]:
+			next.append(["VDP 출력", func(): pages.push(screen_page())])
+		if e.get("cat", "") == "fdd":
+			next.append(["디스크", func(): pages.push(media_page())])
+	pages.result(("켰습니다: " if on else "뺐습니다: ") + Omni.extension_name(id) + (" · 리셋해야 알아보는 게임이 많습니다" if on else ""), next)
 
-func add_extension_page() -> Dictionary:
-	return {"title": "확장 켜기", "build": build_add_extension, "related": []}
+func add_extension_page(cat := "") -> Dictionary:
+	return {"title": "확장 켜기" if cat == "" else Omni.EXT_GROUPS.get(cat, "확장 켜기") + " 켜기",
+		"build": func(body): build_add_extension(body, cat), "related": []}
 
-func build_add_extension(body: VBoxContainer) -> void:
+func build_add_extension(body: VBoxContainer, cat := "") -> void:
 	var running_exts := running_extensions()
 	body.add_child(UI.caption("누르면 바로 끼웁니다. 다음 시작 때도 켜져 있습니다. 게임에 따라 리셋해야 알아보기도 합니다."))
 	var frequent := Omni.frequent_extensions().filter(func(id): return not id in running_exts)
@@ -579,18 +635,22 @@ func build_add_extension(body: VBoxContainer) -> void:
 	for e in Omni.extensions:
 		if e.id in running_exts or e.id == Omni.EXPANDER or not Omni.extension_ready(e):
 			continue
+		if cat != "" and e.get("cat", "") != cat:
+			continue
 		body.add_child(UI.row(e.get("name", e.code), "%s · %s%s" % [e.mf, e.type, " · 카트리지 슬롯" if int(e.get("slot", 0)) == 1 else ""], "", func(): set_extension(e.id, true)))
 
 # changing the machine means a new start (a saved state is for one machine)
-func game_machine_page() -> Dictionary:
-	return {"title": "기종 바꾸기", "build": build_game_machine, "related": []}
+func game_machine_page(need := "") -> Dictionary:
+	return {"title": "디스크 있는 기종" if need == "fdc" else "기종 바꾸기", "build": func(body): build_game_machine(body, need), "related": []}
 
-func build_game_machine(body: VBoxContainer) -> void:
+func build_game_machine(body: VBoxContainer, need := "") -> void:
 	var rec := Omni.game_record(game.key)
 	var current: String = rec.get("machine", Omni.DEFAULT_MACHINE)
 	body.add_child(UI.caption("고르면 게임을 그 기종으로 처음부터 다시 켭니다 (지금 상태는 이어 하기로 저장)."))
 	for m in Omni.machines:
 		if not Omni.machine_ready(m):
+			continue
+		if need == "fdc" and not "fdc" in m.get("has", []):
 			continue
 		var sub: String = ("%s · %s" % [m.type, m.year]) if m.has("year") else str(m.type)
 		body.add_child(UI.row(Omni.machine_name(m.id), sub, "지금" if m.id == current else "", func():
@@ -621,7 +681,9 @@ func build_audio(body: VBoxContainer) -> void:
 			pages.refresh()))
 
 func machine_page() -> Dictionary:
-	return {"title": "기계", "build": build_machine, "related": [["미디어", func(): pages.push(media_page())]]}
+	return {"title": "기계", "build": build_machine, "related": func():
+		return [["미디어", func(): pages.push(media_page())],
+			["화면", func(): pages.push(screen_page()), "VDP " + source_label(current_source(), true)] if video_sources().size() > 1 else null]}
 
 # extensions running now (ids; the game's own media are left out)
 func running_extensions() -> Array:
