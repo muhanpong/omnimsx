@@ -159,6 +159,10 @@ func start_core() -> void:
 		show_toast("기종을 켜지 못해 C-BIOS로 시작했습니다 (기계 > 진단 기록)")
 	elif not missing.is_empty():
 		show_toast("확장 %d개를 켜지 못했습니다: %s" % [missing.size(), ", ".join(missing.map(func(id): return Omni.extension_name(id)))])
+	# the VDP output last chosen for this game, if the chips are there
+	var source: String = rec.get("videosource", "")
+	if source != "" and source in video_sources():
+		cmd("set videosource " + source)
 	if game.get("resume", false):
 		var r: Dictionary = core.command("loadstate " + Omni.autosave_name(game.key))
 		show_toast("이어서 합니다" if r.ok else "이어 하기 파일을 읽지 못했습니다")
@@ -346,6 +350,13 @@ func build_root(body: VBoxContainer) -> void:
 	row.add_child(UI.tile("reset", "리셋", false, func():
 		cmd("reset")
 		set_paused(false)))
+	var sources := video_sources()
+	if sources.size() > 1:
+		# GFX9000 / Video9000 plugged in: one tap goes to the next output
+		row.add_child(UI.tile("monitor", "VDP: " + source_label(current_source(), true), false, func():
+			var i := sources.find(current_source())
+			set_source(sources[(i + 1) % sources.size()])
+			set_paused(false)))
 	row.add_child(UI.tile("exit", "나가기", false, exit_game))
 	body.add_child(row)
 
@@ -459,7 +470,52 @@ func on_drop(paths: PackedStringArray) -> void:
 func screen_page() -> Dictionary:
 	return {"title": "화면", "build": build_screen, "related": []}
 
+# --- VDP output (V99x8 / V9990) --------------------------------------------
+# With a GFX9000 or Video9000 the machine has two video chips; openMSX's
+# "videosource" picks which one is on screen (Video9000: as its software
+# sets it, V99x8, V9990 or both superimposed).
+
+func video_sources() -> PackedStringArray:
+	var r := cmd("openmsx_info setting videosource")
+	if not r.ok:
+		return PackedStringArray()
+	# "enumeration <default> {MSX GFX9000}"
+	var at: int = r.result.find("{")
+	if at < 0:
+		return PackedStringArray()
+	return r.result.substr(at + 1).trim_suffix("}").split(" ", false)
+
+func current_source() -> String:
+	var r := cmd("set videosource")
+	return r.result if r.ok else ""
+
+static func source_label(source: String, short := false) -> String:
+	match source:
+		"MSX": return "V99x8" if short else "MSX VDP (V99x8)"
+		"GFX9000": return "V9990" if short else "GFX9000 (V9990)"
+		"Video9000": return "자동" if short else "Video9000 (게임이 고름, 겹쳐 보기)"
+	return source
+
+func set_source(source: String) -> void:
+	var r := cmd("set videosource " + source)
+	if r.ok:
+		var rec := Omni.game_record(game.key)
+		rec["videosource"] = source
+		Omni.save_game_record(game.key, rec)
+		show_toast("화면: " + source_label(source))
+
 func build_screen(body: VBoxContainer) -> void:
+	var sources := video_sources()
+	if sources.size() > 1:
+		body.add_child(UI.section("VDP 출력"))
+		var now := current_source()
+		var list := []
+		for src in sources:
+			list.append(UI.chip(source_label(src), src == now, func():
+				set_source(src)
+				pages.refresh()))
+		body.add_child(UI.chips(list))
+		body.add_child(UI.caption("두 비디오 칩 중 화면에 낼 것을 고릅니다. 이 게임에 기억해 두고 다음에도 씁니다."))
 	body.add_child(UI.section("화면 효과"))
 	var list := []
 	for m in SCREEN_MODES:

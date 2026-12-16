@@ -137,6 +137,7 @@ jobs:
           grep -q "autosave exists: true" run.log
           grep -q "live ext on: true" run.log
           grep -q "second start: true" run.log
+          grep -q "vdp switch: .*now GFX9000" run.log
           grep -q "second start extensions: slotexpander" run.log
           test -s shots/06-game.png && test -s shots/07-menu.png
       - uses: actions/upload-artifact@v4
