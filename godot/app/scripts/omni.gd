@@ -60,8 +60,8 @@ func _ready() -> void:
 	scan_library()
 	if Engine.has_singleton("OmniMSX"):
 		android = Engine.get_singleton("OmniMSX")
-		android.folder_result.connect(_on_folder_result)
-		android.files_received.connect(func(_n): take_received())
+		android.folder_result.connect(_on_folder_result, CONNECT_DEFERRED)
+		android.files_received.connect(func(_n): take_received(), CONNECT_DEFERRED)
 		if android.hasFolder():
 			sync_down()
 		take_received.call_deferred()

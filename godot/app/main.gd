@@ -61,6 +61,11 @@ func on_drop(paths: PackedStringArray) -> void:
 	launcher.show_notice(Omni.describe_received(Omni.receive(paths)))
 
 func start_game(g: Dictionary, resume: bool) -> void:
+	if Omni.syncing:
+		# Android: files are still being copied between the folder and the
+		# app's copy; a game started now could read half a file
+		launcher.show_notice("폴더를 읽는 중입니다. 잠시 뒤에 다시 눌러 주세요.")
+		return
 	var gg := g.duplicate()
 	gg["resume"] = resume
 	launcher.visible = false

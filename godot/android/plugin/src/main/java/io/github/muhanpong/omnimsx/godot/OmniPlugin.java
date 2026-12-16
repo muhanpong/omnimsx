@@ -54,6 +54,12 @@ public class OmniPlugin extends GodotPlugin {
         return signals;
     }
 
+    /** Signals reach GDScript on Godot's thread (the activity callbacks run
+      * on the UI thread, where the scene tree must not be touched). */
+    private void emitOnGodotThread(String name, Object value) {
+        runOnRenderThread(() -> emitSignal(name, value));
+    }
+
     // ---- the user folder -------------------------------------------------
 
     @UsedByGodot
@@ -83,7 +89,7 @@ public class OmniPlugin extends GodotPlugin {
                 a.startActivityForResult(i, PICK_FOLDER);
             } catch (Exception e) {
                 Log.w(TAG, "folder picker", e);
-                emitSignal("folder_result", false);
+                emitOnGodotThread("folder_result", false);
             }
         });
     }
@@ -136,7 +142,7 @@ public class OmniPlugin extends GodotPlugin {
             } else if (data.getData() != null) {
                 uris.add(data.getData());
             }
-            if (copyIn(a, uris) > 0) emitSignal("files_received", inbox.size());
+            if (copyIn(a, uris) > 0) emitOnGodotThread("files_received", inbox.size());
             return;
         }
         if (requestCode != PICK_FOLDER) return;
@@ -150,7 +156,7 @@ public class OmniPlugin extends GodotPlugin {
                 Log.w(TAG, "folder grant", e);
             }
         }
-        emitSignal("folder_result", ok);
+        emitOnGodotThread("folder_result", ok);
     }
 
     /** Copies the folder's new or changed files into the mirror 'local'
@@ -210,7 +216,7 @@ public class OmniPlugin extends GodotPlugin {
     @Override
     public void onMainResume() {
         Activity a = getActivity();
-        if (a != null && take(a, a.getIntent()) > 0) emitSignal("files_received", inbox.size());
+        if (a != null && take(a, a.getIntent()) > 0) emitOnGodotThread("files_received", inbox.size());
     }
 
     /** The paths of files received since the last call (copies in the
