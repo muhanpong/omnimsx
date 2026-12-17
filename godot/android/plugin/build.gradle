@@ -1,0 +1,30 @@
+// OmniMSX Android plugin for Godot (plugin v2): the user folder
+// Documents/OmniMSX by the Storage Access Framework, synced to the app's
+// private mirror that openMSX uses, and files received by "open with"/share.
+plugins {
+    id 'com.android.library' version '8.6.1'
+}
+
+android {
+    namespace 'io.github.muhanpong.omnimsx.godot.plugin'
+    compileSdk 35
+    defaultConfig {
+        minSdk 24
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    compileOnly 'org.godotengine:godot:4.5.0.stable'
+}
+
+// Copies the AAR into the Godot project's addon, where the export plugin
+// names it.
+tasks.register('copyAar', Copy) {
+    dependsOn 'assembleRelease'
+    from layout.buildDirectory.file('outputs/aar/omnimsx-android-release.aar')
+    into "$rootDir/../../app/addons/omnimsx_android/bin"
+}

@@ -1,0 +1,247 @@
+name: Godot app
+
+# The Godot version of OmniMSX (godot/): the openMSX libretro core from the
+# fork's topic/libretro branch, the MsxCore GDExtension, a Linux smoke run
+# with screenshots, and packages: Linux and Windows (zip, cross-built on
+# Linux) and an Android APK.
+
+on:
+  push:
+    branches: [main]
+    paths: ['godot/**', '.github/workflows/godot.yml']
+  pull_request:
+    paths: ['godot/**', '.github/workflows/godot.yml']
+  workflow_dispatch:
+    inputs:
+      openmsx_ref:
+        description: openMSX fork branch or commit
+        default: topic/libretro
+
+env:
+  OPENMSX_REPO: muhanpong/openMSX-maxiwamoto
+  OPENMSX_REF: ${{ inputs.openmsx_ref || 'topic/libretro' }}
+  GODOT_VERSION: 4.5-stable
+  NDK_VERSION: 27.2.12479018
+
+jobs:
+  core:
+    name: libretro core (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [linux, windows, android]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.OPENMSX_REPO }}
+          ref: ${{ env.OPENMSX_REF }}
+          path: openmsx
+      - name: Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends make python3 tcl libgl-dev libegl-dev libglu1-mesa-dev
+      - name: MinGW-w64
+        if: matrix.target == 'windows'
+        run: |
+          sudo apt-get install -y --no-install-recommends mingw-w64
+          sudo update-alternatives --set x86_64-w64-mingw32-gcc /usr/bin/x86_64-w64-mingw32-gcc-posix
+          sudo update-alternatives --set x86_64-w64-mingw32-g++ /usr/bin/x86_64-w64-mingw32-g++-posix
+      - name: NDK
+        if: matrix.target == 'android'
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" > /dev/null
+          echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+      - name: Static libraries (cache)
+        uses: actions/cache@v4
+        with:
+          path: |
+            openmsx/derived/3rdparty
+            openmsx/derived/*-opt-3rd/3rdparty
+          key: godot-3rdparty-${{ matrix.target }}-${{ hashFiles('openmsx/build/3rdparty.mk', 'openmsx/build/packages.py', 'openmsx/build/libraries.py', 'openmsx/build/platform-android.mk') }}
+      - name: Build
+        run: godot/scripts/build-core.sh ${{ matrix.target }} openmsx
+      - uses: actions/upload-artifact@v4
+        with:
+          name: core-${{ matrix.target }}
+          path: godot/app/bin/${{ matrix.target }}/
+
+  app:
+    name: Godot app (${{ matrix.target }})
+    needs: core
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [linux, windows, android]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: core-${{ matrix.target }}
+          path: godot/app/bin/${{ matrix.target }}/
+      - name: Tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb libgl1 libegl1 libopengl0 fonts-noto-cjk
+          pip install scons
+      - name: MinGW-w64
+        if: matrix.target == 'windows'
+        run: |
+          sudo apt-get install -y --no-install-recommends mingw-w64
+          sudo update-alternatives --set x86_64-w64-mingw32-gcc /usr/bin/x86_64-w64-mingw32-gcc-posix
+          sudo update-alternatives --set x86_64-w64-mingw32-g++ /usr/bin/x86_64-w64-mingw32-g++-posix
+      - name: NDK
+        if: matrix.target == 'android'
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" "build-tools;35.0.0" "platforms;android-35" > /dev/null
+      - name: Godot (cache)
+        id: godot-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/godot
+            ~/.local/share/godot/export_templates
+          key: godot-${{ env.GODOT_VERSION }}-${{ matrix.target }}-2
+      - name: Godot
+        if: steps.godot-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/godot && cd ~/godot
+          base=https://github.com/godotengine/godot/releases/download/$GODOT_VERSION
+          curl -sfL -o g.zip "$base/Godot_v${GODOT_VERSION}_linux.x86_64.zip" && unzip -q g.zip && rm g.zip
+          mv Godot_v*_linux.x86_64 godot
+          t=~/.local/share/godot/export_templates/${GODOT_VERSION/-/.}
+          mkdir -p "$t"
+          case "${{ matrix.target }}" in
+            android) want="templates/android_release.apk templates/android_source.zip" ;;
+            windows) want=templates/windows_release_x86_64.exe ;;
+            linux) want=templates/linux_release.x86_64 ;;
+          esac
+          curl -sfL -o t.tpz "$base/Godot_v${GODOT_VERSION}_export_templates.tpz"
+          unzip -q -j t.tpz $want templates/version.txt -d "$t" && rm t.tpz
+      - name: Extension
+        run: |
+          godot/scripts/build-extension.sh ${{ matrix.target }} template_release
+          # the smoke run is in the editor, which loads the debug build
+          if [ "${{ matrix.target }}" = linux ]; then godot/scripts/build-extension.sh linux template_debug; fi
+      - name: Import
+        run: timeout 300 ~/godot/godot --headless --path godot/app --import || true
+      - name: Smoke run (boot, type, menu, save state)
+        if: matrix.target == 'linux'
+        run: |
+          mkdir -p shots home
+          export OMNIMSX_CORE=$PWD/godot/app/bin/linux/openmsx_libretro.so OMNIMSX_HOME=$PWD/home OMNIMSX_SHOT=$PWD/shots OMNIMSX_TYPE="ci ok"
+          timeout 300 xvfb-run -s '-screen 0 1280x800x24' ~/godot/godot --path godot/app --rendering-driver opengl3 --audio-driver Dummy | tee run.log
+          grep -q "cmd machine_info config_name -> ok=true" run.log
+          grep -q "load ok: true" run.log
+          grep -q "autosave exists: true" run.log
+          grep -q "live ext on: true" run.log
+          grep -q "second start: true" run.log
+          grep -q "vdp switch: .*now GFX9000" run.log
+          grep -q "second start extensions: slotexpander" run.log
+          test -s shots/06-game.png && test -s shots/07-menu.png
+      - uses: actions/upload-artifact@v4
+        if: matrix.target == 'linux'
+        with:
+          name: godot-linux-smoke
+          path: |
+            shots/
+            run.log
+      - name: Desktop package
+        if: matrix.target != 'android'
+        run: |
+          preset=${{ matrix.target == 'linux' && 'Linux' || 'Windows' }}
+          dir=godot/build/${{ matrix.target }}
+          mkdir -p "$dir"
+          out=${{ matrix.target == 'linux' && 'omnimsx.x86_64' || 'OmniMSX.exe' }}
+          ~/godot/godot --headless --path godot/app --export-release "$preset" "../build/${{ matrix.target }}/$out"
+          ls -l "$dir"
+          test -s "$dir/$out"
+          ls "$dir" | grep -q openmsx_libretro
+      - uses: actions/upload-artifact@v4
+        if: matrix.target != 'android'
+        with:
+          name: omnimsx-godot-${{ github.sha }}-${{ matrix.target }}
+          path: godot/build/${{ matrix.target }}/
+      - name: Gradle downloads (cache)
+        if: matrix.target == 'android'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          # Maven Central answers bursts with 429; keep what was fetched
+          key: godot-gradle-${{ hashFiles('godot/android/plugin/*.gradle') }}-${{ env.GODOT_VERSION }}
+          restore-keys: godot-gradle-
+      - name: Android plugin and build template
+        if: matrix.target == 'android'
+        run: JAVA_HOME=$JAVA_HOME_17_X64 godot/scripts/prepare-android-build.sh
+      - name: APK
+        if: matrix.target == 'android'
+        env:
+          DEBUG_KEYSTORE_B64: ${{ secrets.OMNIMSX_DEBUG_KEYSTORE_B64 }}
+        run: |
+          # The project's shared debug key when the secret is set, so the APK
+          # updates over earlier test installs; otherwise a throwaway key.
+          if [ -n "$DEBUG_KEYSTORE_B64" ]; then
+            echo "$DEBUG_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/debug.keystore"
+          else
+            keytool -genkeypair -keystore "$RUNNER_TEMP/debug.keystore" -storepass android -keypass android \
+              -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          export GODOT_ANDROID_KEYSTORE_RELEASE_PATH="$RUNNER_TEMP/debug.keystore"
+          export GODOT_ANDROID_KEYSTORE_RELEASE_USER=androiddebugkey GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD=android
+          mkdir -p ~/.config/godot
+          printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/android/android_sdk_path = "%s"\nexport/android/java_sdk_path = "%s"\n' \
+            "$ANDROID_HOME" "$JAVA_HOME_17_X64" > ~/.config/godot/editor_settings-4.5.tres
+          mkdir -p godot/build
+          ~/godot/godot --headless --path godot/app --export-release Android ../build/omnimsx-godot.apk
+          ls -l godot/build
+      - uses: actions/upload-artifact@v4
+        if: matrix.target == 'android'
+        with:
+          name: omnimsx-godot-${{ github.sha }}-apk
+          path: godot/build/omnimsx-godot.apk
+
+  # The APK on an Android emulator (x86_64 image, which runs the arm64 app
+  # through its ARM translation): starts the screenshot tour by an intent
+  # extra and keeps logcat (core log, crash backtraces) and a screenshot.
+  # Informational: emulator start can be flaky.
+  android-emulator:
+    name: Android emulator run
+    needs: app
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: omnimsx-godot-${{ github.sha }}-apk
+          path: apk
+      - name: KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run on the emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: |
+            adb install -r apk/omnimsx-godot.apk
+            adb logcat -c
+            adb shell am start -n io.github.muhanpong.omnimsx.godot/com.godot.game.GodotApp --es omnimsx_tour 1
+            sleep 90
+            adb exec-out screencap -p > screen.png || true
+            adb logcat -d > logcat.txt
+            grep -E "openMSX|godot|OmniMSX|DEBUG|FATAL|libc|tour|cmd |load ok|autosave" logcat.txt | tail -300 || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-emulator-${{ github.sha }}
+          path: |
+            logcat.txt
+            screen.png

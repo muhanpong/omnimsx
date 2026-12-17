@@ -1,0 +1,262 @@
+extends Node
+# Screenshot tour for checks without a person (CI, cloud): walks the
+# launcher, starts the first game (or the test cartridge), types, opens the
+# in-game sheet and its pages, saves and loads a state, exits, and saves a
+# PNG at each step into the given folder. Prints lines CI greps for.
+
+var root: Node
+var dir: String
+
+func shot(name: String) -> void:
+	await RenderingServer.frame_post_draw
+	await RenderingServer.frame_post_draw
+	root.get_viewport().get_texture().get_image().save_png("%s/%s.png" % [dir, name])
+	print("shot ", name)
+
+func frames(game_view: GameView, n: int) -> void:
+	for i in n:
+		game_view.core.run_frame()
+	if game_view.screen.texture == null:
+		game_view.screen.texture = game_view.core.get_texture()
+
+# a touch swipe up on a long list, then a touch that stops the fling
+func swipe_test(ps: PageStack) -> void:
+	var r := ps.scroll.get_global_rect()
+	var x := r.position.x + r.size.x / 2.0
+	var y0 := r.position.y + r.size.y * 0.8
+	var t := InputEventScreenTouch.new()
+	t.index = 0; t.position = Vector2(x, y0); t.pressed = true
+	Input.parse_input_event(t)
+	for i in 8:
+		await root.get_tree().process_frame
+		var d := InputEventScreenDrag.new()
+		d.index = 0; d.position = Vector2(x, y0 - 40.0 * (i + 1))
+		Input.parse_input_event(d)
+	var u := InputEventScreenTouch.new()
+	u.index = 0; u.position = Vector2(x, y0 - 320.0); u.pressed = false
+	Input.parse_input_event(u)
+	await root.get_tree().process_frame
+	var after_drag := ps.scroll.scroll_vertical
+	for i in 20:
+		await root.get_tree().process_frame
+	var mid := ps.scroll.scroll_vertical
+	var t2 := InputEventScreenTouch.new()
+	t2.index = 0; t2.position = Vector2(x, y0); t2.pressed = true
+	Input.parse_input_event(t2)
+	await root.get_tree().process_frame
+	var stopped := ps.scroll.scroll_vertical
+	for i in 10:
+		await root.get_tree().process_frame
+	t2.pressed = false
+	Input.parse_input_event(t2)
+	print("swipe: after drag %d, fling %d, stop %d -> %d, fling left %.0f" % [after_drag, mid, stopped, ps.scroll.scroll_vertical, ps.fling])
+	ps.scroll.scroll_vertical = 0
+
+func run(r: Node, d: String) -> void:
+	root = r
+	dir = d
+	DirAccess.make_dir_recursive_absolute(dir)
+	var launcher: Launcher = root.launcher
+	var drop := OS.get_environment("OMNIMSX_TOUR_DROP")
+	if drop != "":
+		var t0 := Time.get_ticks_msec()
+		root.on_drop(PackedStringArray(drop.split("|")))
+		print("drop: ", launcher.notice.text, " (%d ms)" % (Time.get_ticks_msec() - t0))
+		launcher.pages.reset(launcher.library_page())
+	await shot("01-library")
+	var g: Dictionary = {"key": "hello", "title": "시험 카트리지", "files": [], "kind": "rom", "record": {}}
+	if not Omni.library.is_empty():
+		g = Omni.library[0]
+		var machine := OS.get_environment("OMNIMSX_TOUR_MACHINE")
+		if machine == "" and Omni.android != null:
+			machine = Omni.android.startExtra("omnimsx_machine")
+		if machine != "":
+			var rec := Omni.game_record(g.key)
+			rec["machine"] = machine
+			Omni.save_game_record(g.key, rec)
+		launcher.pages.push(launcher.game_page(g))
+		await shot("02-game-page")
+		launcher.pages.push(launcher.machine_page(g))
+		await shot("03-machines")
+		await swipe_test(launcher.pages)
+		launcher.pages.back()
+		launcher.pages.push(launcher.extension_page(g))
+		await shot("04-extensions")
+		await swipe_test(launcher.pages)
+		launcher.pages.reset(launcher.library_page())
+		# defaults: a game without its own machine follows the default
+		var dg := launcher.defaults_game()
+		Omni.save_game_record(dg.key, {"exts": ["ESE_SCC"]})
+		print("defaults: exts of a fresh game ", Omni.exts_of({}), ", own [] ", Omni.exts_of({"exts": []}))
+		launcher.pages.push(launcher.defaults_page())
+		await shot("04b-defaults")
+		Omni.save_game_record(dg.key, {})
+		launcher.pages.reset(launcher.library_page())
+	launcher.pages.push(launcher.sysrom_page())
+	await shot("05-sysroms")
+	launcher.pages.reset(launcher.library_page())
+
+	root.start_game(g, false)
+	var gv: GameView = root.game_view
+	# the game view starts the core a few frames in (it shows "preparing" first)
+	for i in 10:
+		await root.get_tree().process_frame
+		if gv.running:
+			break
+	gv.set_process(false)
+	if not gv.running:
+		print("tour: core did not start")
+		root.get_tree().quit(1)
+		return
+	var t0 := Time.get_ticks_usec()
+	frames(gv, 300)
+	print("avg retro_run: %.2f ms/frame" % ((Time.get_ticks_usec() - t0) / 300.0 / 1000.0))
+	for ch in OS.get_environment("OMNIMSX_TYPE"):
+		var k := OS.find_keycode_from_string(ch.to_upper()) if ch != " " else KEY_SPACE
+		gv.core.key_event(k, true)
+		frames(gv, 3)
+		gv.core.key_event(k, false)
+		frames(gv, 3)
+	frames(gv, 600 if not g.files.is_empty() else 30)
+	await shot("06-game")
+	print("audio stats: ", gv.core.get_audio_stats())
+	# a PSG tone on channel A: the peak must rise above 0
+	print("psg: ", gv.cmd("debug write {PSG regs} 0 100; debug write {PSG regs} 7 0xBE; debug write {PSG regs} 8 15").ok)
+	frames(gv, 30)
+	print("audio stats tone: ", gv.core.get_audio_stats())
+	gv.cmd("debug write {PSG regs} 8 0")
+	for c in ["sound_driver", "mute", "master_volume", "frequency"]:
+		print("audio %s = %s" % [c, gv.cmd("set " + c).result])
+	if gv.touch:
+		gv.touch.press(TouchPad.A, true)
+		gv.touch.set_pad_dirs([TouchPad.RIGHT])
+		await shot("06b-play-pressed")
+		gv.touch.release_all()
+		if gv.console != null:
+			gv.console.show_panel("menu")
+			await shot("06e-body-menu")
+			gv.console.show_panel("keys")
+			await shot("06f-body-keys")
+			gv.console.show_panel("")
+		Omni.settings.pad = "stick"
+		gv.touch.set_pad(gv.touch.pad_center + Vector2(60, -60))
+		gv.touch.queue_redraw()
+		await shot("06g-stick")
+		gv.touch.release_all()
+		Omni.settings.pad = "dpad"
+	for h in gv.menu_button.get_children():
+		if h is Hold:
+			h.press_pos = gv.menu_button.get_global_rect().get_center()
+			h.open()
+			await shot("06c-hold-bar")
+			if h.bar:
+				h.highlight(h.bar.get_child(0).get_global_rect().get_center())
+			await shot("06d-hold-pick")
+			h.close()
+	for c in ["openmsx_info version", "machine_info config_name", "list_extensions"]:
+		var res: Dictionary = gv.cmd(c)
+		print("cmd %s -> ok=%s %s" % [c, res.ok, str(res.result).substr(0, 120).replace("\n", " | ")])
+	gv.set_paused(true)
+	gv.do_save()
+	print("save: ", gv.status_label.text)
+	await shot("07-menu")
+	gv.pages.push(gv.media_page())
+	await shot("08-media")
+	gv.pages.push(gv.slot_page(GameView.MEDIA_SLOTS[1]))
+	await shot("08c-slot-b")
+	gv.pages.back()
+	if not gv.game_cart().is_empty():
+		gv.set_mapper("ASCII8")
+		print("mapper set: ", gv.game_cart().mapper, " remembered ", Omni.game_record(gv.game.key).get("romtype"))
+		gv.pages.push(gv.mapper_page())
+		await shot("08b-mapper")
+		gv.set_mapper("")
+		print("mapper auto: ", gv.game_cart().mapper)
+		gv.pages.reset(gv.root_page())
+		gv.pages.push(gv.media_page())
+	gv.pages.back()
+	gv.pages.push(gv.screen_page())
+	Omni.settings.screen = "scanline"
+	gv.apply_screen_mode()
+	gv.pages.refresh()
+	await shot("09-screen")
+	gv.set_paused(false)
+	await shot("10-scanline")
+	Omni.settings.screen = "sharp"
+	gv.apply_screen_mode()
+	var loaded: Dictionary = gv.cmd("loadstate " + gv.quick_name())
+	print("load ok: ", loaded.ok)
+	# extensions live: plug one in and out from the menu
+	gv.set_paused(true)
+	gv.pages.push(gv.machine_page())
+	gv.set_extension("ESE_SCC", true)
+	print("live ext on: ", "ESE_SCC" in gv.running_extensions())
+	gv.pages.push(gv.machine_page())
+	await shot("12-ingame-machine")
+	gv.set_extension("ESE_SCC", false)
+	print("live ext off: ", not "ESE_SCC" in gv.running_extensions())
+	gv.pages.push(gv.add_extension_page())
+	await shot("13-add-extension")
+	gv.pages.back()
+	gv.pages.push(gv.audio_page())
+	await shot("14-audio")
+	gv.pages.push(gv.perf_page())
+	print("perf: ", gv.perf_summary())
+	await shot("18-perf")
+	# a second video chip: VDP output switch (V99x8 / V9990)
+	gv.set_extension("gfx9000", true)
+	gv.set_source("GFX9000")
+	print("vdp switch: ", gv.video_sources(), " now ", gv.current_source())
+	gv.pages.reset(gv.root_page())
+	gv.pages.push(gv.screen_page())
+	await shot("17-vdp-output")
+	gv.set_source("MSX")
+	gv.set_extension("gfx9000", false)
+	gv.set_paused(false)
+	gv.exit_game()
+	await root.get_tree().process_frame
+	await shot("11-library-after")
+	print("autosave exists: ", Omni.has_autosave(g.key))
+	# a second game in the same process, with more cartridges than slots:
+	# the app adds a slot expander
+	var rec := Omni.game_record(g.key)
+	rec["exts"] = ["ESE_SCC", "megaram"]
+	Omni.save_game_record(g.key, rec)
+	launcher.pages.push(launcher.extension_page(g))
+	await shot("15-extensions-in-use")
+	launcher.pages.reset(launcher.library_page())
+	root.start_game(g, false)
+	gv = root.game_view
+	for i in 10:
+		await root.get_tree().process_frame
+		if gv.running:
+			break
+	print("second start: ", gv.running)
+	if gv.running:
+		frames(gv, 30)
+		print("second start extensions: ", " ".join(gv.running_extensions()))
+		gv.exit_game()
+	rec.erase("exts")
+	Omni.save_game_record(g.key, rec)
+	await root.get_tree().process_frame
+	# library editing: rename, hide and bring back, delete
+	var dummy := Omni.user_dir + "/share/software/roms/Tour Delete.rom"
+	DirAccess.make_dir_recursive_absolute(dummy.get_base_dir())
+	FileAccess.open(dummy, FileAccess.WRITE).store_buffer(FileAccess.get_file_as_bytes("res://content/hello.rom"))
+	Omni.scan_library()
+	var dg: Dictionary = Omni.library.filter(func(x): return x.file_title == "Tour Delete")[0]
+	var drec := Omni.game_record(dg.key)
+	drec["title"] = "다른 이름"
+	Omni.save_game_record(dg.key, drec)
+	Omni.scan_library()
+	print("rename: ", Omni.library.any(func(x): return x.title == "다른 이름"))
+	drec["hidden"] = true
+	Omni.save_game_record(dg.key, drec)
+	Omni.scan_library()
+	print("hide: ", Omni.hidden_games.size() == 1 and not Omni.library.any(func(x): return x.key == dg.key))
+	launcher.pages.reset(launcher.library_page())
+	await shot("16-library-hidden")
+	dg = Omni.hidden_games[0]
+	Omni.delete_game(dg)
+	print("delete: ", not FileAccess.file_exists(dummy) and Omni.hidden_games.is_empty())
+	root.get_tree().quit()
