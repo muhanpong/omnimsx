@@ -457,6 +457,26 @@ func delete_game(g: Dictionary) -> void:
 				a.deleteInFolder(rel))
 	scan_library()
 
+# Defaults for games that have no machine or extensions of their own
+# (Arthur 12-17): kept like a game's record, under this key
+const DEFAULTS_KEY := "_defaults"
+
+func machine_of(rec: Dictionary) -> String:
+	if rec.has("machine"):
+		return rec.machine
+	return game_record(DEFAULTS_KEY).get("machine", DEFAULT_MACHINE)
+
+func exts_of(rec: Dictionary) -> Array:
+	if rec.has("exts"):
+		return rec.exts
+	return game_record(DEFAULTS_KEY).get("exts", []).duplicate()
+
+# what media the machine takes, from its config (machines.json)
+func media_summary(m: Dictionary) -> String:
+	var parts := ["카트리지 슬롯 %d개" % machine_slots(m.id)]
+	parts.append("디스크 드라이브 있음" if "fdc" in m.get("has", []) else "디스크 드라이브 없음 (확장으로 추가)")
+	return "이 기종: " + " · ".join(parts)
+
 func game_record(key: String) -> Dictionary:
 	return load_json(ui_path("game/%s.json" % key), {})
 

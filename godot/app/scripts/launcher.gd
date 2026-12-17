@@ -42,7 +42,7 @@ func show_notice(text: String) -> void:
 # --- library ---------------------------------------------------------------
 
 func library_page() -> Dictionary:
-	var related := [["시스템 ROM", func(): pages.push(sysrom_page())], ["정보", func(): pages.push(about_page())]]
+	var related := [["기본 설정", func(): pages.push(defaults_page())], ["시스템 ROM", func(): pages.push(sysrom_page())], ["정보", func(): pages.push(about_page())]]
 	if Omni.android != null and Omni.has_folder():
 		related.push_front(["파일 추가", func(): Omni.pick_files()])
 	return {"title": "라이브러리", "build": build_library, "related": related}
@@ -69,7 +69,7 @@ func build_library(body: VBoxContainer) -> void:
 		return
 	for g in Omni.library:
 		var rec: Dictionary = g.record
-		var sub := Omni.machine_name(rec.get("machine", Omni.DEFAULT_MACHINE))
+		var sub := Omni.machine_name(Omni.machine_of(rec))
 		if rec.has("played"):
 			sub += " · " + ago(rec.played)
 		if g.files.size() > 1:
@@ -125,8 +125,8 @@ func game_page(g: Dictionary) -> Dictionary:
 # something is missing
 func game_related(g: Dictionary) -> Array:
 	var rec := Omni.game_record(g.key)
-	var machine: String = rec.get("machine", Omni.DEFAULT_MACHINE)
-	var exts: Array = rec.get("exts", [])
+	var machine: String = Omni.machine_of(rec)
+	var exts: Array = Omni.exts_of(rec)
 	var missing := not Omni.machine_ready(Omni.machine_by_id(machine))
 	return [["기종", func(): pages.push(machine_page(g)), Omni.machine_name(machine)],
 		["확장", func(): pages.push(extension_page(g)), "%d개" % exts.size() if not exts.is_empty() else "없음"],
@@ -136,8 +136,8 @@ func game_related(g: Dictionary) -> Array:
 # ways out, instead of a start that fails (Tauri-era map: "전제").
 func setup_problems(body: VBoxContainer, g: Dictionary) -> void:
 	var rec := Omni.game_record(g.key)
-	var machine: String = rec.get("machine", Omni.DEFAULT_MACHINE)
-	var exts: Array = rec.get("exts", [])
+	var machine: String = Omni.machine_of(rec)
+	var exts: Array = Omni.exts_of(rec)
 	var m := Omni.machine_by_id(machine)
 	if not Omni.machine_ready(m):
 		body.add_child(UI.reason("이 기종의 시스템 ROM이 없습니다. 켜면 C-BIOS로 바뀝니다.", [
@@ -167,14 +167,17 @@ func build_game(body: VBoxContainer, g: Dictionary) -> void:
 	else:
 		body.add_child(UI.primary("시작", func(): play.emit(g, false)))
 	body.add_child(UI.section("설정"))
-	var machine: String = rec.get("machine", Omni.DEFAULT_MACHINE)
-	body.add_child(UI.row("기종", Omni.machine_name(machine), "", func(): pages.push(machine_page(g))))
-	var exts: Array = rec.get("exts", [])
-	var ext_text := "없음" if exts.is_empty() else ", ".join(exts.map(func(e): return Omni.extension_name(e)))
+	var machine: String = Omni.machine_of(rec)
+	body.add_child(UI.row("기종", Omni.machine_name(machine) + ("" if rec.has("machine") else " · 기본"), "", func(): pages.push(machine_page(g))))
+	var exts: Array = Omni.exts_of(rec)
+	var ext_text := ("없음" if exts.is_empty() else ", ".join(exts.map(func(e): return Omni.extension_name(e)))) + ("" if rec.has("exts") else " · 기본")
 	body.add_child(UI.row("확장", ext_text, "", func(): pages.push(extension_page(g))))
 	if g.kind == "rom" and not g.files.is_empty():
 		body.add_child(UI.row("매퍼", Omni.mapper_name(rec.get("romtype", "")), "", func(): pages.push(mapper_page(g))))
 	setup_problems(body, g)
+	var mm := Omni.machine_by_id(machine)
+	if not mm.is_empty():
+		body.add_child(UI.caption(Omni.media_summary(mm)))
 	body.add_child(UI.section("파일"))
 	for f in g.files:
 		body.add_child(UI.row(f.get_file(), f.get_base_dir().trim_prefix(Omni.user_dir + "/")))
@@ -233,15 +236,20 @@ func machine_page(g: Dictionary, need := "") -> Dictionary:
 	return {"title": {"fdc": "디스크 있는 기종", "slots": "슬롯 많은 기종"}.get(need, "기종"),
 		"build": func(body): build_machines(body, g, need),
 		"related": func():
-			var exts: Array = Omni.game_record(g.key).get("exts", [])
+			var exts: Array = Omni.exts_of(Omni.game_record(g.key))
 			return [["확장", func(): pages.push(extension_page(g)), "%d개" % exts.size() if not exts.is_empty() else "없음"],
 				["시스템 ROM", func(): pages.push(sysrom_page())]]}
 
 func build_machines(body: VBoxContainer, g: Dictionary, need := "") -> void:
 	var rec: Dictionary = Omni.game_record(g.key)
-	var current: String = rec.get("machine", Omni.DEFAULT_MACHINE)
+	var current: String = Omni.machine_of(rec)
 	var missing := 0
-	body.add_child(UI.caption("이 게임을 켤 기종입니다. ROM이 다 있는 기종만 보입니다."))
+	if g.key == Omni.DEFAULTS_KEY:
+		body.add_child(UI.caption("기종을 따로 고르지 않은 게임은 이 기종으로 켭니다. ROM이 다 있는 기종만 보입니다."))
+	else:
+		body.add_child(UI.caption("이 게임을 켤 기종입니다. ROM이 다 있는 기종만 보입니다."))
+		if not rec.has("machine"):
+			body.add_child(UI.caption("지금은 기본 기종을 따릅니다."))
 	if need != "":
 		body.add_child(UI.chips([UI.chip("조건 없이 모두 보기", false, func(): pages.back(); pages.push(machine_page(g)))]))
 	for m in Omni.machines:
@@ -250,7 +258,7 @@ func build_machines(body: VBoxContainer, g: Dictionary, need := "") -> void:
 			continue
 		if need == "fdc" and not "fdc" in m.get("has", []):
 			continue
-		if need == "slots" and not Omni.slot_plan(g.kind, m.id, rec.get("exts", [])).ok:
+		if need == "slots" and not Omni.slot_plan(g.kind, m.id, Omni.exts_of(rec)).ok:
 			continue
 		var name := Omni.machine_name(m.id)
 		var sub: String = ("%s · %s" % [m.type, m.year]) if m.has("year") else str(m.type)
@@ -268,13 +276,13 @@ func build_machines(body: VBoxContainer, g: Dictionary, need := "") -> void:
 func extension_page(g: Dictionary) -> Dictionary:
 	return {"title": "확장", "build": func(body): build_extensions(body, g),
 		"related": func():
-			var machine: String = Omni.game_record(g.key).get("machine", Omni.DEFAULT_MACHINE)
+			var machine: String = Omni.machine_of(Omni.game_record(g.key))
 			return [["기종", func(): pages.push(machine_page(g)), Omni.machine_name(machine)],
 				["시스템 ROM", func(): pages.push(sysrom_page())]]}
 
 func build_extensions(body: VBoxContainer, g: Dictionary) -> void:
 	var rec: Dictionary = Omni.game_record(g.key)
-	var chosen: Array = rec.get("exts", [])
+	var chosen: Array = Omni.exts_of(rec)
 	var toggle := func(id: String):
 		if id in chosen:
 			chosen.erase(id)
@@ -283,7 +291,10 @@ func build_extensions(body: VBoxContainer, g: Dictionary) -> void:
 		rec["exts"] = chosen
 		Omni.save_game_record(g.key, rec)
 		pages.refresh()
-	body.add_child(UI.caption("다음 시작 때 적용됩니다. 게임 중에는 메뉴의 기계 > 확장에서 바로 켜고 끕니다."))
+	if g.key == Omni.DEFAULTS_KEY:
+		body.add_child(UI.caption("확장을 따로 고르지 않은 게임은 이 확장들을 끼우고 켭니다."))
+	else:
+		body.add_child(UI.caption("다음 시작 때 적용됩니다. 게임 중에는 메뉴의 기계 > 확장에서 바로 켜고 끕니다." + ("" if rec.has("exts") else " 지금은 기본 확장을 따릅니다.")))
 	# in use: on top, one tap turns it off
 	body.add_child(UI.section("사용 중"))
 	if chosen.is_empty():
@@ -291,8 +302,8 @@ func build_extensions(body: VBoxContainer, g: Dictionary) -> void:
 	for id in chosen:
 		var e := Omni.extension_by_id(id)
 		body.add_child(UI.row(Omni.extension_name(id), ("%s · %s" % [e.get("mf", ""), e.get("type", "")]) if not e.is_empty() else "", "끄기", func(): toggle.call(id)))
-	var plan := Omni.slot_plan(g.kind, Omni.game_record(g.key).get("machine", Omni.DEFAULT_MACHINE), chosen)
-	var slot_text := "카트리지 슬롯: 필요 %d · 기종에 %d" % [plan.need, Omni.machine_slots(rec.get("machine", Omni.DEFAULT_MACHINE))]
+	var plan := Omni.slot_plan(g.kind, Omni.machine_of(Omni.game_record(g.key)), chosen)
+	var slot_text := "카트리지 슬롯: 필요 %d · 기종에 %d" % [plan.need, Omni.machine_slots(Omni.machine_of(rec))]
 	if plan.expander:
 		slot_text += " → 슬롯 확장기를 함께 끼웁니다"
 	elif not plan.ok:
@@ -411,3 +422,27 @@ func mapper_page(g: Dictionary) -> Dictionary:
 			pages.back()
 			pages.result("매퍼: " + Omni.mapper_name(id) + " · 다음에 켤 때부터", [["시작", func(): play.emit(g, false)]])),
 		"related": [["기종", func(): pages.push(machine_page(g))], ["확장", func(): pages.push(extension_page(g))]]}
+
+# --- defaults --------------------------------------------------------------
+# The machine and extensions a game starts with until it gets its own
+
+func defaults_game() -> Dictionary:
+	return {"key": Omni.DEFAULTS_KEY, "title": "기본 설정", "files": [], "kind": "rom", "record": {}}
+
+func defaults_page() -> Dictionary:
+	return {"title": "기본 설정", "build": func(body: VBoxContainer):
+		var d := defaults_game()
+		var rec := Omni.game_record(d.key)
+		body.add_child(UI.caption("게임마다 따로 고르지 않았을 때 쓰는 값입니다. 게임 페이지에서 고르면 그 게임만 바뀝니다."))
+		body.add_child(UI.row("기본 기종", Omni.machine_name(Omni.machine_of(rec)), "", func(): pages.push(machine_page(d))))
+		var exts := Omni.exts_of(rec)
+		body.add_child(UI.row("기본 확장", "없음" if exts.is_empty() else ", ".join(exts.map(func(e): return Omni.extension_name(e))), "", func(): pages.push(extension_page(d))))
+		var m := Omni.machine_by_id(Omni.machine_of(rec))
+		if not m.is_empty():
+			body.add_child(UI.caption(Omni.media_summary(m)))
+		if rec.has("machine") or rec.has("exts"):
+			body.add_child(UI.row("처음 값으로", "C-BIOS MSX2+, 확장 없음", "", func():
+				Omni.save_game_record(d.key, {})
+				Omni.scan_library()
+				pages.refresh())),
+		"related": [["시스템 ROM", func(): pages.push(sysrom_page())]]}

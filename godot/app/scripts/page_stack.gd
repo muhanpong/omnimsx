@@ -77,8 +77,12 @@ func _init() -> void:
 # let go without firing.
 
 const DRAG_START := 10.0       # dp before a touch becomes a drag
-const FRICTION := 4.0          # fling speed falls by e every 1/FRICTION s
-const MAX_SPEED := 3500.0      # dp/s
+# Arthur 12-17: lists should glide on (the first values stopped too soon):
+# a fling now runs speed/FRICTION dp, and a finger that slows or pauses for
+# a moment before lifting still flings
+const FRICTION := 1.8          # fling speed falls by e every 1/FRICTION s
+const MAX_SPEED := 6000.0      # dp/s
+const REST := 0.15             # s without movement before lifting = no fling
 var touch_index := -1
 var touch_start := Vector2.ZERO
 var dragging := false
@@ -116,18 +120,18 @@ func _input(event: InputEvent) -> void:
 			scroll.scroll_vertical = int(drag_origin_scroll - (event.position.y - touch_start.y))
 			var now := Time.get_ticks_usec() / 1e6
 			samples.append([now, event.position.y])
-			while samples.size() > 2 and now - samples[0][0] > 0.1:
+			while samples.size() > 2 and now - samples[0][0] > 0.12:
 				samples.pop_front()
 			get_viewport().set_input_as_handled()
 
-# speed over the last 0.1 s of the drag (dp/s, + = finger moved up)
+# speed over the last 0.12 s of the drag (dp/s, + = finger moved up)
 func release_speed() -> float:
 	if samples.size() < 2:
 		return 0.0
 	var a: Array = samples[0]
 	var b: Array = samples[-1]
 	var dt: float = b[0] - a[0]
-	if Time.get_ticks_usec() / 1e6 - b[0] > 0.08 or dt <= 0.0:
+	if Time.get_ticks_usec() / 1e6 - b[0] > REST or dt <= 0.0:
 		return 0.0   # the finger rested before lifting
 	return (a[1] - b[1]) / dt
 
@@ -155,7 +159,7 @@ func _process(delta: float) -> void:
 	var before := scroll.scroll_vertical
 	scroll.scroll_vertical = int(fling_pos)
 	fling *= exp(-FRICTION * delta)
-	if abs(fling) < 20.0 or (scroll.scroll_vertical == before and abs(fling * delta) >= 1.0):
+	if abs(fling) < 12.0 or (scroll.scroll_vertical == before and abs(fling * delta) >= 1.0):
 		fling = 0.0   # slow enough, or at an end
 
 # what just happened, and the next steps as chips

@@ -151,9 +151,9 @@ func start_core() -> void:
 	Omni.core_env()
 	var rec: Dictionary = Omni.game_record(game.key)
 	core.clear_options()
-	core.set_option("openmsx_machine", rec.get("machine", Omni.DEFAULT_MACHINE))
-	var machine: String = rec.get("machine", Omni.DEFAULT_MACHINE)
-	var exts: Array = Omni.start_extensions(game.kind, machine, rec.get("exts", []))
+	core.set_option("openmsx_machine", Omni.machine_of(rec))
+	var machine: String = Omni.machine_of(rec)
+	var exts: Array = Omni.start_extensions(game.kind, machine, Omni.exts_of(rec))
 	for i in exts.size():
 		core.set_option("openmsx_ext%d" % (i + 1), exts[i])
 	var content := ""
@@ -321,7 +321,7 @@ func diagnostics_text() -> String:
 	lines.append("OmniMSX %s, %s" % [ProjectSettings.get_setting("application/config/version", ""), OS.get_name()])
 	lines.append("core: " + core_path())
 	lines.append("running: %s, frames: %d, fps: %.2f, frame: %s" % [running, frames_run, core.get_fps() if core else 0.0, str(core.get_frame_size()) if core else "-"])
-	lines.append("machine: " + str(Omni.game_record(game.key).get("machine", Omni.DEFAULT_MACHINE)))
+	lines.append("machine: " + str(Omni.machine_of(Omni.game_record(game.key))))
 	lines.append("audio: " + audio_summary())
 	lines.append("perf: " + perf_summary())
 	lines.append("user folder: " + Omni.folder_label() + (" (mirror " + Omni.user_dir + ")" if Omni.android != null else ""))
@@ -637,42 +637,51 @@ static func current_of(result: String) -> String:
 	# "diska: /path/game.dsk" (or "diska:" with "empty" flags)
 	var line := result.split("\n")[0]
 	var i := line.find(": ")
-	var v := line.substr(i + 2).strip_edges().trim_prefix("{").trim_suffix("}") if i >= 0 else ""
-	return "비어 있음" if v == "" or v.begins_with("empty") else v.get_file()
+	if i < 0:
+		return "비어 있음"
+	# value is a Tcl list: first element is the file ("{}" when empty, braced
+	# when it has spaces), then flags such as "empty" or the tape's "stop"
+	var rest := line.substr(i + 2).strip_edges()
+	var v := ""
+	if rest.begins_with("{"):
+		var j := rest.find("}")
+		v = rest.substr(1, j - 1) if j > 0 else rest.substr(1)
+	else:
+		v = rest.split(" ")[0]
+	return "비어 있음" if v == "" or v == "empty" else v.get_file()
+
+# Media slots as this machine has them (Arthur 12-17): every cartridge slot
+# (carta..cartd), disk drive (diska, diskb) and the tape the running machine
+# answers for gets a row; each opens a page to put a file in or take it out.
+const MEDIA_SLOTS := [
+	["carta", "카트리지 A", "rom"], ["cartb", "카트리지 B", "rom"], ["cartc", "카트리지 C", "rom"], ["cartd", "카트리지 D", "rom"],
+	["diska", "디스크 드라이브 A", "disk"], ["diskb", "디스크 드라이브 B", "disk"],
+	["cassetteplayer", "테이프", "tape"]]
 
 func build_media(body: VBoxContainer) -> void:
-	var disk := cmd("diska")
-	if disk.ok:
-		body.add_child(UI.section("디스크 A"))
-		body.add_child(UI.row("지금: " + current_of(disk.result), "", "", Callable()))
-		var disks: Array = []
-		for f in game.files:
-			if Omni.kind_of(f) == "disk":
-				disks.append(f)
-		for g in Omni.library:
-			for f in g.files:
-				if Omni.kind_of(f) == "disk" and not f in disks:
-					disks.append(f)
-		for f in disks:
-			body.add_child(UI.row(f.get_file(), "넣기", "", func():
-				var r := cmd("diska {%s}" % f)
-				show_toast(("넣었습니다: " + f.get_file()) if r.ok else r.result)
-				set_paused(false)))
-		body.add_child(UI.row("디스크 꺼내기", "", "", func():
-			cmd("diska eject")
-			pages.refresh()))
-	else:
+	var have_disk := false
+	var gc := game_cart()
+	for m in MEDIA_SLOTS:
+		var r := cmd(m[0])
+		if not r.ok:
+			continue
+		if m[2] == "disk":
+			have_disk = true
+		var now := current_of(r.result)
+		var sub := "넣거나 바꾸기"
+		if m[2] == "rom":
+			if now == "비어 있음":
+				sub = "비어 있음 · 넣으면 리셋됩니다"
+			elif not gc.is_empty() and gc.slot == m[0]:
+				sub = "이 게임 · 매퍼 " + Omni.mapper_name(gc.mapper).split(" (")[0]
+			elif not Omni.extension_by_id(now).is_empty():
+				sub = "확장"
+		body.add_child(UI.row(m[1] + ": " + now, sub, "", func(): pages.push(slot_page(m))))
+	if not have_disk:
 		body.add_child(UI.reason("이 기종엔 디스크 드라이브가 없습니다.", [
 			["디스크 드라이브 확장 켜기", func(): pages.push(add_extension_page("fdd"))],
 			["디스크 있는 기종으로 다시 켜기", func(): pages.push(game_machine_page("fdc"))]]))
-	var cart := cmd("carta")
-	if cart.ok:
-		body.add_child(UI.section("카트리지 A"))
-		body.add_child(UI.row("지금: " + current_of(cart.result), "카트리지를 바꾸면 리셋됩니다"))
-	var gc := game_cart()
 	if not gc.is_empty():
-		if gc.slot != "carta":
-			body.add_child(UI.section("게임 카트리지 (슬롯 %s)" % gc.slot.right(1).to_upper()))
 		var row := UI.row("매퍼", Omni.mapper_name(gc.mapper) + ("" if Omni.game_record(game.key).get("romtype", "") != "" else " · 자동"), "바꾸기", func(): pages.push(mapper_page()))
 		body.add_child(row)
 		# hold: the common mappers right beside the row (Tauri 0.12)
@@ -681,11 +690,50 @@ func build_media(body: VBoxContainer) -> void:
 			for id in ["ASCII8", "ASCII16", "Konami", "KonamiSCC"]:
 				items.append([id, func(): set_mapper(id)])
 			return items)
-	var tape := cmd("cassetteplayer")
-	if tape.ok:
-		body.add_child(UI.section("테이프"))
-		body.add_child(UI.row("지금: " + current_of(tape.result)))
 	body.add_child(UI.caption("디스크나 테이프 파일을 게임 창에 끌어다 놓아도 바로 넣습니다."))
+
+# the files of one kind: this game's first, then the rest of the library
+func media_files(kind: String) -> Array:
+	var out: Array = []
+	for f in game.files:
+		if Omni.kind_of(f) == kind:
+			out.append(f)
+	for g in Omni.library:
+		for f in g.files:
+			if Omni.kind_of(f) == kind and not f in out:
+				out.append(f)
+	return out
+
+func slot_page(m: Array) -> Dictionary:
+	return {"title": m[1], "build": func(body: VBoxContainer):
+		var r := cmd(m[0])
+		var now := current_of(r.result) if r.ok else "-"
+		body.add_child(UI.caption("지금: " + now))
+		var is_cart: bool = m[2] == "rom"
+		if is_cart:
+			body.add_child(UI.caption("카트리지를 넣거나 빼면 기계를 리셋합니다."))
+		var files := media_files(m[2])
+		if files.is_empty():
+			body.add_child(UI.caption("라이브러리에 넣을 파일이 없습니다."))
+		for f in files:
+			body.add_child(UI.row(f.get_file(), "지금 들어 있음" if f.get_file() == now else "넣기", "", func():
+				var cmdline: String = ("%s insert {%s}" if m[0] == "cassetteplayer" else "%s {%s}") % [m[0], f]
+				var res := cmd(cmdline)
+				if res.ok and is_cart:
+					cmd("reset")
+				show_toast(("넣었습니다: %s → %s" % [f.get_file(), m[1]]) if res.ok else str(res.result))
+				if res.ok:
+					set_paused(false)
+				else:
+					pages.result("넣지 못했습니다: " + str(res.result))))
+		if now != "비어 있음":
+			body.add_child(UI.row("꺼내기", "", "", func():
+				cmd(m[0] + " eject")
+				if is_cart:
+					cmd("reset")
+				pages.back()
+				pages.result(m[1] + "을(를) 비웠습니다", []))),
+		"related": [["미디어", func(): pages.back()]]}
 
 func on_drop(paths: PackedStringArray) -> void:
 	if not running or not is_visible_in_tree():
@@ -786,7 +834,7 @@ func set_extension(id: String, on: bool) -> void:
 		pages.result(text, fixes)
 		return
 	var rec := Omni.game_record(game.key)
-	var exts: Array = rec.get("exts", [])
+	var exts: Array = Omni.exts_of(rec)
 	if on and not id in exts:
 		exts.append(id)
 		var uses: Dictionary = rec.get("ext_uses", {})
@@ -840,7 +888,7 @@ func game_machine_page(need := "") -> Dictionary:
 
 func build_game_machine(body: VBoxContainer, need := "") -> void:
 	var rec := Omni.game_record(game.key)
-	var current: String = rec.get("machine", Omni.DEFAULT_MACHINE)
+	var current: String = Omni.machine_of(rec)
 	body.add_child(UI.caption("고르면 게임을 그 기종으로 처음부터 다시 켭니다 (지금 상태는 이어 하기로 저장)."))
 	for m in Omni.machines:
 		if not Omni.machine_ready(m):
