@@ -1,0 +1,89 @@
+class_name Gamepad
+extends Node
+# A real gamepad (Bluetooth or USB) as MSX joystick port 1: D-pad or left
+# stick = the 8 directions, A and X = trigger A, B and Y = trigger B,
+# Start = the game menu. Every connected pad plays port 1. The state is
+# read before each step instead of following events, so a pad that drops
+# out or a menu opened mid-press never leaves a direction held.
+
+signal connected(pad_name: String)
+signal disconnected
+signal used            # a button or the stick moved
+signal menu_pressed    # Start
+
+const DEADZONE := 0.5
+const BUTTONS := {
+	JOY_BUTTON_DPAD_UP: TouchPad.UP, JOY_BUTTON_DPAD_DOWN: TouchPad.DOWN,
+	JOY_BUTTON_DPAD_LEFT: TouchPad.LEFT, JOY_BUTTON_DPAD_RIGHT: TouchPad.RIGHT,
+	JOY_BUTTON_A: TouchPad.A, JOY_BUTTON_X: TouchPad.A,
+	JOY_BUTTON_B: TouchPad.B, JOY_BUTTON_Y: TouchPad.B,
+}
+
+var core: MsxCore
+var devices := {}   # device id -> name
+var held := {}      # RetroPad button -> true, as last told to the core
+
+func _init(c: MsxCore) -> void:
+	core = c
+
+func _ready() -> void:
+	for id in Input.get_connected_joypads():
+		devices[id] = name_of(id)
+	Input.joy_connection_changed.connect(on_connection)
+
+# some pads give no name
+static func name_of(id: int) -> String:
+	var n := Input.get_joy_name(id).strip_edges()
+	return n if n != "" else "이름 없는 게임패드"
+
+func on_connection(id: int, on: bool) -> void:
+	if on:
+		devices[id] = name_of(id)
+		connected.emit(devices[id])
+	elif devices.erase(id):
+		poll()
+		if devices.is_empty():
+			disconnected.emit()
+
+func _input(event: InputEvent) -> void:
+	if event is InputEventJoypadButton and event.pressed:
+		if event.button_index == JOY_BUTTON_START:
+			menu_pressed.emit()
+	elif not (event is InputEventJoypadMotion and absf(event.axis_value) > DEADZONE):
+		return
+	if not devices.has(event.device):
+		devices[event.device] = name_of(event.device)
+	used.emit()
+
+# what the pads hold now, told to the core as changes
+func poll() -> void:
+	var now := {}
+	for id in devices:
+		for b in BUTTONS:
+			if Input.is_joy_button_pressed(id, b):
+				now[BUTTONS[b]] = true
+		var stick := Vector2(Input.get_joy_axis(id, JOY_AXIS_LEFT_X), Input.get_joy_axis(id, JOY_AXIS_LEFT_Y))
+		if stick.length() > DEADZONE:
+			for b in TouchPad.directions(stick):
+				now[b] = true
+	# the MSX stick cannot point both ways at once
+	for pair in [[TouchPad.LEFT, TouchPad.RIGHT], [TouchPad.UP, TouchPad.DOWN]]:
+		if now.has(pair[0]) and now.has(pair[1]):
+			now.erase(pair[0])
+			now.erase(pair[1])
+	apply(now)
+
+func release_all() -> void:
+	apply({})
+
+func apply(now: Dictionary) -> void:
+	for b in held:
+		if not now.has(b):
+			core.set_pad(b, false)
+	for b in now:
+		if not held.has(b):
+			core.set_pad(b, true)
+	held = now
+
+func summary() -> String:
+	return ", ".join(devices.values())

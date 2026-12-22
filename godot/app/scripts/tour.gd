@@ -52,6 +52,83 @@ func swipe_test(ps: PageStack) -> void:
 	print("swipe: after drag %d, fling %d, stop %d -> %d, fling left %.0f" % [after_drag, mid, stopped, ps.scroll.scroll_vertical, ps.fling])
 	ps.scroll.scroll_vertical = 0
 
+# a made-up gamepad (device 5): what the MSX reads on joystick port 1 while
+# buttons and the stick are held, the touch pad stepping aside, Start = menu
+func joy(button: int, down: bool) -> void:
+	var e := InputEventJoypadButton.new()
+	e.device = 5; e.button_index = button; e.pressed = down
+	Input.parse_input_event(e)
+
+func stick(x: float, y: float) -> void:
+	for a in [[JOY_AXIS_LEFT_X, x], [JOY_AXIS_LEFT_Y, y]]:
+		var e := InputEventJoypadMotion.new()
+		e.device = 5; e.axis = a[0]; e.axis_value = a[1]
+		Input.parse_input_event(e)
+
+# PSG register 14, bits 0-5 (0 = pressed): up, down, left, right, A, B
+func msx_stick(gv: GameView) -> String:
+	await root.get_tree().process_frame
+	await root.get_tree().process_frame
+	gv.gamepad.poll()
+	frames(gv, 2)
+	var v := int(gv.cmd("debug write {PSG regs} 15 [expr {[debug read {PSG regs} 15] & ~64}]; debug read {PSG regs} 14").result) & 63
+	var out := ""
+	for i in 6:
+		if not v & (1 << i):
+			out += "UDLRAB"[i]
+	return out if out != "" else "-"
+
+func gamepad_test(gv: GameView) -> void:
+	var got := []
+	for b in [JOY_BUTTON_DPAD_UP, JOY_BUTTON_DPAD_DOWN, JOY_BUTTON_DPAD_LEFT, JOY_BUTTON_DPAD_RIGHT, JOY_BUTTON_A, JOY_BUTTON_X, JOY_BUTTON_B, JOY_BUTTON_Y]:
+		joy(b, true)
+		got.append(await msx_stick(gv))
+		joy(b, false)
+	got.append(await msx_stick(gv))
+	for v in [Vector2(1, 0), Vector2(0.7, -0.7), Vector2(0.2, 0.1)]:
+		stick(v.x, v.y)
+		got.append(await msx_stick(gv))
+	stick(0, 0)
+	print("gamepad: ", " ".join(got))
+	if gv.touch != null:
+		var hidden := not gv.touch.visible
+		await shot("06h-gamepad")
+		var t := InputEventScreenTouch.new()
+		t.index = 0; t.position = gv.screen.get_global_rect().get_center(); t.pressed = true
+		Input.parse_input_event(t)
+		await root.get_tree().process_frame
+		await root.get_tree().process_frame
+		print("touch pad: hidden by gamepad %s, back on touch %s" % [hidden, gv.touch.visible])
+		t = t.duplicate()
+		t.pressed = false
+		Input.parse_input_event(t)
+	# Start with A still held: the menu opens and nothing stays pressed
+	joy(JOY_BUTTON_A, true)
+	await msx_stick(gv)
+	joy(JOY_BUTTON_START, true)
+	await root.get_tree().process_frame
+	await root.get_tree().process_frame
+	var opened := gv.paused
+	var left := gv.gamepad.held.size()
+	joy(JOY_BUTTON_START, false)
+	gv.pages.push(gv.controls_page())
+	await shot("07b-controls")
+	joy(JOY_BUTTON_A, false)
+	joy(JOY_BUTTON_START, true)
+	await root.get_tree().process_frame
+	await root.get_tree().process_frame
+	joy(JOY_BUTTON_START, false)
+	print("start: menu %s, held in menu %d, closed %s" % [opened, left, not gv.paused])
+	# unplugged while a direction is held: it is let go
+	joy(JOY_BUTTON_DPAD_LEFT, true)
+	var before: String = await msx_stick(gv)
+	gv.gamepad.on_connection(5, false)
+	frames(gv, 2)
+	print("unplugged: held %s -> %d, touch pad back %s" % [before, gv.gamepad.held.size(), gv.touch == null or gv.touch.visible])
+	joy(JOY_BUTTON_DPAD_LEFT, false)
+	await root.get_tree().process_frame
+	gv.use_gamepad(false)
+
 func run(r: Node, d: String) -> void:
 	root = r
 	dir = d
@@ -144,6 +221,7 @@ func run(r: Node, d: String) -> void:
 		await shot("06g-stick")
 		gv.touch.release_all()
 		Omni.settings.pad = "dpad"
+	await gamepad_test(gv)
 	for h in gv.menu_button.get_children():
 		if h is Hold:
 			h.press_pos = gv.menu_button.get_global_rect().get_center()

@@ -99,12 +99,15 @@ func set_pad(p: Vector2) -> void:
 	if d.length() < pad_radius * 0.25:
 		set_pad_dirs([])
 		return
-	# 8 directions, 45 degrees each
+	set_pad_dirs(directions(d))
+
+# 8 directions, 45 degrees each
+static func directions(d: Vector2) -> Array:
 	var sector := int(round(d.angle() / (PI / 4.0))) % 8
 	if sector < 0:
 		sector += 8
 	var dirs := [[RIGHT], [RIGHT, DOWN], [DOWN], [DOWN, LEFT], [LEFT], [LEFT, UP], [UP], [UP, RIGHT]]
-	set_pad_dirs(dirs[sector])
+	return dirs[sector]
 
 func set_pad_dirs(dirs: Array) -> void:
 	for b in pad_dir:

@@ -27,6 +27,8 @@ var paused := false
 var acc := 0.0
 var running := false
 var touch: TouchPad
+var gamepad: Gamepad
+var pad_in_use := false   # a real gamepad plays; the touch pad steps aside
 var frames_run := 0
 var diag_shown := false
 
@@ -176,7 +178,14 @@ func start_core() -> void:
 		touch = TouchPad.new(core)
 		add_child(touch)
 		move_child(touch, screen.get_index() + 1)
-		handheld()
+	gamepad = Gamepad.new(core)
+	add_child(gamepad)
+	gamepad.connected.connect(func(pad_name): use_gamepad(true, "게임패드 연결: " + pad_name))
+	gamepad.disconnected.connect(func(): use_gamepad(false, "게임패드 연결이 끊겼습니다"))
+	gamepad.used.connect(func(): use_gamepad(true))
+	gamepad.menu_pressed.connect(func(): set_paused(not paused))
+	pad_in_use = not gamepad.devices.is_empty()
+	update_controls()
 	var player := AudioStreamPlayer.new()
 	var gen := AudioStreamGenerator.new()
 	gen.mix_rate = core.get_sample_rate()
@@ -236,6 +245,7 @@ func _process(delta: float) -> void:
 	acc += delta
 	var step := 1.0 / core.get_fps()
 	var n := 0
+	gamepad.poll()
 	while acc >= step and n < 4:
 		var t := Time.get_ticks_usec()
 		core.run_frame()
@@ -399,6 +409,42 @@ func _unhandled_input(event: InputEvent) -> void:
 			core.key_event(event.keycode, event.pressed)
 			get_viewport().set_input_as_handled()
 
+# --- gamepad and touch pad -------------------------------------------------
+# While a real gamepad plays, the touch pad steps aside and the picture gets
+# the room. Touching the game brings it back (also the way out when a phone
+# lists something that is no gamepad as one); the gamepad's next press puts
+# it away again.
+
+func touch_shown() -> bool:
+	return touch != null and not (pad_in_use and Omni.settings.get("pad_autohide", true))
+
+func is_portrait() -> bool:
+	return touch != null and size.y > size.x * 1.2
+
+func use_gamepad(on: bool, message := "") -> void:
+	if message != "":
+		show_toast(message)
+	if pad_in_use != on:
+		pad_in_use = on
+		update_controls()
+
+func update_controls() -> void:
+	if touch != null:
+		if touch.visible and not touch_shown():
+			touch.release_all()
+		touch.visible = touch_shown() and not paused
+	handheld()
+
+func _input(event: InputEvent) -> void:
+	if not running or paused or touch == null or touch_shown():
+		return
+	if event is InputEventScreenTouch and event.pressed:
+		if menu_button.get_global_rect().has_point(event.position):
+			return
+		if console != null and console.visible and console.covers(event.position):
+			return
+		use_gamepad(false)
+
 # --- in-game sheet ---------------------------------------------------------
 
 func build_sheet() -> void:
@@ -478,6 +524,17 @@ func controls_page() -> Dictionary:
 		body.add_child(UI.caption("어느 쪽이든 MSX 조이스틱의 8방향으로 들어갑니다. 스틱은 엄지를 따라 움직입니다."))
 		if touch == null:
 			body.add_child(UI.caption("터치 화면에서만 보입니다."))
+		body.add_child(UI.section("게임패드 (블루투스 · USB)"))
+		var pads := gamepad.summary() if gamepad != null else ""
+		body.add_child(UI.caption(("연결됨: " + pads) if pads != "" else "연결된 게임패드가 없습니다. 휴대폰이나 PC의 블루투스 설정에서 먼저 연결해 주세요."))
+		body.add_child(UI.caption("방향키나 왼쪽 스틱 = 방향, A·X = 트리거 A, B·Y = 트리거 B, START = 메뉴. MSX 조이스틱 1번으로 들어갑니다."))
+		if touch != null:
+			var hides: bool = Omni.settings.get("pad_autohide", true)
+			body.add_child(UI.section("게임패드를 쓸 때 화면 패드"))
+			body.add_child(UI.chips([
+				UI.chip("숨기기", hides, func(): set_autohide(true)),
+				UI.chip("그대로 두기", not hides, func(): set_autohide(false))]))
+			body.add_child(UI.caption("숨겨도 게임 화면을 누르면 다시 나옵니다."))
 		body.add_child(UI.section("세로 화면 몸체"))
 		var panel_now: String = Omni.settings.get("portrait_panel", "")
 		body.add_child(UI.chips([
@@ -485,6 +542,12 @@ func controls_page() -> Dictionary:
 			UI.chip("빠른 메뉴 펼침", panel_now == "menu", func(): set_portrait_panel("menu")),
 			UI.chip("키보드 펼침", panel_now == "keys", func(): set_portrait_panel("keys"))])),
 		"related": [["화면", func(): pages.push(screen_page())], ["소리", func(): pages.push(audio_page())]]}
+
+func set_autohide(on: bool) -> void:
+	Omni.settings.pad_autohide = on
+	Omni.save_settings()
+	update_controls()
+	pages.refresh()
 
 func set_portrait_panel(which: String) -> void:
 	if console != null:
@@ -526,10 +589,12 @@ func set_paused(p: bool) -> void:
 	menu_button.visible = not p
 	if touch != null:
 		touch.release_all()
-		touch.visible = not p
+		touch.visible = touch_shown() and not p
+	if gamepad != null:
+		gamepad.release_all()
 	if console != null:
 		console.release_sticky()
-		console.visible = not p and bezel.visible
+		console.visible = not p and is_portrait()
 	if p:
 		status_label.text = ""
 		pages.reset(root_page())
@@ -1024,14 +1089,16 @@ func handheld() -> void:
 			if c is Panel and c.anchor_top == c.anchor_bottom:
 				c.anchor_top = top
 				c.anchor_bottom = top
-	var portrait := touch != null and size.y > size.x * 1.2
-	body.visible = touch != null
-	bezel.visible = touch != null
+	var portrait := is_portrait()
+	# held sideways with a gamepad: nothing but the picture
+	var full := touch == null or (not portrait and not touch_shown())
+	body.visible = not full
+	bezel.visible = not full
 	if console != null:
 		console.visible = portrait and not paused
 	var m := 18.0
 	var frame := 14.0
-	if touch == null:
+	if full:
 		screen.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		return
 	if not portrait:
@@ -1061,4 +1128,5 @@ func handheld() -> void:
 		move_child(console, touch.get_index())
 	console.visible = not paused
 	touch.layout()
-	console.place.call_deferred(m + h, touch.top_y())
+	# without the touch pad the body reaches down to the menu button
+	console.place.call_deferred(m + h, touch.top_y() if touch_shown() else size.y - 72.0)
