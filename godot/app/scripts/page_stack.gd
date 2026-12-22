@@ -22,6 +22,7 @@ var body: VBoxContainer
 var related_row: HFlowContainer
 var result_row: HFlowContainer
 var allow_back_on_root := false
+var pad_hint: Label   # gamepad buttons, while one is in use (PadNav)
 
 func _init() -> void:
 	add_theme_constant_override("separation", 12)
@@ -69,6 +70,17 @@ func _init() -> void:
 	related_row.add_theme_constant_override("h_separation", 8)
 	related_row.add_theme_constant_override("v_separation", 8)
 	add_child(related_row)
+
+	pad_hint = UI.label("", 12, UI.MUTE)
+	pad_hint.autowrap_mode = TextServer.AUTOWRAP_OFF
+	pad_hint.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	pad_hint.visible = false
+	add_child(pad_hint)
+
+# not on a short screen (phone held sideways): the list needs the line
+func show_pad_hint(text: String) -> void:
+	pad_hint.text = text
+	pad_hint.visible = text != "" and get_viewport_rect().size.y >= 600
 
 # --- touch scrolling --------------------------------------------------------
 # Like a phone list: the list follows the finger once it moved more than a

@@ -388,6 +388,7 @@ func show_diagnostics(title: String) -> void:
 	copied.autowrap_mode = TextServer.AUTOWRAP_OFF
 	row.add_child(copied)
 	v.add_child(row)
+	layer.add_to_group("pad_modal")
 	add_child(layer)
 
 # Android back: opens the menu; in the menu it goes back a page, and from
@@ -533,6 +534,7 @@ func controls_page() -> Dictionary:
 		var pads := gamepad.summary() if gamepad != null else ""
 		body.add_child(UI.caption(("연결됨: " + pads) if pads != "" else "연결된 게임패드가 없습니다. 휴대폰이나 PC의 블루투스 설정에서 먼저 연결해 주세요."))
 		body.add_child(UI.caption("방향키나 왼쪽 스틱 = 방향, A·X = 트리거 A, B·Y = 트리거 B, START = 메뉴. MSX 조이스틱 1번으로 들어갑니다."))
+		body.add_child(UI.caption("메뉴에서: " + PadNav.HINT))
 		if touch != null:
 			var view: String = Omni.settings.get("gamepad_view", "auto")
 			body.add_child(UI.section("게임패드를 쓸 때 화면 패드"))

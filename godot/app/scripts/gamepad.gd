@@ -22,6 +22,7 @@ const BUTTONS := {
 var core: MsxCore
 var touch: TouchPad  # shows this pad's input, and may hold the same buttons; or null
 var devices := {}   # device id -> name
+var muted := {}     # [device, button] pressed in a menu: not the game's until let go
 var held := {}      # RetroPad button -> true, as last told to the core
 
 func _init(c: MsxCore) -> void:
@@ -30,6 +31,7 @@ func _init(c: MsxCore) -> void:
 func _ready() -> void:
 	for id in Input.get_connected_joypads():
 		devices[id] = name_of(id)
+	mute()
 	Input.joy_connection_changed.connect(on_connection)
 
 # some pads give no name
@@ -62,7 +64,9 @@ func poll() -> void:
 	var dir := Vector2.ZERO  # for the picture of the stick
 	for id in devices:
 		for b in BUTTONS:
-			if Input.is_joy_button_pressed(id, b):
+			if not Input.is_joy_button_pressed(id, b):
+				muted.erase([id, b])
+			elif not muted.has([id, b]):
 				now[BUTTONS[b]] = true
 		var stick := Vector2(Input.get_joy_axis(id, JOY_AXIS_LEFT_X), Input.get_joy_axis(id, JOY_AXIS_LEFT_Y))
 		if stick.length() > DEADZONE:
@@ -81,7 +85,15 @@ func poll() -> void:
 				int(now.has(TouchPad.DOWN)) - int(now.has(TouchPad.UP))).limit_length(1.0)
 		touch.show_gamepad(now, dir)
 
+# the A that chose "계속하기" must not also fire in the game
+func mute() -> void:
+	for id in devices:
+		for b in [JOY_BUTTON_A, JOY_BUTTON_B, JOY_BUTTON_X, JOY_BUTTON_Y]:
+			if Input.is_joy_button_pressed(id, b):
+				muted[[id, b]] = true
+
 func release_all() -> void:
+	mute()
 	apply({})
 	if touch != null:
 		touch.show_gamepad({}, Vector2.ZERO)
