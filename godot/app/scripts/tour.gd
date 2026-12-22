@@ -91,8 +91,29 @@ func gamepad_test(gv: GameView) -> void:
 	stick(0, 0)
 	print("gamepad: ", " ".join(got))
 	if gv.touch != null:
-		var hidden := not gv.touch.visible
+		# default: lit up in portrait, out of the way sideways
+		print("touch pad with gamepad: portrait %s, shown %s" % [gv.is_portrait(), gv.touch.visible])
 		await shot("06h-gamepad")
+		for style in ["dpad", "stick"]:
+			Omni.settings.pad = style
+			gv.set_gamepad_view("show")
+			stick(0.7, -0.7)
+			joy(JOY_BUTTON_A, true)
+			await msx_stick(gv)
+			await shot("06i-gamepad-lit-" + style)
+		# the finger lets go of A, the gamepad still holds it
+		gv.touch.press(TouchPad.A, true)
+		gv.touch.press(TouchPad.A, false)
+		var kept := await msx_stick(gv)
+		gv.touch.press(TouchPad.B, true)
+		stick(0, 0)
+		joy(JOY_BUTTON_A, false)
+		var finger := await msx_stick(gv)
+		gv.touch.press(TouchPad.B, false)
+		print("shared: gamepad %s, finger %s, none %s, lit %d" % [kept, finger, await msx_stick(gv), gv.touch.mirror.size()])
+		Omni.settings.pad = "dpad"
+		gv.set_gamepad_view("hide")
+		var hidden := not gv.touch.visible
 		var t := InputEventScreenTouch.new()
 		t.index = 0; t.position = gv.screen.get_global_rect().get_center(); t.pressed = true
 		Input.parse_input_event(t)
@@ -102,6 +123,7 @@ func gamepad_test(gv: GameView) -> void:
 		t = t.duplicate()
 		t.pressed = false
 		Input.parse_input_event(t)
+		gv.set_gamepad_view("auto")
 	# Start with A still held: the menu opens and nothing stays pressed
 	joy(JOY_BUTTON_A, true)
 	await msx_stick(gv)

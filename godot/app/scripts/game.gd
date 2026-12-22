@@ -52,7 +52,7 @@ func _ready() -> void:
 	bezel.add_theme_stylebox_override("panel", UI.screen_box(18, 0, Color.BLACK))
 	bezel.visible = false
 	add_child(bezel)
-	resized.connect(handheld)
+	resized.connect(update_controls)
 	screen = TextureRect.new()
 	screen.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	screen.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -179,6 +179,7 @@ func start_core() -> void:
 		add_child(touch)
 		move_child(touch, screen.get_index() + 1)
 	gamepad = Gamepad.new(core)
+	gamepad.touch = touch
 	add_child(gamepad)
 	gamepad.connected.connect(func(pad_name): use_gamepad(true, "게임패드 연결: " + pad_name))
 	gamepad.disconnected.connect(func(): use_gamepad(false, "게임패드 연결이 끊겼습니다"))
@@ -410,13 +411,17 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 
 # --- gamepad and touch pad -------------------------------------------------
-# While a real gamepad plays, the touch pad steps aside and the picture gets
-# the room. Touching the game brings it back (also the way out when a phone
+# While a real gamepad plays, the touch pad shows what it presses (Arthur
+# 12-22) or steps aside: by default shown in portrait, where its place is
+# free, and hidden sideways, where the picture gets the room. Touching the game brings it back (also the way out when a phone
 # lists something that is no gamepad as one); the gamepad's next press puts
 # it away again.
 
 func touch_shown() -> bool:
-	return touch != null and not (pad_in_use and Omni.settings.get("pad_autohide", true))
+	if touch == null or not pad_in_use:
+		return touch != null
+	var mode: String = Omni.settings.get("gamepad_view", "auto")
+	return mode == "show" or (mode == "auto" and is_portrait())
 
 func is_portrait() -> bool:
 	return touch != null and size.y > size.x * 1.2
@@ -529,12 +534,13 @@ func controls_page() -> Dictionary:
 		body.add_child(UI.caption(("연결됨: " + pads) if pads != "" else "연결된 게임패드가 없습니다. 휴대폰이나 PC의 블루투스 설정에서 먼저 연결해 주세요."))
 		body.add_child(UI.caption("방향키나 왼쪽 스틱 = 방향, A·X = 트리거 A, B·Y = 트리거 B, START = 메뉴. MSX 조이스틱 1번으로 들어갑니다."))
 		if touch != null:
-			var hides: bool = Omni.settings.get("pad_autohide", true)
+			var view: String = Omni.settings.get("gamepad_view", "auto")
 			body.add_child(UI.section("게임패드를 쓸 때 화면 패드"))
 			body.add_child(UI.chips([
-				UI.chip("숨기기", hides, func(): set_autohide(true)),
-				UI.chip("그대로 두기", not hides, func(): set_autohide(false))]))
-			body.add_child(UI.caption("숨겨도 게임 화면을 누르면 다시 나옵니다."))
+				UI.chip("세로만 표시", view == "auto", func(): set_gamepad_view("auto")),
+				UI.chip("항상 표시", view == "show", func(): set_gamepad_view("show")),
+				UI.chip("숨기기", view == "hide", func(): set_gamepad_view("hide"))]))
+			body.add_child(UI.caption("표시하면 게임패드로 누른 방향과 버튼에 불이 들어옵니다. 숨겨도 게임 화면을 누르면 다시 나옵니다."))
 		body.add_child(UI.section("세로 화면 몸체"))
 		var panel_now: String = Omni.settings.get("portrait_panel", "")
 		body.add_child(UI.chips([
@@ -543,8 +549,8 @@ func controls_page() -> Dictionary:
 			UI.chip("키보드 펼침", panel_now == "keys", func(): set_portrait_panel("keys"))])),
 		"related": [["화면", func(): pages.push(screen_page())], ["소리", func(): pages.push(audio_page())]]}
 
-func set_autohide(on: bool) -> void:
-	Omni.settings.pad_autohide = on
+func set_gamepad_view(mode: String) -> void:
+	Omni.settings.gamepad_view = mode
 	Omni.save_settings()
 	update_controls()
 	pages.refresh()

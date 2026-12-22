@@ -20,6 +20,7 @@ const BUTTONS := {
 }
 
 var core: MsxCore
+var touch: TouchPad  # shows this pad's input, and may hold the same buttons; or null
 var devices := {}   # device id -> name
 var held := {}      # RetroPad button -> true, as last told to the core
 
@@ -58,12 +59,14 @@ func _input(event: InputEvent) -> void:
 # what the pads hold now, told to the core as changes
 func poll() -> void:
 	var now := {}
+	var dir := Vector2.ZERO  # for the picture of the stick
 	for id in devices:
 		for b in BUTTONS:
 			if Input.is_joy_button_pressed(id, b):
 				now[BUTTONS[b]] = true
 		var stick := Vector2(Input.get_joy_axis(id, JOY_AXIS_LEFT_X), Input.get_joy_axis(id, JOY_AXIS_LEFT_Y))
 		if stick.length() > DEADZONE:
+			dir = stick.limit_length(1.0)
 			for b in TouchPad.directions(stick):
 				now[b] = true
 	# the MSX stick cannot point both ways at once
@@ -72,13 +75,20 @@ func poll() -> void:
 			now.erase(pair[0])
 			now.erase(pair[1])
 	apply(now)
+	if touch != null:
+		if dir == Vector2.ZERO:
+			dir = Vector2(int(now.has(TouchPad.RIGHT)) - int(now.has(TouchPad.LEFT)),
+				int(now.has(TouchPad.DOWN)) - int(now.has(TouchPad.UP))).limit_length(1.0)
+		touch.show_gamepad(now, dir)
 
 func release_all() -> void:
 	apply({})
+	if touch != null:
+		touch.show_gamepad({}, Vector2.ZERO)
 
 func apply(now: Dictionary) -> void:
 	for b in held:
-		if not now.has(b):
+		if not now.has(b) and not (touch != null and touch.held.has(b)):
 			core.set_pad(b, false)
 	for b in now:
 		if not held.has(b):
