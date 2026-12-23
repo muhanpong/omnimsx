@@ -26,6 +26,7 @@ public:
 	           const String& system_dir, const String& save_dir);
 	void stop();
 	void run_frame();                       // one emulated frame
+	void run_frames(int count);             // several, only the last ones drawn
 	Ref<ImageTexture> get_texture() const { return texture; }
 	void set_audio_playback(const Ref<AudioStreamGeneratorPlayback>& p) { playback = p; }
 	double get_fps() const;
@@ -71,6 +72,7 @@ private:
 	int64_t audio_in = 0, audio_pushed = 0, audio_dropped = 0;
 	int audio_peak = 0;
 	uint32_t pad_state = 0;
+	bool video_wanted = true;
 	void* keyboard_cb = nullptr;  // retro_keyboard_event_t
 	double fps = 60.0, sample_rate = 44100.0;
 	Dictionary options;

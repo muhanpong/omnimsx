@@ -263,14 +263,14 @@ func jog_test(gv: GameView) -> void:
 	await wait(20)
 	note("plays again after letting go", jog.past and msx_time(gv) > t1 and jog.end >= t0, "%.2f of %.2f" % [msx_time(gv), jog.end])
 	await shot("06k-jog-replay-" + ("portrait" if gv.is_portrait() else "landscape"))
-	# a slow device: quick moments while rolling, the exact one at rest
-	jog.exact_ms = 99.0
+	# previews while held, the full jump once let go
 	note("springs back", jog.x == 0.0, "%.1f" % jog.x)
 	await roll(gv, -2.6 * px)
 	note("handle follows the finger", absf(jog.x + 2.6 * px) < 1.0, "%.1f" % jog.x)
 	await root.get_tree().create_timer(0.3).timeout
-	note("slow device: exact at rest", absf(jog.current - jog.target) < 0.001 and not jog.moving, "%.2f of %.2f" % [jog.current, jog.target])
+	note("held: a preview of that moment", absf(jog.current - jog.target) < 0.001 and not jog.moving and jog.rough, "%.2f of %.2f" % [jog.current, jog.target])
 	await lift(gv, -2.6 * px)
+	note("let go: exact", not jog.rough)
 	await wait(30)
 	# held while the game cannot go back: it moves, and says why
 	jog.collecting = false
@@ -312,7 +312,6 @@ func jog_test(gv: GameView) -> void:
 	note("shuttle forward, 2 times", jog.gear == 2 and absf(rate - 2.0) < 0.3, "%.2f" % rate)
 	await lift(gv, slow)
 	await wait(40)
-	jog.exact_ms = 99.0           # also where jumps are slow
 	await roll(gv, jog.reach())   # further than now: to now, then ahead
 	# by the clock of the machine, not ours: a CI runner draws few frames a second
 	until = Time.get_ticks_msec() + 6000
@@ -328,6 +327,7 @@ func jog_test(gv: GameView) -> void:
 	note("forward past now", not jog.past and msx_time(gv) > t0 + 0.5, "%.2f" % msx_time(gv))
 	await lift(gv, jog.reach())
 	note("stops winding at once", not jog.busy() and jog.gear == 0)
+	print("jog timing: ", jog.summary())
 	await wait(20)
 	var t2 := msx_time(gv)
 	finger(jog.end_rect(-1).get_center(), true)
