@@ -297,7 +297,9 @@ func jog_test(gv: GameView) -> void:
 	await roll(gv, -jog.reach())
 	var gear := jog.gear
 	await shot("06n-shuttle-back-" + ("portrait" if gv.is_portrait() else "landscape"))
-	await root.get_tree().create_timer(1.5).timeout
+	var until := Time.get_ticks_msec() + 6000
+	while Time.get_ticks_msec() < until and jog.target > maxf(jog.begin, jog.end - JogShuttle.WINDOW):
+		await wait(1)
 	note("shuttle back, 8 times, to the start", gear == -8 and jog.target == maxf(jog.begin, jog.end - JogShuttle.WINDOW), "%.2f" % jog.target)
 	await lift(gv, -jog.reach())
 	await wait(40)
@@ -310,8 +312,18 @@ func jog_test(gv: GameView) -> void:
 	note("shuttle forward, 2 times", jog.gear == 2 and absf(rate - 2.0) < 0.3, "%.2f" % rate)
 	await lift(gv, slow)
 	await wait(40)
+	jog.exact_ms = 99.0           # also where jumps are slow
 	await roll(gv, jog.reach())   # further than now: to now, then ahead
-	await root.get_tree().create_timer(1.6).timeout
+	# by the clock of the machine, not ours: a CI runner draws few frames a second
+	until = Time.get_ticks_msec() + 6000
+	while Time.get_ticks_msec() < until and (jog.past or msx_time(gv) <= t0 + 0.5):
+		await wait(1)
+	var from := msx_time(gv)
+	until = Time.get_ticks_msec()
+	await root.get_tree().create_timer(1.0).timeout
+	var pace := (msx_time(gv) - from) * 1000.0 / (Time.get_ticks_msec() - until)
+	# how close it gets to 8 depends on this computer; more would be wrong
+	note("runs ahead, not over its speed", pace > 0.0 and pace < 9.0, "%.1f times" % pace)
 	await shot("06o-shuttle-ahead")
 	note("forward past now", not jog.past and msx_time(gv) > t0 + 0.5, "%.2f" % msx_time(gv))
 	await lift(gv, jog.reach())

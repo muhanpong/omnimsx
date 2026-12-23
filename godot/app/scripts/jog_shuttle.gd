@@ -26,7 +26,9 @@ const END := 44.0         # width of an end key
 const MOUSE := -2         # "touch index" of a mouse (DeX, Chromebook, desktop)
 const REST := 100         # ms without moving: time to show the exact moment
 const SLOW := 16.0        # ms a jump may take before previews get coarser
-const AHEAD := 8          # frames a step when running ahead of now
+const AHEAD := 48         # most frames the shuttle may owe past now
+const BUDGET := 24000     # microseconds a step may run ahead: on a slow phone
+                          # better fewer pictures than less speed
 
 var gv: GameView
 var rect := Rect2()       # the whole strip, set by GameView.handheld()
@@ -53,6 +55,7 @@ var jumps := 0
 var worst_ms := 0.0
 var snapshots := PackedFloat64Array()   # moments that are quick to reach
 var ahead := 0            # frames still to run past "now"
+var over := 0.0           # and the part of a frame left over
 var message := ""
 var message_until := 0
 var ticks := 0
@@ -141,9 +144,13 @@ func roll(seconds: float) -> void:
 	direction = 1 if seconds > 0 else -1
 	if seconds < 0:
 		ahead = 0
+		over = 0.0
 	target += seconds
 	if target > end:
-		ahead += int(round((target - end) * gv.core.get_fps()))
+		# parts of a frame add up: a step of the shuttle can be less than one
+		over += (target - end) * gv.core.get_fps()
+		ahead += int(over)
+		over -= int(over)
 		target = end
 	target = maxf(target, maxf(begin, end - WINDOW))
 	moving = true
@@ -189,7 +196,7 @@ func step() -> void:
 	if moving:
 		if Time.get_ticks_msec() < next_at:
 			return
-		if finger != -1 and exact_ms > SLOW and Time.get_ticks_msec() - rolled_at < REST:
+		if finger != -1 and exact_ms > SLOW and target < end and Time.get_ticks_msec() - rolled_at < REST:
 			var q := quick_moment(target)
 			if q >= 0 and absf(q - target) < 1.5:
 				if absf(q - current) > 0.05:
@@ -201,12 +208,16 @@ func step() -> void:
 			if not go_to(target):
 				return
 			exact_ms = lerpf(exact_ms, (Time.get_ticks_usec() - t0) / 1000.0, 0.5)
-	elif ahead > 0:
+	# in the same step: the shuttle moves the target again before the next one
+	if ahead > 0 and not moving:
 		if past:
 			read_times()
-		for i in mini(ahead, AHEAD):
+		var t1 := Time.get_ticks_usec()
+		while ahead > 0:
 			gv.core.run_frame()
 			ahead -= 1
+			if Time.get_ticks_usec() - t1 > BUDGET:
+				break
 		read_times()
 		target = current
 	if not busy():
