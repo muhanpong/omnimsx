@@ -46,6 +46,7 @@ var android: Object = null
 var syncing := false
 var sync_up_pending := false   # asked while another sync ran
 var game_running := false      # set by the game view
+var game_open := false         # the game view is up (main.gd): its screen direction holds
 var sync_down_pending := false
 
 func _ready() -> void:
@@ -239,6 +240,49 @@ func save_json(path: String, value: Variant) -> void:
 	var f := FileAccess.open(path, FileAccess.WRITE)
 	if f:
 		f.store_string(JSON.stringify(value, "\t"))
+
+# --- screen direction ------------------------------------------------------
+# While a game is on: "auto" follows the phone (and its rotation lock),
+# "landscape"/"portrait" stay that way round (both ways up). The launcher
+# always follows the phone.
+
+const ORIENTATIONS := [["auto", "자동"], ["landscape", "가로"], ["portrait", "세로"]]
+
+func can_rotate() -> bool:
+	return OS.has_feature("mobile") or OS.get_environment("OMNIMSX_TOUCH") != ""
+
+func orientation() -> String:
+	return settings.get("orientation", "auto")
+
+func set_orientation(mode: String) -> void:
+	settings["orientation"] = mode
+	save_settings()
+	if game_open:
+		apply_orientation(mode)
+
+func apply_orientation(mode: String) -> void:
+	if OS.has_feature("mobile"):
+		DisplayServer.screen_set_orientation({
+			"landscape": DisplayServer.SCREEN_SENSOR_LANDSCAPE,
+			"portrait": DisplayServer.SCREEN_SENSOR_PORTRAIT}.get(mode, DisplayServer.SCREEN_SENSOR))
+	elif can_rotate() and mode != "auto":
+		# a phone tried out on a desktop: turn the window instead
+		var win := get_window()
+		if (win.size.x > win.size.y) != (mode == "landscape"):
+			win.size = Vector2i(win.size.y, win.size.x)
+
+# 화면 방향 chips, for the in-game screen page and the launcher's defaults
+func build_orientation(body: VBoxContainer, changed: Callable) -> void:
+	if not can_rotate():
+		return
+	body.add_child(UI.section("게임 화면 방향"))
+	var list := []
+	for o in ORIENTATIONS:
+		list.append(UI.chip(o[1], orientation() == o[0], func():
+			set_orientation(o[0])
+			changed.call()))
+	body.add_child(UI.chips(list))
+	body.add_child(UI.caption("자동: 휴대폰을 돌리는 대로 (휴대폰의 회전 잠금을 따름) · 가로, 세로: 게임 중에는 그 방향으로 고정"))
 
 func save_settings() -> void:
 	save_json(ui_path("settings.json"), settings)

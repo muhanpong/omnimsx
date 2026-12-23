@@ -152,6 +152,50 @@ func gamepad_test(gv: GameView) -> void:
 	await root.get_tree().process_frame
 	gv.use_gamepad(false)
 
+# turning the phone: the picture, controls and menu lay themselves out for
+# the new direction, nothing stays pressed, and the choice is remembered
+func rotate_test(gv: GameView) -> void:
+	if gv.rotate_button == null or gv.touch == null:
+		return
+	var view := Rect2()
+	for i in 2:
+		gv.touch.press(TouchPad.A, true)
+		gv.touch.set_pad_dirs([TouchPad.RIGHT])
+		gv.rotate_button.pressed.emit()
+		for f in 6:
+			await root.get_tree().process_frame
+		view = Rect2(Vector2.ZERO, gv.size)
+		var fits := true
+		for c in [gv.screen, gv.rotate_button, gv.menu_button]:
+			fits = fits and view.encloses(c.get_global_rect())
+		var clear := true   # buttons on no other control
+		for b in [gv.rotate_button, gv.menu_button]:
+			var r: Rect2 = b.get_global_rect()
+			for c in [[gv.touch.a_center, gv.touch.button_radius], [gv.touch.b_center, gv.touch.button_radius], [gv.touch.pad_center, gv.touch.pad_radius]]:
+				var near: Vector2 = c[0].clamp(r.position, r.end)
+				clear = clear and near.distance_to(c[0]) >= c[1]
+			clear = clear and not gv.screen.get_global_rect().intersects(r)
+		clear = clear and not gv.rotate_button.get_global_rect().intersects(gv.menu_button.get_global_rect())
+		print("rotate: %s %dx%d, fits %s, clear %s, held %d, msx %s" % [Omni.orientation(), gv.size.x, gv.size.y, fits, clear, gv.touch.held.size(), await msx_stick(gv)])
+		await shot("06r-rotate-%d-%s" % [i + 1, Omni.orientation()])
+	# with the menu open: it stays open and fits, on the page it was on
+	gv.set_paused(true)
+	gv.pages.push(gv.screen_page())
+	gv.turn_screen()
+	for f in 6:
+		await root.get_tree().process_frame
+	print("rotate in menu: open %s, page %s, fits %s" % [gv.paused, gv.pages.title_label.text, Rect2(Vector2.ZERO, gv.size).encloses(gv.sheet.get_global_rect())])
+	await shot("07r-menu-" + Omni.orientation())
+	gv.pages.back()
+	await shot("07s-menu-" + Omni.orientation())
+	gv.turn_screen()
+	gv.set_paused(false)
+	for f in 6:
+		await root.get_tree().process_frame
+	gv.pick_orientation("auto")
+	var saved: Dictionary = Omni.load_json(Omni.ui_path("settings.json"), {})
+	print("rotate saved: ", saved.get("orientation"))
+
 func tap(button: int) -> void:
 	joy(button, true)
 	await root.get_tree().process_frame
@@ -242,7 +286,9 @@ func sheet_pad_test(gv: GameView) -> void:
 	log.append(on_text().get_slice(" ·", 0))
 	for i in 6:
 		await tap(JOY_BUTTON_DPAD_UP)
-	await tap(JOY_BUTTON_DPAD_LEFT)
+	for i in 6:   # the row is longer sideways
+		if on_text() != "계속하기":
+			await tap(JOY_BUTTON_DPAD_LEFT)
 	log.append(on_text())
 	joy(JOY_BUTTON_A, true)
 	log.append("playing" if not (await playing_after(gv)) else "still paused")
@@ -353,6 +399,7 @@ func run(r: Node, d: String) -> void:
 		await shot("06g-stick")
 		gv.touch.release_all()
 		Omni.settings.pad = "dpad"
+	await rotate_test(gv)
 	await gamepad_test(gv)
 	for h in gv.menu_button.get_children():
 		if h is Hold:

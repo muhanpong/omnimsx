@@ -17,6 +17,8 @@ var body: Control
 var bezel: Panel
 var console: ConsoleBody
 var menu_button: Button
+var rotate_button: Button   # phones only
+var was_portrait := false
 var menu_layer: Control
 var sheet: PanelContainer
 var pages: PageStack
@@ -52,7 +54,8 @@ func _ready() -> void:
 	bezel.add_theme_stylebox_override("panel", UI.screen_box(18, 0, Color.BLACK))
 	bezel.visible = false
 	add_child(bezel)
-	resized.connect(update_controls)
+	was_portrait = size.y > size.x
+	resized.connect(on_resized)
 	screen = TextureRect.new()
 	screen.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	screen.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -64,18 +67,9 @@ func _ready() -> void:
 	apply_screen_mode()
 
 	# quiet corner button, bottom right (like openMSX's OSD menu button)
-	menu_button = Button.new()
-	menu_button.icon = UI.tex("panel")
-	menu_button.focus_mode = Control.FOCUS_NONE
-	menu_button.custom_minimum_size = Vector2(UI.HIT, UI.HIT)
-	menu_button.add_theme_constant_override("icon_max_width", 24)
-	# a round, quiet key over the picture
-	menu_button.add_theme_stylebox_override("normal", UI.key(Color(UI.KEY_TOP, 0.6), 999, Color(UI.KEY_LIP, 0.6), 12, 3))
-	menu_button.add_theme_stylebox_override("hover", UI.key(Color(UI.KEY_HOVER, 0.85), 999, Color(UI.KEY_LIP, 0.85), 12, 3))
-	menu_button.add_theme_stylebox_override("pressed", UI.key(Color(UI.PRESS, 0.9), 999, Color(UI.KEY_LIP, 0.9), 12, 3, true))
-	menu_button.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	menu_button.position = Vector2(-64, -64)
+	menu_button = corner_button("panel")
 	menu_button.anchor_left = 1; menu_button.anchor_top = 1
+	menu_button.anchor_right = 1; menu_button.anchor_bottom = 1
 	menu_button.offset_left = -64; menu_button.offset_top = -64
 	menu_button.offset_right = -16; menu_button.offset_bottom = -16
 	menu_button.pressed.connect(func(): set_paused(true))
@@ -94,6 +88,16 @@ func _ready() -> void:
 		["리셋", do_reset],
 		["나가기", exit_game]])
 	add_child(menu_button)
+	if Omni.can_rotate():
+		# 회전: the other way round, and stay there; held: pick one
+		rotate_button = corner_button("rotate")
+		rotate_button.pressed.connect(turn_screen)
+		Hold.attach(rotate_button, func(): return [
+			["가로 고정", func(): pick_orientation("landscape")],
+			["세로 고정", func(): pick_orientation("portrait")],
+			["자동 회전", func(): pick_orientation("auto")]])
+		add_child(rotate_button)
+		place_rotate_button()
 
 	toast = UI.label("", 15, UI.FG)
 	var ts := UI.box(Color(UI.SURFACE2, 0.94), 12, UI.LINE_STRONG, 16)
@@ -118,6 +122,18 @@ func _ready() -> void:
 	await get_tree().process_frame
 	if is_inside_tree():
 		start_core()
+
+func corner_button(icon_name: String) -> Button:
+	var b := Button.new()
+	b.icon = UI.tex(icon_name)
+	b.focus_mode = Control.FOCUS_NONE
+	b.custom_minimum_size = Vector2(UI.HIT, UI.HIT)
+	b.add_theme_constant_override("icon_max_width", 24)
+	# a round, quiet key over the picture
+	b.add_theme_stylebox_override("normal", UI.key(Color(UI.KEY_TOP, 0.6), 999, Color(UI.KEY_LIP, 0.6), 12, 3))
+	b.add_theme_stylebox_override("hover", UI.key(Color(UI.KEY_HOVER, 0.85), 999, Color(UI.KEY_LIP, 0.85), 12, 3))
+	b.add_theme_stylebox_override("pressed", UI.key(Color(UI.PRESS, 0.9), 999, Color(UI.KEY_LIP, 0.9), 12, 3, true))
+	return b
 
 func _exit_tree() -> void:
 	if get_window().files_dropped.is_connected(on_drop):
@@ -427,6 +443,43 @@ func touch_shown() -> bool:
 func is_portrait() -> bool:
 	return touch != null and size.y > size.x * 1.2
 
+# --- turning the screen ----------------------------------------------------
+
+func turn_screen() -> void:
+	pick_orientation("landscape" if size.y > size.x else "portrait")
+
+func pick_orientation(mode: String) -> void:
+	Omni.set_orientation(mode)
+	show_toast({"landscape": "가로로 고정했습니다", "portrait": "세로로 고정했습니다"}.get(mode, "휴대폰을 돌리는 대로 따라갑니다"))
+
+# portrait: beside the menu button, under A/B; sideways: the top right
+# corner, clear of the thumb
+func place_rotate_button() -> void:
+	if rotate_button == null:
+		return
+	var up := size.y > size.x
+	var x := -124.0 if up else -64.0
+	var y := -64.0 if up else 16.0
+	rotate_button.anchor_left = 1; rotate_button.anchor_right = 1
+	rotate_button.anchor_top = 1 if up else 0
+	rotate_button.anchor_bottom = rotate_button.anchor_top
+	rotate_button.offset_left = x; rotate_button.offset_right = x + 48
+	rotate_button.offset_top = y; rotate_button.offset_bottom = y + 48
+
+func on_resized() -> void:
+	var up := size.y > size.x
+	if up != was_portrait:
+		was_portrait = up
+		# the controls move away from under the fingers: let go of all keys
+		if touch != null:
+			touch.release_all()
+		if console != null:
+			console.release_sticky()
+		if paused and pages.depth() == 1:
+			pages.refresh()   # the 가로로/세로로 tile
+	place_rotate_button()
+	update_controls()
+
 func use_gamepad(on: bool, message := "") -> void:
 	if message != "":
 		show_toast(message)
@@ -446,6 +499,8 @@ func _input(event: InputEvent) -> void:
 		return
 	if event is InputEventScreenTouch and event.pressed:
 		if menu_button.get_global_rect().has_point(event.position):
+			return
+		if rotate_button != null and rotate_button.get_global_rect().has_point(event.position):
 			return
 		if console != null and console.visible and console.covers(event.position):
 			return
@@ -588,6 +643,11 @@ func build_root(body: VBoxContainer) -> void:
 			var i := sources.find(current_source())
 			set_source(sources[(i + 1) % sources.size()])
 			set_paused(false)))
+	if Omni.can_rotate():
+		var up := size.y > size.x
+		row.add_child(UI.tile("rotate", "가로로" if up else "세로로", false, func():
+			turn_screen()
+			set_paused(false)))
 	row.add_child(UI.tile("exit", "나가기", false, exit_game))
 	body.add_child(row)
 
@@ -595,6 +655,8 @@ func set_paused(p: bool) -> void:
 	paused = p
 	menu_layer.visible = p
 	menu_button.visible = not p
+	if rotate_button != null:
+		rotate_button.visible = not p
 	if touch != null:
 		touch.release_all()
 		touch.visible = touch_shown() and not p
@@ -886,6 +948,7 @@ func build_screen(body: VBoxContainer) -> void:
 			pages.refresh()))
 	body.add_child(UI.chips(list))
 	body.add_child(UI.caption("선명: 픽셀을 그대로 · 부드럽게: 확대할 때 매끄럽게 · 스캔라인: 브라운관 줄무늬"))
+	Omni.build_orientation(body, pages.refresh)
 
 func apply_screen_mode() -> void:
 	var mode: String = Omni.settings.get("screen", "sharp")

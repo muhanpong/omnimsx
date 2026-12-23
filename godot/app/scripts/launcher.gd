@@ -444,5 +444,6 @@ func defaults_page() -> Dictionary:
 			body.add_child(UI.row("처음 값으로", "C-BIOS MSX2+, 확장 없음", "", func():
 				Omni.save_game_record(d.key, {})
 				Omni.scan_library()
-				pages.refresh())),
+				pages.refresh()))
+		Omni.build_orientation(body, pages.refresh),
 		"related": [["시스템 ROM", func(): pages.push(sysrom_page())]]}
