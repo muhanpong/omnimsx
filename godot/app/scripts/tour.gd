@@ -262,11 +262,42 @@ func jog_test(gv: GameView) -> void:
 	await wait(20)
 	note("plays again after letting go", jog.past and msx_time(gv) > t1 and jog.end >= t0, "%.2f of %.2f" % [msx_time(gv), jog.end])
 	await shot("06k-jog-replay-" + ("portrait" if gv.is_portrait() else "landscape"))
-	await roll(gv, 120)           # further than now: to now, then ahead
+	# a slow device: quick moments while rolling, the exact one at rest
+	jog.exact_ms = 99.0
+	var turned := jog.turned
+	await roll(gv, -53)
+	note("wheel follows the finger", absf(jog.turned - turned + 53) < 4.0, "%.1f" % (jog.turned - turned))
+	await root.get_tree().create_timer(0.3).timeout
+	note("slow device: exact at rest", absf(jog.current - jog.target) < 0.001 and not jog.moving, "%.2f of %.2f" % [jog.current, jog.target])
+	await lift(gv, -53)
+	# held while the game cannot go back: it turns, and says why
+	jog.collecting = false
+	turned = jog.turned
+	await wait(1)
+	var t3 := msx_time(gv)
+	await roll(gv, 40)
+	note("refused: turns and says why", absf(jog.turned - turned - 40) < 9.0 and jog.refused != "" and msx_time(gv) > t3, jog.refused)
+	await shot("06m-jog-refused")
+	await lift(gv, 40)
+	jog.collecting = true
+	# with a mouse
+	turned = jog.target
+	for e in [[true, 0], [null, -30], [false, -30]]:
+		var m: InputEvent = InputEventMouseMotion.new() if e[0] == null else InputEventMouseButton.new()
+		if e[0] != null:
+			m.button_index = MOUSE_BUTTON_LEFT
+			m.pressed = e[0]
+		m.position = on_window(jog.wheel_rect().get_center() + Vector2(e[1], 0))
+		Input.parse_input_event(m)
+		await wait(2)
+	note("mouse rolls it too", jog.finger == -1 and jog.past, "%.2f" % jog.target)
+	jog.read_times()
+	var ahead := (jog.end - jog.current + 2.0) / JogWheel.PER_PX
+	await roll(gv, ahead)         # further than now: to now, then ahead
 	await wait(20)
 	var t2 := msx_time(gv)
 	note("forward past now", not jog.past and t2 > t0 + 0.5, "%.2f" % t2)
-	await lift(gv, 120)
+	await lift(gv, ahead)
 	finger(jog.end_rect(-1).get_center(), true)
 	await wait(2)
 	finger(jog.end_rect(-1).get_center(), false)

@@ -378,6 +378,8 @@ func diagnostics_text() -> String:
 	lines.append("machine: " + Omni.machine_for(game))
 	lines.append("audio: " + audio_summary())
 	lines.append("perf: " + perf_summary())
+	if jog != null:
+		lines.append("jog wheel: " + jog.summary())
 	lines.append("user folder: " + Omni.folder_label() + (" (mirror " + Omni.user_dir + ")" if Omni.android != null else ""))
 	lines.append("--- core log ---")
 	if core:
