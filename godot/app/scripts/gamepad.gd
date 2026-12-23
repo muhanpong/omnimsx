@@ -8,6 +8,7 @@ extends Node
 
 signal connected(pad_name: String)
 signal disconnected
+signal pressing        # just before a button goes down in the game
 signal used            # a button or the stick moved
 signal menu_pressed    # Start
 
@@ -104,6 +105,7 @@ func apply(now: Dictionary) -> void:
 			core.set_pad(b, false)
 	for b in now:
 		if not held.has(b):
+			pressing.emit()
 			core.set_pad(b, true)
 	held = now
 

@@ -147,6 +147,12 @@ jobs:
           grep -q "second start extensions: slotexpander" run.log
           grep -q "blank media: d720 disk 737280, d360 disk 368640, hd32 hdd .*, hd96 hdd " run.log
           test -s shots/06-game.png && test -s shots/07-menu.png
+          # again as a touch screen: the jog wheel
+          export OMNIMSX_HOME=$PWD/home-touch OMNIMSX_SHOT=$PWD/shots/touch OMNIMSX_TOUCH=1
+          mkdir -p shots/touch home-touch
+          timeout 300 xvfb-run -a -s '-screen 0 1280x800x24' ~/godot/godot --path godot/app --rendering-driver opengl3 --audio-driver Dummy | tee run-touch.log
+          grep -q "jog ok: history again after loading" run-touch.log
+          ! grep "jog FAIL" run-touch.log
       - uses: actions/upload-artifact@v4
         if: matrix.target == 'linux'
         with:

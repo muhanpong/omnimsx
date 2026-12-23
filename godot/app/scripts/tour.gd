@@ -196,6 +196,116 @@ func rotate_test(gv: GameView) -> void:
 	var saved: Dictionary = Omni.load_json(Omni.ui_path("settings.json"), {})
 	print("rotate saved: ", saved.get("orientation"))
 
+# --- jog wheel ---------------------------------------------------------------
+
+# events come in window pixels, the UI may be scaled up
+func on_window(p: Vector2) -> Vector2:
+	return root.get_viewport().get_screen_transform() * p
+
+func finger(at: Vector2, down: bool, index := 3) -> void:
+	var t := InputEventScreenTouch.new()
+	t.index = index; t.position = on_window(at); t.pressed = down
+	Input.parse_input_event(t)
+
+func wait(n: int) -> void:
+	for i in n:
+		await root.get_tree().process_frame
+
+# rolls the wheel by so many pixels, finger still on it
+func roll(gv: GameView, px: float, steps := 6) -> void:
+	var at := gv.jog.wheel_rect().get_center()
+	finger(at, true)
+	await wait(1)
+	for i in steps:
+		var d := InputEventScreenDrag.new()
+		d.index = 3; d.position = on_window(at + Vector2(px * (i + 1) / steps, 0))
+		Input.parse_input_event(d)
+		await wait(2)
+
+func lift(gv: GameView, px: float) -> void:
+	finger(gv.jog.wheel_rect().get_center() + Vector2(px, 0), false)
+	await wait(2)
+
+func msx_time(gv: GameView) -> float:
+	return float(gv.cmd("machine_info time").result)
+
+# what the MSX reads on joystick port 1, also while a recording plays
+func port_a(gv: GameView) -> int:
+	return int(gv.cmd("debug read joystickports 0").result) & 63
+
+func note(what: String, ok: bool, detail := "") -> void:
+	print("jog %s: %s %s" % ["ok" if ok else "FAIL", what, detail])
+
+# back, forward, the recording playing again, taking over, ahead of now
+func jog_test(gv: GameView) -> void:
+	if gv.jog == null:
+		return
+	var jog := gv.jog
+	gv.set_process(false)
+	frames(gv, 60)
+	gv.touch.press(TouchPad.A, true)
+	frames(gv, 60)
+	gv.touch.press(TouchPad.A, false)
+	frames(gv, 240)
+	gv.set_process(true)
+	await wait(3)
+	var t0 := msx_time(gv)
+	await roll(gv, -90)           # 4.5 s: into the second A was held
+	await wait(4)
+	var t1 := msx_time(gv)
+	note("back", absf(t0 - t1 - 4.5) < 0.3, "%.2f -> %.2f" % [t0, t1])
+	note("recorded button is back", port_a(gv) == 47, str(port_a(gv)))
+	await wait(10)
+	note("held still while touched", absf(msx_time(gv) - t1) < 0.03, "%.2f" % msx_time(gv))
+	await shot("06j-jog-back-" + ("portrait" if gv.is_portrait() else "landscape"))
+	await lift(gv, -90)
+	await wait(20)
+	note("plays again after letting go", jog.past and msx_time(gv) > t1 and jog.end >= t0, "%.2f of %.2f" % [msx_time(gv), jog.end])
+	await shot("06k-jog-replay-" + ("portrait" if gv.is_portrait() else "landscape"))
+	await roll(gv, 120)           # further than now: to now, then ahead
+	await wait(20)
+	var t2 := msx_time(gv)
+	note("forward past now", not jog.past and t2 > t0 + 0.5, "%.2f" % t2)
+	await lift(gv, 120)
+	finger(jog.end_rect(-1).get_center(), true)
+	await wait(2)
+	finger(jog.end_rect(-1).get_center(), false)
+	await wait(4)
+	note("end key: 5 seconds back", absf(t2 - msx_time(gv) - 5.0) < 0.6, "%.2f" % msx_time(gv))
+	gv.touch.press(TouchPad.UP, true)
+	await wait(8)
+	var held := port_a(gv)
+	var ends := jog.read_times() and jog.end < t2 - 3.0
+	note("a press takes over", not jog.past and held == 62 and ends, "port %d, end %.2f" % [held, jog.end])
+	await shot("06l-jog-taken-over")
+	gv.touch.press(TouchPad.UP, false)
+	await wait(8)
+	note("and lets go", port_a(gv) == 63)
+	await roll(gv, -40)
+	await lift(gv, -40)
+	gv.set_paused(true)
+	note("menu opens at that moment", not jog.past and gv.cmd("dict get [reverse status] status").result == "enabled")
+	gv.pages.push(gv.controls_page())
+	await shot("07j-controls")
+	var small := gv.screen.size
+	gv.set_jog(false)
+	note("hidden", not jog.visible and gv.cmd("dict get [reverse status] status").result == "disabled" and (gv.is_portrait() or gv.screen.size.y > small.y))
+	gv.set_jog(true)
+	gv.set_paused(false)
+	gv.cmd("savestate " + gv.game.key + "_jog")
+	note("history again after loading", gv.cmd("loadstate " + gv.game.key + "_jog").ok and jog.collecting and gv.cmd("dict get [reverse status] status").result == "enabled")
+	DirAccess.remove_absolute(Omni.user_dir + "/savestates/" + gv.game.key + "_jog.oms")
+	if gv.is_portrait():
+		var free := true
+		for which in ["keys", "menu", ""]:
+			gv.console.show_panel(which)
+			await wait(4)
+			if jog.visible:
+				free = free and not jog.rect.intersects(gv.console.strip.get_global_rect()) and not jog.rect.intersects(gv.bezel.get_global_rect())
+			print("jog with panel '%s': shown %s, panel ends %.0f, pad starts %.0f" % [which, jog.visible, gv.console.panel.get_global_rect().end.y if which != "" else 0.0, gv.touch.top_y()])
+		note("clear of its neighbours", free)
+	gv.set_process(false)
+
 func tap(button: int) -> void:
 	joy(button, true)
 	await root.get_tree().process_frame
@@ -399,6 +509,7 @@ func run(r: Node, d: String) -> void:
 		await shot("06g-stick")
 		gv.touch.release_all()
 		Omni.settings.pad = "dpad"
+	await jog_test(gv)
 	await rotate_test(gv)
 	await gamepad_test(gv)
 	for h in gv.menu_button.get_children():
