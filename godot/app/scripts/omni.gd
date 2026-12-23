@@ -15,7 +15,10 @@ signal files_received(result: Dictionary)   # Android: "open with"/share
 const LAYOUT_MARK := "OmniMSX layout 1"
 const CART_EXT := ["rom", "ri", "mx1", "mx2", "col", "sg", "sc"]
 const DISK_EXT := ["dsk", "di1", "di2", "dmk", "xsa"]
-const TAPE_EXT := ["cas", "wav"]
+const TAPE_EXT := ["cas", "wav", "tsx"]
+const HDD_EXT := ["hdd", "sdc"]
+const RAW_EXT := ["img", "ima"]     # floppy or hard disk, by size
+const HDD_MIN := 3 << 20            # a .dsk larger than any floppy
 const DEFAULT_MACHINE := "C-BIOS_MSX2+"
 const CBIOS := [
 	{"id": "C-BIOS_MSX2+", "mf": "C-BIOS", "code": "MSX2+", "type": "MSX2+", "region": "int", "roms": [], "builtin": true},
@@ -166,10 +169,19 @@ func forget_crash() -> void:
 	crash_text = ""
 	DirAccess.rename_absolute(crash_log_path(), user_dir + "/logs/core-crash-seen.txt")
 
-# Android: the system file picker; chosen files arrive like "open with"
+# The system's file picker; chosen files arrive like "open with" (signal
+# files_received). False where the desktop has no such dialog.
+func can_pick_files() -> bool:
+	return android != null or DisplayServer.has_feature(DisplayServer.FEATURE_NATIVE_DIALOG_FILE)
+
 func pick_files() -> void:
 	if android != null:
 		android.pickFiles()
+	elif can_pick_files():
+		DisplayServer.file_dialog_show("파일 고르기", "", "", false, DisplayServer.FILE_DIALOG_MODE_OPEN_FILES, PackedStringArray(),
+			func(ok: bool, paths: PackedStringArray, _filter: int):
+				if ok and not paths.is_empty():
+					files_received.emit(receive(paths)))
 
 func take_received() -> void:
 	if android == null:
@@ -177,7 +189,7 @@ func take_received() -> void:
 	var paths: PackedStringArray = android.received()
 	if paths.is_empty():
 		return
-	var r := receive(paths)
+	var r := receive(paths, true)
 	for p in paths:
 		DirAccess.remove_absolute(p)
 	if game_running:
@@ -198,7 +210,7 @@ static func describe_received(r: Dictionary) -> String:
 
 func ensure_layout() -> void:
 	for d in ["share/systemroms", "share/software/roms", "share/software/disks",
-			"share/software/tapes", "savestates", "screenshots", "persistent"]:
+			"share/software/tapes", "share/software/harddisks", Media.MY_DIR, "savestates", "screenshots", "persistent"]:
 		DirAccess.make_dir_recursive_absolute(user_dir + "/" + d)
 	for d in ["openmsx", "ui/game", "system", "saves"]:
 		DirAccess.make_dir_recursive_absolute(data_dir + "/" + d)
@@ -422,8 +434,13 @@ static func list_files(dir: String, recursive: bool) -> PackedStringArray:
 				out.append_array(list_files(dir + "/" + sub, true))
 	return out
 
-static func kind_of(path: String) -> String:
+# size: of a file that is not on the disk (in a zip); else it is looked up
+static func kind_of(path: String, size := -1) -> String:
 	var ext := path.get_extension().to_lower()
+	if ext in HDD_EXT:
+		return "hdd"
+	if ext in RAW_EXT or ext == "dsk":
+		return "hdd" if (size if size >= 0 else FileAccess.get_size(path)) >= HDD_MIN else "disk"
 	if ext == "gz":
 		ext = path.get_basename().get_extension().to_lower()
 	if ext in CART_EXT:
@@ -452,10 +469,11 @@ func scan_library() -> void:
 	var games := {}
 	for path in list_files(user_dir + "/share/software", true):
 		var kind := kind_of(path)
-		if kind == "":
+		if kind == "" or path.begins_with(Media.my_dir() + "/"):
 			continue
 		var title := title_of(path)
-		var key := game_key(title)
+		# a hard disk is not one of the disks of a game of that name
+		var key := game_key(title) if kind != "hdd" else game_key(title).left(36) + "_HDD"
 		if not games.has(key):
 			games[key] = {"key": key, "title": title, "files": [], "kind": kind}
 		games[key].files.append(path)
@@ -480,18 +498,23 @@ func scan_library() -> void:
 # Removes a game's files from the user folder (and on Android from
 # Documents/OmniMSX), with its records and saves.
 func delete_game(g: Dictionary) -> void:
+	var paths: Array = g.files.duplicate()
+	for st in [autosave_name(g.key), g.key + "_quick"]:
+		for ext in [".oms", ".png"]:
+			paths.append(user_dir + "/savestates/" + st + ext)
+	DirAccess.remove_absolute(ui_path("game/%s.json" % g.key))
+	delete_files(paths)
+	scan_library()
+
+# deletes files of the user folder, on Android also from Documents/OmniMSX
+func delete_files(paths: Array) -> void:
 	var rels := PackedStringArray()
-	for f in g.files:
+	for f in paths:
+		if not FileAccess.file_exists(f):
+			continue
 		DirAccess.remove_absolute(f)
 		if f.begins_with(user_dir + "/"):
 			rels.append(f.trim_prefix(user_dir + "/"))
-	for st in [autosave_name(g.key), g.key + "_quick"]:
-		for ext in [".oms", ".png"]:
-			var rel: String = "savestates/" + st + ext
-			if FileAccess.file_exists(user_dir + "/" + rel):
-				DirAccess.remove_absolute(user_dir + "/" + rel)
-				rels.append(rel)
-	DirAccess.remove_absolute(ui_path("game/%s.json" % g.key))
 	if android != null and not rels.is_empty():
 		# the mirror would bring the files back otherwise; the folder lock
 		# may be held by a sync, so not on the main thread
@@ -499,7 +522,6 @@ func delete_game(g: Dictionary) -> void:
 		WorkerThreadPool.add_task(func():
 			for rel in rels:
 				a.deleteInFolder(rel))
-	scan_library()
 
 # Defaults for games that have no machine or extensions of their own
 # (Arthur 12-17): kept like a game's record, under this key
@@ -510,6 +532,81 @@ func machine_of(rec: Dictionary) -> String:
 		return rec.machine
 	return game_record(DEFAULTS_KEY).get("machine", DEFAULT_MACHINE)
 
+# --- what a game's media need -----------------------------------------------
+# C-BIOS starts cartridges only (it has no BASIC and no disk or tape
+# routines), so a disk, tape or hard disk needs a real machine; a hard disk
+# also needs its cartridge, whose DOS 2 / Nextor kernel wants 128 KB of
+# mapped memory. Checked in openMSX, all with a blank hard disk of ours:
+# NMS 8250 and FS-A1GT save on it, FS-A1WSX (64 KB) only with a memory
+# mapper extension.
+
+# machines to start such games with, when the user has not picked one
+const REAL_MACHINES := ["Panasonic_FS-A1WSX", "Panasonic_FS-A1WX", "Philips_NMS_8250", "Panasonic_FS-A1GT",
+	"Panasonic_FS-A1ST", "Philips_NMS_8255", "Philips_NMS_8245", "Sony_HB-F1XDJ", "Sony_HB-F1XV", "Sony_HB-F700P"]
+# hard disk cartridges the app plugs in by itself, best first
+const HDD_EXTENSIONS := ["SunriseIDE_Nextor", "ide"]
+
+# "fdc", "tape", "mapper" (for a hard disk): what the game's files and the
+# media put into its other slots need
+func media_needs(g: Dictionary) -> Array:
+	var kinds := [g.get("kind", "rom")]
+	for id in Media.remembered(game_record(g.key)):
+		kinds.append(Media.slot(id)[2])
+	var needs := []
+	for pair in [["disk", "fdc"], ["tape", "tape"], ["hdd", "mapper"]]:
+		if pair[0] in kinds:
+			needs.append(pair[1])
+	return needs
+
+func machine_has(id: String, needs: Array) -> bool:
+	var has: Array = machine_by_id(id).get("has", [])
+	return needs.all(func(n): return n in has)
+
+# a machine that can be started now and has all of it, or ""
+func suggest_machine(needs: Array) -> String:
+	for id in REAL_MACHINES:
+		if machine_has(id, needs) and machine_ready(machine_by_id(id)):
+			return id
+	for type in ["MSX2+", "MSXturboR", "MSX2", "MSX"]:
+		for m in machines:
+			if m.type == type and machine_has(m.id, needs) and machine_ready(m):
+				return m.id
+	return ""
+
+# the machine a game starts with: its own, else the default; a default
+# C-BIOS gives way to a real machine when the media need one
+func machine_for(g: Dictionary) -> String:
+	var rec := game_record(g.key)
+	var id := machine_of(rec)
+	if not rec.has("machine") and id.begins_with("C-BIOS"):
+		var needs := media_needs(g)
+		if not needs.is_empty():
+			var real := suggest_machine(needs)
+			if real != "":
+				return real
+	return id
+
+func is_hdd_extension(id: String) -> bool:
+	return extension_by_id(id).get("cat", "") == "hdd" or id == "Carnivore2"
+
+# the hard disk cartridge to plug in (its ROM is there), or ""
+func hdd_extension() -> String:
+	for id in HDD_EXTENSIONS:
+		if not extension_by_id(id).is_empty() and extension_ready(extension_by_id(id)):
+			return id
+	return ""
+
+# the extensions a game starts with, a hard disk cartridge added when it
+# has a hard disk and nothing to connect it to
+func exts_for(g: Dictionary) -> Array:
+	var exts := exts_of(game_record(g.key))
+	if "mapper" in media_needs(g) and not exts.any(is_hdd_extension) \
+			and not "hdd" in machine_by_id(machine_for(g)).get("has", []):
+		var id := hdd_extension()
+		if id != "":
+			exts = exts + [id]
+	return exts
+
 func exts_of(rec: Dictionary) -> Array:
 	if rec.has("exts"):
 		return rec.exts
@@ -518,7 +615,11 @@ func exts_of(rec: Dictionary) -> Array:
 # what media the machine takes, from its config (machines.json)
 func media_summary(m: Dictionary) -> String:
 	var parts := ["카트리지 슬롯 %d개" % machine_slots(m.id)]
+	if m.id.begins_with("C-BIOS"):
+		return "이 기종: " + parts[0] + " · 카트리지만 켭니다 (디스크, 테이프, 하드디스크는 실제 기종으로)"
 	parts.append("디스크 드라이브 있음" if "fdc" in m.get("has", []) else "디스크 드라이브 없음 (확장으로 추가)")
+	if not "tape" in m.get("has", []):
+		parts.append("테이프 없음")
 	return "이 기종: " + " · ".join(parts)
 
 func game_record(key: String) -> Dictionary:
@@ -538,16 +639,18 @@ func has_autosave(key: String) -> bool:
 # Sorts dropped files into the user folder: system ROMs (known sha1) to
 # share/systemroms, cartridges, disks and tapes to share/software/...
 # Same content already there: kept once; same name, other content: "name-2".
-func receive(paths: PackedStringArray) -> Dictionary:
+# "paths" in the result: where the media ended up (also those that were
+# there already). move: the files are ours to take (Android's inbox).
+func receive(paths: PackedStringArray, move := false) -> Dictionary:
 	var known_sysroms := {}
 	for m in machines + extensions:
 		for rom in m.get("roms", []):
 			for sha in rom[1]:
 				known_sysroms[sha] = true
-	var result := {"games": 0, "sysroms": 0, "same": 0, "skipped": 0, "zips": 0}
+	var result := {"games": 0, "sysroms": 0, "same": 0, "skipped": 0, "zips": 0, "paths": []}
 	for path in paths:
 		if DirAccess.dir_exists_absolute(path):
-			result = add_counts(result, receive(list_files(path, true)))
+			result = add_counts(result, receive(list_files(path, true), move))
 			continue
 		var ext := path.get_extension().to_lower()
 		if ext == "zip":
@@ -556,7 +659,8 @@ func receive(paths: PackedStringArray) -> Dictionary:
 			for k in r:
 				result[k] += r[k]
 			continue
-		var sha := sha1_of(path)
+		# no system ROM is that large: a hard disk image is not read for it
+		var sha := sha1_of(path) if FileAccess.get_size(path) <= 16 << 20 else ""
 		var dest_dir := ""
 		if known_sysroms.has(sha):
 			dest_dir = user_dir + "/share/systemroms"
@@ -565,10 +669,13 @@ func receive(paths: PackedStringArray) -> Dictionary:
 				"rom": dest_dir = user_dir + "/share/software/roms"
 				"disk": dest_dir = user_dir + "/share/software/disks"
 				"tape": dest_dir = user_dir + "/share/software/tapes"
+				"hdd": dest_dir = user_dir + "/share/software/harddisks"
 		if dest_dir == "":
 			result.skipped += 1
 			continue
-		var r := place(path, FileAccess.get_file_as_bytes(path), sha, dest_dir, path.get_file())
+		var r := place_file(path, sha, dest_dir, move)
+		if r != "skipped" and not dest_dir.ends_with("systemroms"):
+			result.paths.append(last_placed)
 		if r == "same":
 			result.same += 1
 		elif r == "skipped":
@@ -584,11 +691,11 @@ func receive(paths: PackedStringArray) -> Dictionary:
 static func add_counts(a: Dictionary, b: Dictionary) -> Dictionary:
 	var out := a.duplicate()
 	for k in b:
-		out[k] = out.get(k, 0) + b[k]
+		out[k] = out[k] + b[k] if out.has(k) else b[k]
 	return out
 
 func receive_zip(path: String, known_sysroms: Dictionary) -> Dictionary:
-	var r := {"games": 0, "sysroms": 0, "same": 0, "skipped": 0, "zips": 0}
+	var r := {"games": 0, "sysroms": 0, "same": 0, "skipped": 0, "zips": 0, "paths": []}
 	var zip := ZIPReader.new()
 	if zip.open(path) != OK:
 		r.skipped += 1
@@ -615,15 +722,17 @@ func receive_zip(path: String, known_sysroms: Dictionary) -> Dictionary:
 	for e in entries:
 		var name: String = e[0]
 		var dest := ""
-		var as_sys: bool = e[2] or (bios_set and (kind_of(name) == "rom" or name.get_extension().to_lower() in ["bin", "sc"]))
+		var as_sys: bool = e[2] or (bios_set and (kind_of(name, 0) == "rom" or name.get_extension().to_lower() in ["bin", "sc"]))
 		if as_sys:
 			dest = user_dir + "/share/systemroms"
-		elif kind_of(name) != "":
+		elif kind_of(name, 0) != "":
 			dest = set_dir
 		if dest == "":
 			r.skipped += 1
 			continue
-		var p := place(name, zip.read_file(name), e[1], dest, name.get_file())
+		var p := place(zip.read_file(name), e[1], dest, name.get_file())
+		if p != "skipped" and not as_sys:
+			r.paths.append(last_placed)
 		if p == "same":
 			r.same += 1
 		elif p == "placed":
@@ -633,19 +742,43 @@ func receive_zip(path: String, known_sysroms: Dictionary) -> Dictionary:
 	zip.close()
 	return r
 
-func place(_src: String, bytes: PackedByteArray, sha: String, dest_dir: String, file_name: String) -> String:
+var last_placed := ""   # the path place() or place_file() used
+
+# "" + a free name for the file, or "same" when it is there already
+func free_name(sha: String, dest_dir: String, file_name: String) -> Array:
 	DirAccess.make_dir_recursive_absolute(dest_dir)
 	var dest := dest_dir + "/" + file_name
 	var n := 2
 	while FileAccess.file_exists(dest):
 		if sha1_of(dest) == sha:
-			return "same"
+			return ["same", dest]
 		dest = "%s/%s-%d.%s" % [dest_dir, file_name.get_basename(), n, file_name.get_extension()]
 		n += 1
-	var f := FileAccess.open(dest, FileAccess.WRITE)
+	return ["", dest]
+
+func place(bytes: PackedByteArray, sha: String, dest_dir: String, file_name: String) -> String:
+	var found := free_name(sha, dest_dir, file_name)
+	last_placed = found[1]
+	if found[0] == "same":
+		return "same"
+	var f := FileAccess.open(last_placed, FileAccess.WRITE)
 	if f == null:
 		return "skipped"
-	f.store_buffer(bytes)
+	return "placed" if f.store_buffer(bytes) else "skipped"
+
+# the same for a file, copied piece by piece (hard disk images are large)
+func place_file(src: String, sha: String, dest_dir: String, move: bool) -> String:
+	if FileAccess.file_exists(dest_dir + "/" + src.get_file()) and sha == "":
+		sha = sha1_of(src)
+	var found := free_name(sha, dest_dir, src.get_file())
+	last_placed = found[1]
+	if src == last_placed or found[0] == "same":
+		return "same"
+	if move and DirAccess.rename_absolute(src, last_placed) == OK:
+		return "placed"
+	if DirAccess.copy_absolute(src, last_placed) != OK:
+		DirAccess.remove_absolute(last_placed)
+		return "skipped"
 	return "placed"
 
 
