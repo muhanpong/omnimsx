@@ -113,11 +113,11 @@ func run(r: Node, d: String) -> void:
 	gv.media.create("diska", "d720")
 	var blank := gv.media.path_in("diska")
 	check("blank disk in A", blank.begins_with(Media.my_dir()) and FileAccess.get_size(blank) == 737280, blank)
-	frames(200)   # the disk in for a while, for the jog wheel below
+	frames(200)   # the disk in for a while, for the jog shuttle below
 	type("10 PRINT 1\rSAVE\"A:T.BAS\"\r")
 	check("BASIC saved on the blank disk", dir_of("diska").contains("t.bas"), dir_of("diska"))
 	await shot("m12-saved")
-	# back before the save with the jog wheel: openMSX protects the newer
+	# back before the save with the jog shuttle: openMSX protects the newer
 	# disk, playing on from there makes it writable again
 	if gv.jog != null:
 		jog_back(10.0)

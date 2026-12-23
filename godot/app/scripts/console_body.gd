@@ -142,7 +142,7 @@ func show_panel(which: String) -> void:
 		panel.add_child(keyboard())
 	if is_inside_tree():
 		layout_panel()
-		gv.handheld.call_deferred()   # the jog wheel may have to make room
+		gv.handheld.call_deferred()   # the jog shuttle may have to make room
 
 # would the open keyboard have room if the body started at this height?
 func fits(top: float, bottom: float) -> bool:

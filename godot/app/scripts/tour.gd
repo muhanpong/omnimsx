@@ -196,7 +196,7 @@ func rotate_test(gv: GameView) -> void:
 	var saved: Dictionary = Omni.load_json(Omni.ui_path("settings.json"), {})
 	print("rotate saved: ", saved.get("orientation"))
 
-# --- jog wheel ---------------------------------------------------------------
+# --- jog shuttle ---------------------------------------------------------------
 
 # events come in window pixels, the UI may be scaled up
 func on_window(p: Vector2) -> Vector2:
@@ -211,9 +211,9 @@ func wait(n: int) -> void:
 	for i in n:
 		await root.get_tree().process_frame
 
-# rolls the wheel by so many pixels, finger still on it
+# pushes the handle by so many pixels, finger still on it
 func roll(gv: GameView, px: float, steps := 6) -> void:
-	var at := gv.jog.wheel_rect().get_center()
+	var at := gv.jog.track().get_center()
 	finger(at, true)
 	await wait(1)
 	for i in steps:
@@ -223,7 +223,7 @@ func roll(gv: GameView, px: float, steps := 6) -> void:
 		await wait(2)
 
 func lift(gv: GameView, px: float) -> void:
-	finger(gv.jog.wheel_rect().get_center() + Vector2(px, 0), false)
+	finger(gv.jog.track().get_center() + Vector2(px, 0), false)
 	await wait(2)
 
 func msx_time(gv: GameView) -> float:
@@ -250,7 +250,8 @@ func jog_test(gv: GameView) -> void:
 	gv.set_process(true)
 	await wait(3)
 	var t0 := msx_time(gv)
-	await roll(gv, -90)           # 4.5 s: into the second A was held
+	var px := 1.0 / jog.per_px()  # pixels for a second
+	await roll(gv, -4.5 * px)     # into the second A was held
 	await wait(4)
 	var t1 := msx_time(gv)
 	note("back", absf(t0 - t1 - 4.5) < 0.3, "%.2f -> %.2f" % [t0, t1])
@@ -258,46 +259,65 @@ func jog_test(gv: GameView) -> void:
 	await wait(10)
 	note("held still while touched", absf(msx_time(gv) - t1) < 0.03, "%.2f" % msx_time(gv))
 	await shot("06j-jog-back-" + ("portrait" if gv.is_portrait() else "landscape"))
-	await lift(gv, -90)
+	await lift(gv, -4.5 * px)
 	await wait(20)
 	note("plays again after letting go", jog.past and msx_time(gv) > t1 and jog.end >= t0, "%.2f of %.2f" % [msx_time(gv), jog.end])
 	await shot("06k-jog-replay-" + ("portrait" if gv.is_portrait() else "landscape"))
 	# a slow device: quick moments while rolling, the exact one at rest
 	jog.exact_ms = 99.0
-	var turned := jog.turned
-	await roll(gv, -53)
-	note("wheel follows the finger", absf(jog.turned - turned + 53) < 4.0, "%.1f" % (jog.turned - turned))
+	note("springs back", jog.x == 0.0, "%.1f" % jog.x)
+	await roll(gv, -2.6 * px)
+	note("handle follows the finger", absf(jog.x + 2.6 * px) < 1.0, "%.1f" % jog.x)
 	await root.get_tree().create_timer(0.3).timeout
 	note("slow device: exact at rest", absf(jog.current - jog.target) < 0.001 and not jog.moving, "%.2f of %.2f" % [jog.current, jog.target])
-	await lift(gv, -53)
-	# held while the game cannot go back: it turns, and says why
+	await lift(gv, -2.6 * px)
+	await wait(30)
+	# held while the game cannot go back: it moves, and says why
 	jog.collecting = false
-	turned = jog.turned
 	await wait(1)
 	var t3 := msx_time(gv)
 	await roll(gv, 40)
-	note("refused: turns and says why", absf(jog.turned - turned - 40) < 9.0 and jog.refused != "" and msx_time(gv) > t3, jog.refused)
+	note("refused: moves and says why", absf(jog.x - 40) < 1.0 and jog.refused != "" and msx_time(gv) > t3, jog.refused)
 	await shot("06m-jog-refused")
 	await lift(gv, 40)
 	jog.collecting = true
 	# with a mouse
-	turned = jog.target
+	await wait(30)
 	for e in [[true, 0], [null, -30], [false, -30]]:
 		var m: InputEvent = InputEventMouseMotion.new() if e[0] == null else InputEventMouseButton.new()
 		if e[0] != null:
 			m.button_index = MOUSE_BUTTON_LEFT
 			m.pressed = e[0]
-		m.position = on_window(jog.wheel_rect().get_center() + Vector2(e[1], 0))
+		m.position = on_window(jog.track().get_center() + Vector2(e[1], 0))
 		Input.parse_input_event(m)
 		await wait(2)
-	note("mouse rolls it too", jog.finger == -1 and jog.past, "%.2f" % jog.target)
-	jog.read_times()
-	var ahead := (jog.end - jog.current + 2.0) / JogWheel.PER_PX
-	await roll(gv, ahead)         # further than now: to now, then ahead
+	note("mouse moves it too", jog.finger == -1 and jog.past, "%.2f" % jog.target)
+	# the shuttle: to the end of its way, it winds until the history ends
+	await wait(30)
+	await roll(gv, -jog.reach())
+	var gear := jog.gear
+	await shot("06n-shuttle-back-" + ("portrait" if gv.is_portrait() else "landscape"))
+	await root.get_tree().create_timer(1.5).timeout
+	note("shuttle back, 8 times, to the start", gear == -8 and jog.target == maxf(jog.begin, jog.end - JogShuttle.WINDOW), "%.2f" % jog.target)
+	await lift(gv, -jog.reach())
+	await wait(40)
+	var slow := jog.reach() * 0.6
+	await roll(gv, slow)
+	var at0 := jog.target
+	var ms0 := Time.get_ticks_msec()
+	await root.get_tree().create_timer(0.8).timeout
+	var rate := (jog.target - at0) * 1000.0 / (Time.get_ticks_msec() - ms0)
+	note("shuttle forward, 2 times", jog.gear == 2 and absf(rate - 2.0) < 0.3, "%.2f" % rate)
+	await lift(gv, slow)
+	await wait(40)
+	await roll(gv, jog.reach())   # further than now: to now, then ahead
+	await root.get_tree().create_timer(1.6).timeout
+	await shot("06o-shuttle-ahead")
+	note("forward past now", not jog.past and msx_time(gv) > t0 + 0.5, "%.2f" % msx_time(gv))
+	await lift(gv, jog.reach())
+	note("stops winding at once", not jog.busy() and jog.gear == 0)
 	await wait(20)
 	var t2 := msx_time(gv)
-	note("forward past now", not jog.past and t2 > t0 + 0.5, "%.2f" % t2)
-	await lift(gv, ahead)
 	finger(jog.end_rect(-1).get_center(), true)
 	await wait(2)
 	finger(jog.end_rect(-1).get_center(), false)
