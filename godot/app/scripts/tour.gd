@@ -65,6 +65,58 @@ func stick(x: float, y: float) -> void:
 		e.device = 5; e.axis = a[0]; e.axis_value = a[1]
 		Input.parse_input_event(e)
 
+func thumb(gv: GameView, at: Vector2, how: String) -> void:
+	var e: InputEvent
+	if how == "drag":
+		e = InputEventScreenDrag.new()
+	else:
+		e = InputEventScreenTouch.new()
+		e.pressed = how == "down"
+	e.index = 3
+	e.position = gv.touch.pad_center + at
+	gv.touch._input(e)
+
+# the touch stick: the picture must follow every move of the thumb, and a
+# thumb trembling on the border of two directions must not switch them
+func touch_stick_test(gv: GameView) -> void:
+	Omni.settings.pad = "stick"
+	var t := gv.touch
+	var r := t.pad_radius * 0.45
+	var draws := [0]
+	var count := func(): draws[0] += 1
+	t.draw.connect(count)
+	await RenderingServer.frame_post_draw
+	thumb(gv, Vector2(r, 0), "down")
+	var landed := (t.knob + t.slip).length() / r
+	for i in 30:
+		await root.get_tree().process_frame
+	draws[0] = 0
+	for i in 20:   # 20 degrees, all of them "right"
+		thumb(gv, Vector2.RIGHT.rotated(deg_to_rad(i + 1.0)) * r, "drag")
+		await root.get_tree().process_frame
+	await RenderingServer.frame_post_draw
+	var followed: int = draws[0]
+	var changes := 0
+	var was := t.pad_dir
+	for i in 20:
+		thumb(gv, Vector2.RIGHT.rotated(deg_to_rad(19.5 if i % 2 == 0 else 25.5)) * r, "drag")
+		if t.pad_dir != was:
+			changes += 1
+			was = t.pad_dir
+	var around := []
+	for i in 8:
+		thumb(gv, Vector2.RIGHT.rotated(i * PI / 4.0) * r, "drag")
+		around.append(t.pad_dir == TouchPad.directions(Vector2.RIGHT.rotated(i * PI / 4.0)))
+	thumb(gv, Vector2.ZERO, "up")
+	var left := (t.knob + t.slip).length() / r
+	var held := t.held.size()
+	for i in 60:
+		await root.get_tree().process_frame
+	print("touch stick: lands from %.1f, redrawn %s, border changes %d, 8 directions %s, let go from %.1f to %.1f, held %d" % [
+		landed, followed >= 18, changes, not false in around, left, (t.knob + t.slip).length() / r, held])
+	t.draw.disconnect(count)
+	Omni.settings.pad = "dpad"
+
 # PSG register 14, bits 0-5 (0 = pressed): up, down, left, right, A, B
 func msx_stick(gv: GameView) -> String:
 	await root.get_tree().process_frame
@@ -568,10 +620,9 @@ func run(r: Node, d: String) -> void:
 			gv.console.show_panel("")
 		Omni.settings.pad = "stick"
 		gv.touch.set_pad(gv.touch.pad_center + Vector2(60, -60))
-		gv.touch.queue_redraw()
 		await shot("06g-stick")
 		gv.touch.release_all()
-		Omni.settings.pad = "dpad"
+		await touch_stick_test(gv)
 	await jog_test(gv)
 	await rotate_test(gv)
 	await gamepad_test(gv)
