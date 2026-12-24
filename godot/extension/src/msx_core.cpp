@@ -213,6 +213,7 @@ struct Api {
 	void (*set_audio_sample)(retro_audio_sample_t);
 	void (*set_audio_sample_batch)(retro_audio_sample_batch_t);
 	void (*set_input_poll)(retro_input_poll_t);
+	void (*set_controller_port_device)(unsigned, unsigned);
 	void (*set_input_state)(retro_input_state_t);
 	void (*init)();
 	void (*deinit)();
@@ -294,6 +295,13 @@ unsigned to_retrok(int k) {
 	case KEY_HOME: return RETROK_HOME;
 	case KEY_INSERT: return RETROK_INSERT;
 	case KEY_DELETE: return RETROK_DELETE;
+	case KEY_BRACKETLEFT: return RETROK_LEFTBRACKET;
+	case KEY_BRACKETRIGHT: return RETROK_RIGHTBRACKET;
+	case KEY_BACKSLASH: return RETROK_BACKSLASH;
+	case KEY_QUOTELEFT: return RETROK_BACKQUOTE;
+	case KEY_CAPSLOCK: return RETROK_CAPSLOCK;
+	case KEY_PAGEUP: return RETROK_PAGEUP;
+	case KEY_PAGEDOWN: return RETROK_PAGEDOWN;
 	default: return RETROK_UNKNOWN;
 	}
 }
@@ -332,6 +340,7 @@ bool MsxCore::do_start(const String& core_path, const String& content) {
 	if (!handle) { report_error(String("dlopen ") + core_path + ": " + dlerror()); return false; }
 	LOAD(set_environment) LOAD(set_video_refresh) LOAD(set_audio_sample)
 	LOAD(set_audio_sample_batch) LOAD(set_input_poll) LOAD(set_input_state)
+	LOAD(set_controller_port_device)
 	LOAD(init) LOAD(deinit) LOAD(load_game) LOAD(unload_game) LOAD(run) LOAD(reset)
 	LOAD(get_system_av_info) LOAD(serialize_size) LOAD(serialize) LOAD(unserialize)
 
@@ -403,6 +412,8 @@ void MsxCore::do_stop() {
 	if (loaded) { Busy busy("retro_unload_game"); api.unload_game(); api.deinit(); loaded = false; }
 	keyboard_cb = nullptr;
 	pad_state = 0;
+	turbos.clear();
+	turbo_pads = 0;
 	// The core stays loaded for the life of the process: openMSX's Tcl
 	// points the C library's environment at its own copy, and threads or
 	// handlers may outlive the game; after an unload the next getenv()
@@ -417,7 +428,12 @@ void MsxCore::do_stop() {
 	}
 }
 
-void MsxCore::do_frame() { if (loaded) { Busy busy("retro_run"); api.run(); } }
+void MsxCore::do_frame() {
+	if (!loaded) return;
+	Busy busy("retro_run");
+	turbo_frame();
+	api.run();
+}
 
 // Fast forward: drawing the frames nobody gets to see is about half the work.
 // The last two are drawn, not one, because the core decides at a frame's
@@ -606,6 +622,52 @@ void MsxCore::set_pad(int button, bool pressed) {
 	if (pressed) pad_state |= (1u << button); else pad_state &= ~(1u << button);
 }
 
+void MsxCore::set_turbo(int code, bool is_key, int half_frames) {
+	if (!loaded) return;
+	int id = code;
+	if (is_key) {
+		unsigned rk = to_retrok(code);
+		if (rk == RETROK_UNKNOWN) return;
+		id = TURBO_KEY + (int)rk;
+	} else if (code < 0 || code > 15) {
+		return;
+	}
+	EmuThread::get().post([this, id, half_frames] {
+		auto it = turbos.find(id);
+		if (half_frames > 0) {
+			turbos[id].half = half_frames;
+		} else if (it != turbos.end()) {
+			if (it->second.down) turbo_press(id, false);
+			turbos.erase(it);
+		}
+	});
+}
+
+void MsxCore::turbo_press(int id, bool down) {
+	if (id < TURBO_KEY) {
+		if (down) turbo_pads |= 1u << id; else turbo_pads &= ~(1u << id);
+	} else if (keyboard_cb) {
+		unsigned rk = unsigned(id - TURBO_KEY);
+		reinterpret_cast<retro_keyboard_event_t>(keyboard_cb)(down, rk, rk < 128 ? rk : 0, 0);
+	}
+}
+
+// before each MSX frame
+void MsxCore::turbo_frame() {
+	for (auto& [id, t] : turbos) {
+		const bool down = (t.count++ / t.half) % 2 == 0;
+		if (down != t.down) turbo_press(id, down);
+		t.down = down;
+	}
+}
+
+void MsxCore::set_port_device(int port, int device) {
+	if (!loaded) return;
+	EmuThread::get().post([port, device] {
+		api.set_controller_port_device((unsigned)port, (unsigned)device);
+	});
+}
+
 bool MsxCore::on_environment(unsigned cmd, void* data) {
 	switch (cmd) {
 	case RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY:
@@ -715,8 +777,9 @@ size_t MsxCore::on_audio(const int16_t* data, size_t frames) {
 
 int16_t MsxCore::on_input(unsigned port, unsigned device, unsigned, unsigned id) {
 	if (port != 0 || device != RETRO_DEVICE_JOYPAD) return 0;
-	if (id == RETRO_DEVICE_ID_JOYPAD_MASK) return (int16_t)pad_state;
-	return (pad_state >> id) & 1;
+	const uint32_t held = pad_state | turbo_pads;
+	if (id == RETRO_DEVICE_ID_JOYPAD_MASK) return (int16_t)held;
+	return (held >> id) & 1;
 }
 
 void MsxCore::_bind_methods() {
@@ -747,6 +810,8 @@ void MsxCore::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_audio_stats"), &MsxCore::get_audio_stats);
 	ClassDB::bind_method(D_METHOD("key_event", "godot_keycode", "pressed"), &MsxCore::key_event);
 	ClassDB::bind_method(D_METHOD("set_pad", "button", "pressed"), &MsxCore::set_pad);
+	ClassDB::bind_method(D_METHOD("set_turbo", "code", "is_key", "half_frames"), &MsxCore::set_turbo);
+	ClassDB::bind_method(D_METHOD("set_port_device", "port", "device"), &MsxCore::set_port_device);
 	ClassDB::bind_method(D_METHOD("save_state"), &MsxCore::save_state);
 	ClassDB::bind_method(D_METHOD("load_state", "data"), &MsxCore::load_state);
 	ClassDB::bind_method(D_METHOD("get_frame_size"), &MsxCore::get_frame_size);

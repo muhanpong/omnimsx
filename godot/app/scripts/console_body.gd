@@ -17,6 +17,11 @@ var panel: PanelContainer
 var menu_toggle: Button
 var keys_toggle: Button
 var sticky := {}  # modifier keycode -> Button, held until the next key
+var keys := []    # [Button, keycode, text] of the keys that can be dragged (Flick)
+var flick := Flick.new()
+var flick_key: Button   # the key under the finger, or null
+var flick_code := 0
+var pointer := Vector2.ZERO   # from the events: the viewport's own is late with touches
 
 const KEY_ROWS := [
 	[["ESC", KEY_ESCAPE], ["1", KEY_1], ["2", KEY_2], ["3", KEY_3], ["4", KEY_4], ["5", KEY_5], ["6", KEY_6], ["7", KEY_7], ["8", KEY_8], ["9", KEY_9], ["0", KEY_0], ["BS", KEY_BACKSPACE]],
@@ -52,6 +57,7 @@ func _ready() -> void:
 	panel.add_theme_stylebox_override("panel", UI.screen_box(14, 10))
 	add_child(panel)
 	show_panel(Omni.settings.get("portrait_panel", ""))
+	gv.controls.changed.connect(mark_keys)
 
 func place(top: float, bottom: float) -> void:
 	top_y = top
@@ -105,26 +111,76 @@ func key_button(text: String, code: int, wide := false) -> Button:
 		b.toggled.connect(func(on: bool):
 			if on:
 				gv.jog.take_over()
-			gv.core.key_event(code, on)
+			gv.controls.hold("s:%d" % code, on)
 			if on:
 				sticky[code] = b
 			else:
 				sticky.erase(code))
 	else:
 		b.button_down.connect(func():
+			flick_key = b
+			flick_code = code
+			flick.begin(b, pointer, gv.touch != null and not gv.touch.pad_dir.is_empty())
 			gv.jog.take_over()
-			gv.core.key_event(code, true))
+			gv.controls.hold("s:%d" % code, true))
 		b.button_up.connect(func():
-			gv.core.key_event(code, false)
-			release_sticky())
+			gv.controls.hold("s:%d" % code, false)
+			release_sticky()
+			if flick_key == b:
+				end_flick())
+		keys.append([b, code, text])
+		mark_key(b, code, text)
 	return b
+
+# what a key presses now, if it is not its own, and its turbo
+func mark_key(b: Button, code: int, text: String) -> void:
+	var src := "s:%d" % code
+	b.text = gv.controls.target_name(gv.controls.target(src)) if gv.controls.assigned(src) else text
+	var turbo: int = gv.controls.turbo_of(src)
+	if turbo > 0:
+		b.text += "\n" + Controls.RATE_NAMES[turbo]
+	b.add_theme_font_size_override("font_size", 9 if turbo > 0 else (13 if b.text.length() <= 2 else 10))
+	b.add_theme_constant_override("line_spacing", -4)
+	for c in ["font_color", "font_hover_color", "font_pressed_color"]:
+		if turbo > 0:
+			b.add_theme_color_override(c, UI.ACCENT)
+		else:
+			b.remove_theme_color_override(c)
+
+func mark_keys() -> void:
+	keys = keys.filter(func(k): return is_instance_valid(k[0]) and not k[0].is_queued_for_deletion())
+	for k in keys:
+		mark_key(k[0], k[1], k[2])
+
+func _input(event: InputEvent) -> void:
+	if event is InputEventMouse:
+		pointer = event.position
+	if flick_key == null or not event is InputEventMouseMotion:
+		return
+	if not is_instance_valid(flick_key):
+		flick_key = null
+		return
+	var src := "s:%d" % flick_code
+	if flick.move(event.position, gv.controls.turbo_of(src) > 0):
+		gv.controls.hold(src, false)
+	if flick.way != "":
+		gv.show_flick(src, flick, flick_key.get_global_rect().get_center(), event.position)
+
+func end_flick() -> void:
+	var b := flick_key
+	flick_key = null
+	var dragged := flick.way != ""
+	var steps := flick.steps
+	var got := flick.end(b, pointer)
+	if dragged:
+		gv.flicked("s:%d" % flick_code, got, steps, b.get_global_rect().get_center())
 
 func release_sticky() -> void:
 	for code in sticky.keys():
 		var b: Button = sticky[code]
 		sticky.erase(code)
 		b.set_pressed_no_signal(false)
-		gv.core.key_event(code, false)
+		gv.controls.hold("s:%d" % code, false)
 
 func show_panel(which: String) -> void:
 	Omni.settings.portrait_panel = which

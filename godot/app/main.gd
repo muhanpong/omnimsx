@@ -6,7 +6,8 @@ extends Control
 # (they need system ROMs: Philips NMS 8250 and Sunrise IDE Nextor),
 # with OMNIMSX_TOUR=advanced those of 고급 설정 in scripts/advanced_tour.gd,
 # with OMNIMSX_TOUR=state those of saved states in scripts/state_tour.gd,
-# with OMNIMSX_TOUR=picture those of the picture size in scripts/picture_tour.gd.
+# with OMNIMSX_TOUR=picture those of the picture size in scripts/picture_tour.gd,
+# with OMNIMSX_TOUR=controls those of buttons and turbo in scripts/controls_tour.gd.
 
 var launcher: Launcher
 var game_view: GameView
@@ -26,7 +27,7 @@ func _ready() -> void:
 	if shot_dir == "" and Omni.android != null and Omni.android.startExtra("omnimsx_tour") != "":
 		shot_dir = Omni.data_dir + "/tour"   # emulator test (adb pulls it)
 	if shot_dir != "":
-		var tour: Node = load("res://scripts/%s.gd" % {"media": "media_tour", "advanced": "advanced_tour", "state": "state_tour", "picture": "picture_tour"}.get(OS.get_environment("OMNIMSX_TOUR"), "tour")).new()
+		var tour: Node = load("res://scripts/%s.gd" % {"media": "media_tour", "advanced": "advanced_tour", "state": "state_tour", "picture": "picture_tour", "controls": "controls_tour"}.get(OS.get_environment("OMNIMSX_TOUR"), "tour")).new()
 		add_child(tour)
 		tour.run(self, shot_dir)
 

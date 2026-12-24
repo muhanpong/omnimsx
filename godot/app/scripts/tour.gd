@@ -153,7 +153,7 @@ func touch_stick_test(gv: GameView) -> void:
 	print("floating stick: quiet %s, left %s, right %s, back %s, home %s, held %d, clear of B %s, dead zone 50 %s" % [
 		quiet, first == [TouchPad.LEFT], far == [TouchPad.RIGHT], back == [TouchPad.LEFT],
 		t.center == t.pad_center and t.base_slip == Vector2.ZERO, t.held.size(),
-		t.hit(t.a_center) == TouchPad.A and t.hit(t.b_center) == TouchPad.B and not zone.has_point(t.b_center), wide])
+		t.hit(t.center_of(TouchPad.A)) == TouchPad.A and t.hit(t.center_of(TouchPad.B)) == TouchPad.B and not zone.has_point(t.center_of(TouchPad.B)), wide])
 	Omni.settings.pad = "round"
 	var parts := []
 	for i in 8:
@@ -279,7 +279,7 @@ func rotate_test(gv: GameView) -> void:
 		var clear := true   # buttons on no other control
 		for b in [gv.rotate_button, gv.menu_button]:
 			var r: Rect2 = b.get_global_rect()
-			for c in [[gv.touch.a_center, gv.touch.button_radius], [gv.touch.b_center, gv.touch.button_radius], [gv.touch.pad_center, gv.touch.pad_radius]]:
+			for c in [[gv.touch.center_of(TouchPad.A), gv.touch.button_radius], [gv.touch.center_of(TouchPad.B), gv.touch.button_radius], [gv.touch.pad_center, gv.touch.pad_radius]]:
 				var near: Vector2 = c[0].clamp(r.position, r.end)
 				clear = clear and near.distance_to(c[0]) >= c[1]
 			clear = clear and not gv.screen.get_global_rect().intersects(r)

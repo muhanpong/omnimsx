@@ -135,9 +135,9 @@ func landscape_test(gv: GameView) -> void:
 			check(name + " height", now.size.y == size.y if mode == "tv" else now.size.y > size.y - 240 and now.size.y >= before.y, "%s -> %s" % [before, now.size])
 			var t := gv.touch
 			var pic := gv.screen.picture_rect()
-			var round_ := [[t.pad_center, t.pad_radius], [t.a_center, t.button_radius], [t.b_center, t.button_radius]]
+			var round_ := [[t.pad_center, t.pad_radius], [t.center_of(TouchPad.A), t.button_radius], [t.center_of(TouchPad.B), t.button_radius]]
 			var inside := true
-			var clear := t.a_center.distance_to(t.b_center) > t.button_radius * 2.0
+			var clear := t.center_of(TouchPad.A).distance_to(t.center_of(TouchPad.B)) > t.button_radius * 2.0
 			for c in round_:
 				inside = inside and Rect2(Vector2.ZERO, gv.size).grow(-c[1]).has_point(c[0])
 				if size.x > size.y * 2:

@@ -31,6 +31,8 @@ var running := false
 var touch: TouchPad
 var jog: JogShuttle   # phones only
 var gamepad: Gamepad
+var controls: Controls   # what every button and key presses
+var flick_label: Label   # says what the drag on a button is about to do
 var pad_in_use := false   # a real gamepad plays; the touch pad steps aside
 var diag_shown := false
 var speed := 1.0          # openMSX's "speed" (고급 설정)
@@ -199,15 +201,20 @@ func start_core() -> void:
 	toast.visible = false   # "준비 중"
 	if media_failed != "":
 		show_toast(media_failed, 5.0)
+	controls = Controls.new(core, game.key)
+	controls.start()
+	controls.changed.connect(func(): handheld.call_deferred())
 	if DisplayServer.is_touchscreen_available() or OS.get_environment("OMNIMSX_TOUCH") != "":
-		touch = TouchPad.new(core)
+		touch = TouchPad.new(controls)
+		touch.flicking.connect(show_flick)
+		touch.flicked.connect(flicked)
 		add_child(touch)
 		move_child(touch, screen.get_index() + 1)
 		jog = JogShuttle.new(self)
 		add_child(jog)
 		move_child(jog, touch.get_index() + 1)
 		touch.pressing.connect(jog.take_over)
-	gamepad = Gamepad.new(core)
+	gamepad = Gamepad.new(controls)
 	gamepad.touch = touch
 	add_child(gamepad)
 	gamepad.connected.connect(func(pad_name): use_gamepad(true, "게임패드 연결: " + pad_name))
@@ -459,7 +466,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		if not paused:
 			if event.pressed and jog != null:
 				jog.take_over()
-			core.key_event(event.keycode, event.pressed)
+			controls.hold("k:%d" % event.keycode, event.pressed)
 			get_viewport().set_input_as_handled()
 
 # --- gamepad and touch pad -------------------------------------------------
@@ -656,6 +663,10 @@ func controls_page() -> Dictionary:
 			body.add_child(UI.caption("가운데에서 이만큼 밀어야 방향이 들어갑니다. 작으면 살짝만 밀어도 반응하고, 크면 엄지를 얹어 둬도 움직이지 않습니다. 처음 값은 15%입니다."))
 		if touch == null:
 			body.add_child(UI.caption("터치 화면에서만 보입니다."))
+		ButtonPages.port_section(self, body)
+		body.add_child(UI.section("버튼 배정과 터보"))
+		body.add_child(UI.row("버튼 배정", "화면 버튼, 게임패드, 키보드", "", func(): pages.push(ButtonPages.list_page(self))))
+		ButtonPages.flick_section(self, body)
 		if jog != null:
 			body.add_child(UI.section("조그 셔틀 (되돌리기 · 앞으로)"))
 			body.add_child(UI.chips([
@@ -665,7 +676,7 @@ func controls_page() -> Dictionary:
 		body.add_child(UI.section("게임패드 (블루투스 · USB)"))
 		var pads := gamepad.summary() if gamepad != null else ""
 		body.add_child(UI.caption(("연결됨: " + pads) if pads != "" else "연결된 게임패드가 없습니다. 휴대폰이나 PC의 블루투스 설정에서 먼저 연결해 주세요."))
-		body.add_child(UI.caption("방향키나 왼쪽 스틱 = 방향, A·X = 트리거 A, B·Y = 트리거 B, START = 메뉴. MSX 조이스틱 1번으로 들어갑니다."))
+		body.add_child(UI.caption("방향키나 왼쪽 스틱 = 방향, %s = 메뉴. 나머지 버튼은 버튼 배정에서 봅니다." % ("SELECT" if controls.mega() else "START")))
 		body.add_child(UI.caption("메뉴에서: " + PadNav.HINT))
 		dead_zone_slider(body, "게임패드 스틱 데드존", "gamepad_dead", Gamepad.dead_zone(), 10, 80)
 		body.add_child(UI.caption("손을 뗐는데도 저절로 움직이면 크게, 더 빨리 반응하게 하려면 작게 해 주세요. 처음 값은 50%입니다."))
@@ -748,6 +759,58 @@ func release_input() -> void:
 		gamepad.release_all()
 	if console != null:
 		console.release_sticky()
+	if controls != null:
+		controls.release_all()
+
+# --- drags on buttons and keys (flick.gd) -------------------------------------
+# up = assign, down = turbo on or off, sideways = its rate
+
+func show_flick(src: String, flick: Flick, at: Vector2, p: Vector2) -> void:
+	var text := "취소"
+	match flick.pick(p):
+		"up": text = "놓으면 버튼 배정"
+		"down": text = "놓으면 터보 끄기" if controls.turbo_of(src) > 0 else "놓으면 터보 켜기"
+		"side": text = "◀  %s  ▶" % Controls.rate_text(Controls.faster(controls.rate_of(src), flick.steps))
+	say_flick(text, at, 0.0)
+
+func flicked(src: String, what: String, steps: int, at: Vector2) -> void:
+	match what:
+		"up":
+			flick_label.visible = false
+			set_paused(true)
+			pages.push(ButtonPages.target_page(self, src, true))
+		"down":
+			var on := controls.turbo_of(src) == 0
+			controls.set_turbo(src, on)
+			say_flick("터보 켬 · " + Controls.rate_text(controls.rate_of(src)) if on else "터보 끔", at, 1.0)
+		"side":
+			controls.set_turbo(src, true, Controls.faster(controls.rate_of(src), steps))
+			say_flick("터보 " + Controls.rate_text(controls.rate_of(src)), at, 1.0)
+		_:
+			if flick_label != null:
+				flick_label.visible = false
+
+# beside the button, above the finger; seconds: how long it stays, 0 = until told
+func say_flick(text: String, at: Vector2, seconds: float) -> void:
+	if flick_label == null:
+		flick_label = UI.label("", 16, UI.FG)
+		flick_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+		flick_label.add_theme_stylebox_override("normal", UI.box(Color(UI.SURFACE2, 0.95), 999, UI.LINE_STRONG, 16))
+		flick_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(flick_label)
+	if flick_label.text != text or not flick_label.visible:
+		Input.vibrate_handheld(12)
+	flick_label.text = text
+	flick_label.visible = true
+	flick_label.move_to_front()
+	flick_label.reset_size()
+	var s := flick_label.get_combined_minimum_size()
+	flick_label.position = Vector2(clampf(at.x - s.x / 2.0, 8.0, size.x - s.x - 8.0), maxf(8.0, at.y - s.y - 96.0))
+	if seconds > 0.0:
+		var mine := text
+		get_tree().create_timer(seconds).timeout.connect(func():
+			if is_instance_valid(flick_label) and flick_label.text == mine:
+				flick_label.visible = false)
 
 func set_paused(p: bool) -> void:
 	if p and jog != null:
@@ -761,6 +824,8 @@ func set_paused(p: bool) -> void:
 	if rotate_button != null:
 		rotate_button.visible = not p
 	release_input()
+	if gamepad != null:
+		gamepad.in_menu = p
 	if touch != null:
 		touch.visible = touch_shown() and not p
 	if jog != null:

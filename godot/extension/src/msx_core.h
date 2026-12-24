@@ -8,6 +8,7 @@
 #pragma once
 
 #include <atomic>
+#include <map>
 #include <cstdint>
 #include <mutex>
 #include <string>
@@ -65,6 +66,11 @@ public:
 	Dictionary get_audio_stats() const;
 	void key_event(int godot_keycode, bool pressed);
 	void set_pad(int button, bool pressed);  // RETRO_DEVICE_ID_JOYPAD_*
+	// Autofire, counted in MSX frames: half_frames pressed, as many let go,
+	// starting pressed; 0 = stop. code: a pad button, or a Godot key.
+	void set_turbo(int code, bool is_key, int half_frames);
+	// what is in an MSX joystick port (retro_set_controller_port_device)
+	void set_port_device(int port, int device);
 	PackedStringArray get_log() const;
 	void set_crash_file(const String& path);
 	void note(const String& text);  // log + crash record, before start()       // the core's last log lines
@@ -126,6 +132,13 @@ private:
 	std::atomic<int> audio_peak{0};
 
 	std::atomic<uint32_t> pad_state{0};
+	// on the core's thread: pad buttons, and keys from TURBO_KEY + RETROK_*
+	static constexpr int TURBO_KEY = 0x1000;
+	struct Turbo { int half = 0; int count = 0; bool down = false; };
+	std::map<int, Turbo> turbos;
+	uint32_t turbo_pads = 0;
+	void turbo_press(int id, bool down);
+	void turbo_frame();
 	void* keyboard_cb = nullptr;  // retro_keyboard_event_t
 
 	std::atomic<int64_t> frames_played{0}, perf_count{0}, perf_sum{0}, perf_worst{0}, perf_slow{0};
