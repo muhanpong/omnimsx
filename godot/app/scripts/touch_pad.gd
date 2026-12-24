@@ -29,13 +29,41 @@ var button_radius := 46.0
 var knob := Vector2.ZERO  # where the thumb holds the stick, from pad_center
 var slip := Vector2.ZERO  # how far the drawn knob still is from there (it glides when the thumb lands or lets go)
 
-const GLIDE := 28.0  # per second: the knob arrives in about 0.1 s
-const STICKY := deg_to_rad(7.0)  # how far past the border a held direction stays
+var center := Vector2.ZERO  # of the pad now: pad_center, or where the thumb landed (floating stick)
+var base_slip := Vector2.ZERO  # the same glide for the floating stick's base
+var side_width := 0.0  # held sideways: how much room there is left of the picture
+
+const GLIDE := 45.0  # per second: the knob arrives in about 0.06 s
+const STICKY := deg_to_rad(4.0)  # how far past the border a held direction stays
+const LET_GO := 0.72  # a direction ends this much nearer the centre than it starts
+const DEAD_ZONE := 0.15  # of pad_radius (Omni.settings.stick_dead)
+const ROUND_DEAD_ZONE := 0.18  # the round pad's hub
+const REACH := 0.55  # how far the knob moves, of pad_radius
+const FLOAT_REACH := 0.42  # beyond this the floating stick's base comes along
 
 # "dpad": a raised cross; "stick": a round analog-style stick that still
-# gives the MSX its 8 directions (Arthur 12-16, chosen in the menu)
+# gives the MSX its 8 directions (Arthur 12-16, chosen in the menu);
+# "float": that stick, centred where the thumb lands and coming along when
+# the thumb goes far, so turning back answers at once; "round": a round
+# D-pad of eight equal keys (both Arthur 12-24)
 func style() -> String:
 	return Omni.settings.get("pad", "dpad")
+
+func is_stick() -> bool:
+	return style() in ["stick", "float"]
+
+static func dead_zone() -> float:
+	return clampf(float(Omni.settings.get("stick_dead", DEAD_ZONE)), 0.05, 0.5)
+
+# where a thumb may land for the floating stick: the free room on the left,
+# clear of the console body, the picture and B
+func float_zone() -> Rect2:
+	var right := minf(size.x * 0.5, b_center.x - button_radius * 1.2)
+	var top := top_y()
+	if side_width > 0.0:
+		right = minf(right, maxf(side_width, pad_center.x + pad_radius))
+		top = size.y * 0.15
+	return Rect2(0, top, right, size.y - top)
 
 # the top of the controls, so the portrait console body ends above them
 func top_y() -> float:
@@ -62,6 +90,9 @@ func layout() -> void:
 	# leave room above A for the menu button (bottom right corner)
 	a_center.y -= unit * 0.9
 	b_center.y -= unit * 0.9
+	if not "pad" in touches.values():
+		center = pad_center
+		base_slip = Vector2.ZERO
 	queue_redraw()
 
 func _input(event: InputEvent) -> void:
@@ -75,6 +106,9 @@ func _input(event: InputEvent) -> void:
 			touches[event.index] = what
 			if what is String:
 				var from := knob + slip
+				if style() == "float":
+					base_slip += center - event.position
+					center = event.position
 				set_pad(event.position)
 				slip = from - knob
 			else:
@@ -86,7 +120,10 @@ func _input(event: InputEvent) -> void:
 			if what is String:
 				slip += knob
 				knob = Vector2.ZERO
+				base_slip += center - pad_center
+				center = pad_center
 				set_pad_dirs([])
+				queue_redraw()
 			else:
 				press(what, false)
 			get_viewport().set_input_as_handled()
@@ -96,7 +133,11 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 func hit(p: Vector2) -> Variant:
-	if p.distance_to(pad_center) <= pad_radius * 1.25:
+	if style() == "float":
+		# one thumb steers; the buttons on the right come first
+		if float_zone().has_point(p) and not "pad" in touches.values():
+			return "pad"
+	elif p.distance_to(pad_center) <= pad_radius * 1.25:
 		return "pad"
 	if p.distance_to(a_center) <= button_radius * 1.2:
 		return A
@@ -105,22 +146,29 @@ func hit(p: Vector2) -> Variant:
 	return null
 
 func set_pad(p: Vector2) -> void:
-	var d := p - pad_center
-	knob = d.limit_length(pad_radius * 0.55)
-	if style() == "stick":
+	var d := p - center
+	if style() == "float":
+		# a large dead zone needs room beyond it
+		d = d.limit_length(pad_radius * maxf(FLOAT_REACH, dead_zone() + 0.1))
+		center = p - d
+	knob = d.limit_length(pad_radius * REACH)
+	if is_stick():
 		# every move, not only a new direction: the knob follows the thumb
 		queue_redraw()
-		set_pad_dirs(stick_directions(d))
+		set_pad_dirs(sticky_directions(d, dead_zone()))
+		return
+	if style() == "round":
+		set_pad_dirs(sticky_directions(d, ROUND_DEAD_ZONE))
 		return
 	if d.length() < pad_radius * 0.25:
 		set_pad_dirs([])
 		return
 	set_pad_dirs(directions(d))
 
-# The stick's direction, with some give at the borders: a thumb resting on
+# The direction of a stick or the round pad, with some give at the borders: a thumb resting on
 # one must not make the direction flicker between its two sides.
-func stick_directions(d: Vector2) -> Array:
-	if d.length() < pad_radius * (0.25 if pad_dir.is_empty() else 0.18):
+func sticky_directions(d: Vector2, dead: float) -> Array:
+	if d.length() < pad_radius * dead * (1.0 if pad_dir.is_empty() else LET_GO):
 		return []
 	if not pad_dir.is_empty() and absf(direction_of(pad_dir).angle_to(d)) < PI / 8.0 + STICKY:
 		return pad_dir
@@ -130,11 +178,14 @@ static func direction_of(dirs: Array) -> Vector2:
 	return Vector2(int(RIGHT in dirs) - int(LEFT in dirs), int(DOWN in dirs) - int(UP in dirs))
 
 func _process(delta: float) -> void:
-	if slip == Vector2.ZERO:
+	if slip == Vector2.ZERO and base_slip == Vector2.ZERO:
 		return
 	slip *= exp(-GLIDE * delta)
 	if slip.length() < 0.5:
 		slip = Vector2.ZERO
+	base_slip *= exp(-GLIDE * delta)
+	if base_slip.length() < 0.5:
+		base_slip = Vector2.ZERO
 	queue_redraw()
 
 # 8 directions, 45 degrees each
@@ -173,6 +224,8 @@ func release_all() -> void:
 	pad_dir = []
 	knob = Vector2.ZERO
 	slip = Vector2.ZERO
+	center = pad_center
+	base_slip = Vector2.ZERO
 	touches.clear()
 	queue_redraw()
 
@@ -192,8 +245,10 @@ func _draw() -> void:
 	# each with a darker lip under the face and a soft shadow. A pressed key
 	# sinks onto its lip. Translucent so the game picture stays visible.
 	var depth: float = max(3.0, button_radius * 0.12)
-	if style() == "stick":
+	if is_stick():
 		draw_stick(depth)
+	elif style() == "round":
+		draw_round(depth)
 	else:
 		draw_dpad(depth)
 	var font := get_theme_default_font()
@@ -254,18 +309,49 @@ func rounded(c: Color, r: float) -> StyleBoxFlat:
 	sb.anti_aliasing = true
 	return sb
 
+# a round key of eight equal parts; the one pressed sinks and lights up
+func draw_round(depth: float) -> void:
+	var c := pad_center
+	var r := pad_radius * 0.98
+	var hub := pad_radius * ROUND_DEAD_ZONE
+	var sent := direction_of([UP, DOWN, LEFT, RIGHT].filter(is_down))
+	draw_circle(c + Vector2(0, depth * 1.6), r * 1.01, Color(0, 0, 0, 0.30))
+	draw_circle(c + Vector2(0, depth), r, Color(UI.KEY_LIP, 0.72))
+	draw_circle(c, r, Color(UI.KEY_TOP, 0.62))
+	for i in 8:
+		var dir := Vector2.RIGHT.rotated(i * PI / 4.0)
+		var down := sent != Vector2.ZERO and absf(sent.angle_to(dir)) < 0.1
+		if down:
+			var part := PackedVector2Array()
+			for k in 9:
+				part.append(c + dir.rotated((k / 8.0 - 0.5) * PI / 4.0) * r)
+			for k in 9:
+				part.append(c + dir.rotated((0.5 - k / 8.0) * PI / 4.0) * hub)
+			draw_colored_polygon(part, Color(UI.ACCENT, 0.45))
+		var edge := dir.rotated(PI / 8.0)
+		draw_line(c + edge * hub, c + edge * r * 0.98, Color(0, 0, 0, 0.32), 2.0, true)
+		# the diagonals' arrows are a little smaller, as they are on pads
+		var big := 1.0 if i % 2 == 0 else 0.75
+		var tip := c + dir * pad_radius * 0.82
+		var base := c + dir * pad_radius * (0.82 - 0.20 * big)
+		var sw := dir.orthogonal() * pad_radius * 0.12 * big
+		draw_colored_polygon(PackedVector2Array([tip, base + sw, base - sw]), UI.ON_ACCENT if down else Color(1, 1, 1, 0.38 if i % 2 == 0 else 0.28))
+	draw_circle(c, hub, Color(UI.KEY_LIP, 0.9))
+	draw_arc(c, r - 1.5, PI * 1.15, PI * 1.85, 48, Color(1, 1, 1, 0.22), 2.0, true)
+
 func draw_stick(depth: float) -> void:
 	# recessed well with 8 faint notches, and a raised knob that follows
 	# the thumb; the notch of the direction the MSX gets lights up
-	var at := (knob if knob != Vector2.ZERO else mirror_knob * pad_radius * 0.55) + slip
+	var at := (knob if knob != Vector2.ZERO else mirror_knob * pad_radius * REACH) + slip
+	var well := center + base_slip
 	var sent := direction_of([UP, DOWN, LEFT, RIGHT].filter(is_down))
-	draw_circle(pad_center, pad_radius * 0.95, Color(0, 0, 0, 0.35))
-	draw_arc(pad_center, pad_radius * 0.95, PI * 0.15, PI * 0.85, 32, Color(1, 1, 1, 0.08), 2.0, true)
+	draw_circle(well, pad_radius * 0.95, Color(0, 0, 0, 0.35))
+	draw_arc(well, pad_radius * 0.95, PI * 0.15, PI * 0.85, 32, Color(1, 1, 1, 0.08), 2.0, true)
 	for i in 8:
 		var dir := Vector2.RIGHT.rotated(i * PI / 4.0)
 		var lit := sent != Vector2.ZERO and absf(sent.angle_to(dir)) < 0.1
-		draw_circle(pad_center + dir * pad_radius * 0.80, 4.0 if lit else 2.5, Color(UI.ACCENT, 0.9) if lit else Color(1, 1, 1, 0.25))
-	var c := pad_center + at
+		draw_circle(well + dir * pad_radius * 0.80, 4.0 if lit else 2.5, Color(UI.ACCENT, 0.9) if lit else Color(1, 1, 1, 0.25))
+	var c := well + at
 	var r := pad_radius * 0.48
 	draw_circle(c + Vector2(0, depth * 1.6), r * 1.02, Color(0, 0, 0, 0.35))
 	draw_circle(c + Vector2(0, depth), r, Color(UI.KEY_LIP, 0.8))
