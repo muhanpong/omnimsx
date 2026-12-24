@@ -170,6 +170,12 @@ jobs:
           timeout 300 xvfb-run -a -s '-screen 0 1280x800x24' ~/godot/godot --path godot/app --rendering-driver opengl3 --audio-driver Dummy | tee run-state.log
           grep -q "state ok: cartridge out" run-state.log
           ! grep "state FAIL" run-state.log
+          # 화면 크기: 4:3 and whole multiples, as a phone
+          export OMNIMSX_HOME=$PWD/home-picture OMNIMSX_SHOT=$PWD/shots/picture OMNIMSX_TOUR=picture OMNIMSX_UI_SCALE=2.625
+          mkdir -p shots/picture home-picture
+          timeout 300 xvfb-run -a -s '-screen 0 3100x3100x24' ~/godot/godot --path godot/app --rendering-driver opengl3 --audio-driver Dummy --resolution 1080x2340 | tee run-picture.log
+          grep -q "picture done" run-picture.log
+          ! grep "picture FAIL" run-picture.log
       - uses: actions/upload-artifact@v4
         if: matrix.target == 'linux'
         with:

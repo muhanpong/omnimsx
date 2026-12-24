@@ -13,7 +13,7 @@ const SCREEN_MODES := [["sharp", "선명"], ["smooth", "부드럽게"], ["scanli
 var game: Dictionary
 var media: GameMedia
 var core: MsxCore
-var screen: TextureRect
+var screen: Picture
 var body: Control
 var bezel: Panel
 var console: ConsoleBody
@@ -58,13 +58,9 @@ func _ready() -> void:
 	add_child(bezel)
 	was_portrait = size.y > size.x
 	resized.connect(on_resized)
-	screen = TextureRect.new()
+	Picture.adopt_stretch()
+	screen = Picture.new()
 	screen.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	screen.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	screen.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	var mat := ShaderMaterial.new()
-	mat.shader = load("res://shaders/screen.gdshader")
-	screen.material = mat
 	add_child(screen)
 	apply_screen_mode()
 
@@ -285,8 +281,6 @@ func cmd(tcl: String) -> Dictionary:
 
 # --- frames and input ------------------------------------------------------
 
-var shader_size := Vector2.ZERO
-
 # The core plays on its own thread, in step with the screen: advance() tells
 # it how much time went by. Here only its newest picture is fetched.
 func _process(delta: float) -> void:
@@ -302,11 +296,7 @@ func _process(delta: float) -> void:
 	if screen.texture == null and core.get_texture():
 		screen.texture = core.get_texture()
 	if screen.texture != null:
-		# the picture size changes (resolution, PAL/NTSC, machine info)
-		var size := Vector2(core.get_frame_size())
-		if size != shader_size:
-			shader_size = size
-			(screen.material as ShaderMaterial).set_shader_parameter("src_size", size)
+		screen.source = Vector2(core.get_frame_size())
 	if diag_shown:
 		return
 	if screen.texture == null and core.get_frame_count() >= 180:
@@ -388,6 +378,7 @@ func diagnostics_text() -> String:
 	lines.append("core: " + core_path())
 	lines.append("running: %s, frames: %d, fps: %.2f, frame: %s" % [running, core.get_frame_count() if core else 0, core.get_fps() if core else 0.0, str(core.get_frame_size()) if core else "-"])
 	lines.append("machine: " + Omni.machine_for(game))
+	lines.append("picture: %s, window %s" % [screen.summary(), get_window().size])
 	lines.append("audio: " + audio_summary())
 	lines.append("perf: " + perf_summary())
 	lines.append("sound thread: %s %s" % [sound_thread(), str(perf_by_sound)])
@@ -976,6 +967,7 @@ func build_screen(body: VBoxContainer) -> void:
 				pages.refresh()))
 		body.add_child(UI.chips(list))
 		body.add_child(UI.caption("두 비디오 칩 중 화면에 낼 것을 고릅니다. 이 게임에 기억해 두고 다음에도 씁니다."))
+	build_picture_size(body)
 	body.add_child(UI.section("화면 효과"))
 	var list := []
 	for m in SCREEN_MODES:
@@ -990,8 +982,45 @@ func build_screen(body: VBoxContainer) -> void:
 
 func apply_screen_mode() -> void:
 	var mode: String = Omni.settings.get("screen", "sharp")
-	screen.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST if mode == "sharp" else CanvasItem.TEXTURE_FILTER_LINEAR
+	screen.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	(screen.material as ShaderMaterial).set_shader_parameter("sharp", mode == "sharp")
 	(screen.material as ShaderMaterial).set_shader_parameter("scanline", 0.6 if mode == "scanline" else 0.0)
+
+# 화면 크기 and 테두리: two choices that go together in any way (picture.gd)
+func build_picture_size(body: VBoxContainer) -> void:
+	var mode := Picture.mode()
+	var border := Picture.border()
+	body.add_child(UI.section("화면 크기"))
+	body.add_child(UI.chips(Picture.MODES.map(func(m): return UI.chip(m[1], m[0] == mode, func(): set_picture("picture_size", m[0])))))
+	if mode == "tv":
+		body.add_child(UI.caption("TV처럼 가로세로 4:3으로, 들어가는 만큼 크게 보여 줍니다."))
+	else:
+		body.add_child(UI.caption("모든 점을 같은 크기의 정사각형으로 보여 줍니다. TV보다 조금 홀쭉하고, 남는 자리는 검게 둡니다."))
+	body.add_child(UI.section("테두리"))
+	var list := []
+	if mode == "integer":
+		list.append(UI.chip("배율에 맞춰", border == "fit", func(): set_picture("picture_border", "fit")))
+	for b in Picture.BORDERS:
+		list.append(UI.chip(b[1], border == b[0], func(): set_picture("picture_border", b[0])))
+	body.add_child(UI.chips(list))
+	var area := screen.area_px().size
+	if is_portrait():
+		area.y = 1 << 16   # the bezel grows with the picture (handheld())
+	var plan := Picture.plan(mode, border, area)
+	var text := "지금 %d×%d 픽셀에 MSX %d×%d점" % [plan.size.x, plan.size.y, plan.dots.x, plan.dots.y]
+	if mode == "integer":
+		text = ("지금 %d배, MSX %d×%d점" % [plan.times, plan.dots.x, plan.dots.y]) if plan.times > 0 else "화면이 작아 정수배가 되지 않아서 4:3으로 보여 줍니다"
+		var fit := Picture.plan(mode, "fit", area)
+		if fit.times > plan.times:
+			text += ". '배율에 맞춰'를 고르면 테두리를 줄여 %d배로 커집니다" % fit.times
+	body.add_child(UI.caption(text + ". 게임 화면은 256×212점까지이고 그 바깥이 테두리입니다."))
+
+func set_picture(key: String, value: String) -> void:
+	Omni.settings[key] = value
+	Omni.save_settings()
+	handheld()
+	screen.queue_redraw()
+	pages.refresh()
 
 # --- machine ---------------------------------------------------------------
 
@@ -1247,7 +1276,8 @@ func handheld() -> void:
 			jog.place(Rect2(screen.position.x, screen.position.y + ph + 4, screen.size.x, JogShuttle.HEIGHT - 8))
 		return
 	var w := size.x - m * 2
-	var h := (w - frame * 2) * 0.75 + frame * 2
+	# as high as the picture gets at this width
+	var h := ceilf(screen.height_for(m + frame, w - frame * 2)) + frame * 2
 	bezel.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
 	bezel.position = Vector2(m, m)
 	bezel.size = Vector2(w, h)

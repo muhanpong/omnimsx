@@ -39,8 +39,6 @@ SETTINGS = {
         "monochrome_amber": "호박색", "monochrome_amber_bright": "호박색 (밝게)",
         "monochrome_green": "녹색", "monochrome_green_bright": "녹색 (밝게)",
         "monochrome_white": "흑백", "monochrome_white_bright": "흑백 (밝게)"}}),
-    "horizontal_stretch": ("picture", "가로 폭", "화면에 담는 가로 점 수입니다. 320은 테두리까지 모두, 272는 실제 TV와 비슷하게, 256은 테두리 없이. 작을수록 그림이 넓어집니다.",
-        {"app_default": "320.0", "presets": [["320", "테두리 모두"], ["284", "284"], ["272", "TV처럼"], ["256", "테두리 없이"]]}),
     "limitsprites": ("picture", "스프라이트 줄 제한", "실제 기기처럼 한 줄에 나오는 스프라이트 수를 제한합니다. 끄면 깜박임이 줄지만, 일부러 가린 스프라이트가 보일 수 있습니다.", {}),
     "disablesprites": ("picture", "스프라이트 숨기기", "배경만 봅니다. 충돌 판정은 그대로입니다.", {}),
     "deinterlace": ("picture", "인터레이스 합치기", "두 장으로 나뉜 고해상도 화면을 한 장으로 합쳐 떨림을 없앱니다.", {}),
@@ -112,7 +110,7 @@ MANAGED = {
     "앱이 소리를 내보내서 효과가 없습니다":
         "sound_driver frequency samples",
     "다른 메뉴에서 바꿉니다 (화면, 성능, 조작, 기본 설정)":
-        "videosource sound_thread auto_enable_reverse default_machine default_setup",
+        "horizontal_stretch videosource sound_thread auto_enable_reverse default_machine default_setup",
     "모니터 색 설정이 함께 바꿉니다":
         "color_matrix",
     "앱이 저장과 시스템 ROM 폴더를 맡습니다":

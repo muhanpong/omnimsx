@@ -77,6 +77,7 @@
 		"sound_driver": "앱이 소리를 내보내서 효과가 없습니다",
 		"frequency": "앱이 소리를 내보내서 효과가 없습니다",
 		"samples": "앱이 소리를 내보내서 효과가 없습니다",
+		"horizontal_stretch": "다른 메뉴에서 바꿉니다 (화면, 성능, 조작, 기본 설정)",
 		"videosource": "다른 메뉴에서 바꿉니다 (화면, 성능, 조작, 기본 설정)",
 		"sound_thread": "다른 메뉴에서 바꿉니다 (화면, 성능, 조작, 기본 설정)",
 		"auto_enable_reverse": "다른 메뉴에서 바꿉니다 (화면, 성능, 조작, 기본 설정)",
@@ -196,35 +197,6 @@
 				"red"
 			],
 			"help": "Selects the monitor color profile"
-		},
-		"horizontal_stretch": {
-			"group": "picture",
-			"title": "가로 폭",
-			"note": "화면에 담는 가로 점 수입니다. 320은 테두리까지 모두, 272는 실제 TV와 비슷하게, 256은 테두리 없이. 작을수록 그림이 넓어집니다.",
-			"app_default": "320.0",
-			"presets": [
-				[
-					"320",
-					"테두리 모두"
-				],
-				[
-					"284",
-					"284"
-				],
-				[
-					"272",
-					"TV처럼"
-				],
-				[
-					"256",
-					"테두리 없이"
-				]
-			],
-			"type": "float",
-			"default": "280.0",
-			"min": 256.0,
-			"max": 320.0,
-			"help": "Amount of horizontal stretch: this many MSX pixels will be stretched over the complete width of the output screen.\n  320 = no stretch (large borders)\n  288 = a bit more than all border pixels\n  284 = all border pixels\n  280 = a bit less than all border pixels\n  272 = realistic\n  256 = max stretch (no border visible at all)\n  good values are 272 or 280\n"
 		},
 		"limitsprites": {
 			"group": "picture",

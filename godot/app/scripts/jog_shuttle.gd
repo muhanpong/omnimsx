@@ -482,7 +482,7 @@ func draw_status() -> void:
 	var on := busy() or past
 	if not on and message == "" and refused == "":
 		return
-	var pic := gv.screen.get_rect()
+	var pic := gv.screen.picture_rect()
 	var plate := StyleBoxFlat.new()
 	plate.bg_color = Color(UI.BG, 0.9)
 	plate.set_corner_radius_all(10)
