@@ -44,6 +44,10 @@ func _init() -> void:
 static func mode() -> String:
 	return "integer" if Omni.settings.get("picture_size") == "integer" else "tv"
 
+# held sideways: the whole height of the screen, without the bezel
+static func fit_height() -> bool:
+	return Omni.settings.get("landscape") == "fit"
+
 static func border() -> String:
 	var b: String = str(Omni.settings.get("picture_border", "tv"))
 	if b == "fit":

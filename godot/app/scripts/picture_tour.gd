@@ -97,16 +97,64 @@ func look(gv: GameView, name: String) -> void:
 	# nothing on top of the picture
 	gv.toast.visible = false
 	gv.menu_button.visible = false
+	for c: Control in [gv.touch, gv.jog]:
+		if c != null:
+			c.modulate.a = 0.0
 	gv.handheld()
 	gv.screen.queue_redraw()
 	var img: Image = await grab()
 	var p: Dictionary = gv.screen.plan_now
+	for c: Control in [gv.touch, gv.jog]:
+		if c != null:
+			c.modulate.a = 1.0
 	var r := compare(gv, img)
 	var area := gv.screen.area_px()
 	var ok: bool = r[0] == 0 and r[1] > 5000 and area.encloses(gv.screen.drawn_px)
 	if p.times == 0:
 		ok = ok and absf(p.size.x - p.size.y * 4 / 3.0) <= 1.0
 	check(name, ok, "%s, %d of %d dots wrong" % [gv.screen.summary(), r[0], r[1]])
+
+# 가로 화면, 세로에 꽉 차게: nothing above or below the picture, and beside it
+# the pad, the buttons and the small jog shuttle, clear of it and each other
+# on a long phone
+func landscape_test(gv: GameView) -> void:
+	Omni.settings["picture_border"] = "tv"
+	for size in [Vector2i(2340, 1080), Vector2i(2400, 1080), Vector2i(3088, 1440), Vector2i(1920, 1080)]:
+		root.get_window().size = size
+		await wait(6)
+		for mode in ["tv", "integer"]:
+			Omni.settings["picture_size"] = mode
+			Omni.settings["landscape"] = "frame"
+			gv.handheld()
+			await grab()
+			var before: Vector2i = gv.screen.drawn_px.size
+			Omni.settings["landscape"] = "fit"
+			var name := "%dx%d fit %s" % [size.x, size.y, mode]
+			await look(gv, name)
+			var now := gv.screen.drawn_px
+			check(name + " height", now.size.y == size.y if mode == "tv" else now.size.y > size.y - 240 and now.size.y >= before.y, "%s -> %s" % [before, now.size])
+			var t := gv.touch
+			var pic := gv.screen.picture_rect()
+			var round_ := [[t.pad_center, t.pad_radius], [t.a_center, t.button_radius], [t.b_center, t.button_radius]]
+			var inside := true
+			var clear := t.a_center.distance_to(t.b_center) > t.button_radius * 2.0
+			for c in round_:
+				inside = inside and Rect2(Vector2.ZERO, gv.size).grow(-c[1]).has_point(c[0])
+				if size.x > size.y * 2:
+					clear = clear and c[0].distance_to(c[0].clamp(pic.position, pic.end)) >= c[1]
+				for r in [gv.rotate_button.get_global_rect(), Rect2(gv.size - Vector2(64, 64), Vector2(48, 48)), gv.jog.rect]:
+					clear = clear and c[0].distance_to(c[0].clamp(r.position, r.end)) >= c[1]
+			if size.x > size.y * 2:
+				clear = clear and not gv.jog.rect.intersects(pic)
+			check(name + " controls", inside and clear and gv.jog.visible, "inside %s, clear %s, jog %s" % [inside, clear, gv.jog.rect])
+			if mode == "tv":
+				await shot("p-fit-%dx%d" % [size.x, size.y])
+	gv.set_paused(true)
+	gv.pages.push(gv.screen_page())
+	await shot("p-menu-landscape")
+	gv.set_picture("landscape", "frame")
+	check("back in the bezel", not gv.jog.small and gv.screen.position.y > 0.0)
+	gv.set_paused(false)
 
 func run(r: Node, d: String) -> void:
 	root = r
@@ -140,6 +188,10 @@ func run(r: Node, d: String) -> void:
 					check("in the bezel", gv.bezel.get_rect().encloses(gv.screen.picture_rect()) and gv.screen.size.y - gv.screen.picture_rect().size.y < 2.0, "times %d" % gv.screen.plan_now.times)
 				if border == "tv" or border == "fit":
 					await shot("p-%dx%d-%s-%s" % [size.x, size.y, mode, border])
+	if gv.touch != null:
+		await landscape_test(gv)
+		win.size = Vector2i(1440, 3088)
+		await wait(6)
 	# 50 Hz, 192 lines, and where the display area lies in the picture
 	for hz50 in [false, true]:
 		for lines in [212, 192]:
