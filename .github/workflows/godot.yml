@@ -158,6 +158,12 @@ jobs:
           grep -q "jog ok: history again after loading" run-touch.log
           ! grep "jog FAIL" run-touch.log
           grep -q "touch stick: lands from 0.0, redrawn true, border changes 0, 8 directions true, let go from 1.0 to 0.0, held 0" run-touch.log
+          # 고급 설정: openMSX's own settings
+          export OMNIMSX_HOME=$PWD/home-advanced OMNIMSX_SHOT=$PWD/shots/advanced OMNIMSX_TOUR=advanced
+          mkdir -p shots/advanced home-advanced
+          timeout 300 xvfb-run -a -s '-screen 0 1280x800x24' ~/godot/godot --path godot/app --rendering-driver opengl3 --audio-driver Dummy --resolution 412x780 | tee run-advanced.log
+          grep -q "advanced ok: all back to default" run-advanced.log
+          ! grep "advanced FAIL" run-advanced.log
       - uses: actions/upload-artifact@v4
         if: matrix.target == 'linux'
         with:

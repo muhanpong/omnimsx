@@ -33,6 +33,7 @@ var jog: JogShuttle   # phones only
 var gamepad: Gamepad
 var pad_in_use := false   # a real gamepad plays; the touch pad steps aside
 var diag_shown := false
+var speed := 1.0          # openMSX's "speed" (고급 설정)
 
 func _init(g: Dictionary) -> void:
 	game = g
@@ -194,6 +195,8 @@ func start_core() -> void:
 	running = true
 	Omni.game_running = true
 	apply_sound_thread()
+	Advanced.apply(core)
+	speed = Advanced.speed()
 	if Omni.game_record(game.key).get("romtype", "") != "":
 		set_mapper(Omni.game_record(game.key).romtype, true)
 	var media_failed: String = media.start()
@@ -271,8 +274,10 @@ func cmd(tcl: String) -> Dictionary:
 	if not running:
 		return {"ok": false, "result": ""}
 	var r: Dictionary = core.command(tcl)
-	if jog != null and r.ok and tcl.begins_with("loadstate "):
-		jog.start()   # a loaded state has no history
+	if r.ok and tcl.begins_with("loadstate "):
+		Advanced.apply(core)   # another machine: its chips start at openMSX's values
+		if jog != null:
+			jog.start()   # a loaded state has no history
 	return r
 
 # --- frames and input ------------------------------------------------------
@@ -289,7 +294,7 @@ func _process(delta: float) -> void:
 		jog.step()
 	else:
 		gamepad.poll()
-		core.advance(delta)
+		core.advance(delta * speed)
 	core.update_texture()
 	if screen.texture == null and core.get_texture():
 		screen.texture = core.get_texture()
@@ -599,7 +604,23 @@ func root_page() -> Dictionary:
 			return [["미디어", func(): pages.push(media_page()), ("디스크 " + media.name_in("diska")) if media.has_slot("diska") else ""],
 				["화면", func(): pages.push(screen_page()), screen_mode_name()],
 				["기계", func(): pages.push(machine_page()), ("확장 %d개" % exts.size()) if not exts.is_empty() else ""],
-				["조작", func(): pages.push(controls_page()), PAD_STYLES.get(Omni.settings.get("pad", "dpad"), "")]]}
+				["조작", func(): pages.push(controls_page()), PAD_STYLES.get(Omni.settings.get("pad", "dpad"), "")],
+				["고급", func(): pages.push(advanced_page())]]}
+
+# --- openMSX's own settings (advanced.gd) ------------------------------------
+
+func advanced_page() -> Dictionary:
+	return Advanced.new(pages, self).page()
+
+func setting_changed(d: Dictionary) -> void:
+	if d.name == "speed":
+		speed = Advanced.speed()
+
+# The game stands still while the menu is open: two frames show what a
+# picture setting did (upright, the picture stays visible over the menu).
+func preview() -> void:
+	if running and paused:
+		core.run_frames(2)
 
 const HDD_LOCKED := "하드디스크 내용이 저장 뒤에 바뀌어 읽기만 됩니다 (미디어 › 하드디스크)"
 const PAD_STYLES := {"dpad": "십자키", "stick": "아날로그 스틱"}
@@ -980,6 +1001,7 @@ func set_extension(id: String, on: bool) -> bool:
 	rec["exts"] = exts
 	Omni.save_game_record(game.key, rec)
 	if on:
+		Advanced.apply(core)   # what was chosen for its chips
 		pages.back()
 	else:
 		pages.refresh()
@@ -1148,6 +1170,7 @@ func build_machine(body: VBoxContainer) -> void:
 	body.add_child(UI.row("확장 켜기", "자주 쓰는 확장, 모든 확장", "", func(): pages.push(add_extension_page())))
 	body.add_child(UI.row("소리", "상태, 시험음, 출력 장치 (" + AudioServer.output_device + ")", "", func(): pages.push(audio_page())))
 	body.add_child(UI.row("성능", perf_summary(), "", func(): pages.push(perf_page())))
+	body.add_child(UI.row("고급 설정", "openMSX의 화면, 소리, 속도, 입력, 장치 설정", "", func(): pages.push(advanced_page())))
 	body.add_child(UI.row("진단 기록", "코어가 남긴 기록 보기, logs 폴더에 저장", "", func(): show_diagnostics("진단 기록")))
 	var slots := cmd("slotmap")
 	if slots.ok:

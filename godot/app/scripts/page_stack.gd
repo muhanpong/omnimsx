@@ -108,7 +108,7 @@ func _input(event: InputEvent) -> void:
 		return
 	if event is InputEventScreenTouch:
 		if event.pressed:
-			if touch_index == -1 and scroll.get_global_rect().has_point(event.position):
+			if touch_index == -1 and scroll.get_global_rect().has_point(event.position) and not on_slider(event.position):
 				touch_index = event.index
 				touch_start = event.position
 				dragging = false
@@ -135,6 +135,13 @@ func _input(event: InputEvent) -> void:
 			while samples.size() > 2 and now - samples[0][0] > 0.12:
 				samples.pop_front()
 			get_viewport().set_input_as_handled()
+
+# a slider keeps the finger that starts on it
+func on_slider(at: Vector2) -> bool:
+	for s in body.find_children("*", "Slider", true, false):
+		if s.is_visible_in_tree() and s.get_global_rect().has_point(at):
+			return true
+	return false
 
 # speed over the last 0.12 s of the drag (dp/s, + = finger moved up)
 func release_speed() -> float:
