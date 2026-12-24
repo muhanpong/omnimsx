@@ -586,6 +586,37 @@ func launcher_pad_test(launcher: Launcher) -> void:
 	root.pad_nav.on = false
 	ps.reset(launcher.library_page())
 
+# the game page of a file with a long name: the title flows by with the whole
+# file name, a short or renamed one behaves as a title
+func long_title_test() -> void:
+	var long := "Tour Long Title - The Second Quest of the Knight in the Castle of Ten Thousand Doors and Many More Rooms (1987) (Some Company) (Japan) [English translation].rom"
+	var path := Omni.user_dir + "/share/software/roms/" + long
+	FileAccess.open(path, FileAccess.WRITE).store_buffer(FileAccess.get_file_as_bytes("res://content/hello.rom"))
+	Omni.scan_library()
+	var g: Dictionary = Omni.library.filter(func(x): return x.file_title == long.get_basename())[0]
+	var ps: PageStack = root.launcher.pages
+	var m := ps.title_label
+	ps.reset(root.launcher.library_page())
+	await shot("18-long-title-library")
+	var still := not m.flowing
+	ps.push(root.launcher.game_page(g))
+	await shot("18-long-title-start")
+	var whole := m.flowing and m.first.text == long and m.first.position.x == 0.0
+	# to the end of the name
+	m.time = Marquee.REST + (m.first.size.x - m.size.x) / Marquee.SPEED
+	await shot("18-long-title-end")
+	var moved := m.first.position.x < 0.0
+	# at the end of the round the second copy is where the first one starts
+	m.time = Marquee.REST + m.stride() / Marquee.SPEED
+	m.place()
+	var joins := absf(m.second.position.x) < 0.5
+	g.title = "짧은 이름"
+	ps.refresh()
+	await shot("18-long-title-renamed")
+	print("long title: library still %s, whole name %s, moves %s, joins %s, renamed still %s" % [still, whole, moved, joins, not m.flowing and m.first.text == "짧은 이름"])
+	ps.reset(root.launcher.library_page())
+	Omni.delete_game(g)
+
 # the game sheet by gamepad: Start, move, a page and back, 계속하기 with A,
 # which must not reach the MSX as trigger A
 func sheet_pad_test(gv: GameView) -> void:
@@ -840,6 +871,7 @@ func run(r: Node, d: String) -> void:
 	dg = Omni.hidden_games[0]
 	Omni.delete_game(dg)
 	print("delete: ", not FileAccess.file_exists(dummy) and Omni.hidden_games.is_empty())
+	await long_title_test()
 	# blank media (saving on them needs a real machine's ROMs: media_tour.gd)
 	var kinds := []
 	for b in Media.BLANKS:

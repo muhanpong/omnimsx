@@ -123,7 +123,16 @@ static func ago(t: float) -> String:
 # --- game ------------------------------------------------------------------
 
 func game_page(g: Dictionary) -> Dictionary:
-	return {"title": g.title, "build": func(body): build_game(body, g), "related": func(): return game_related(g)}
+	return {"title": func(): return g.title, "full_title": func(): return full_name(g),
+		"build": func(body): build_game(body, g), "related": func(): return game_related(g)}
+
+# The file name behind a title that is one: with its extension and what
+# title_of() took off. "" for a renamed game or one of several disks, whose
+# file names are listed on the page.
+func full_name(g: Dictionary) -> String:
+	if g.files.size() != 1 or g.title != g.get("file_title", g.title):
+		return ""
+	return g.files[0].get_file()
 
 # the game's setup pages with what they hold now; system ROMs only when
 # something is missing
@@ -223,7 +232,7 @@ func build_game(body: VBoxContainer, g: Dictionary) -> void:
 		body.add_child(UI.caption(Omni.media_summary(mm)))
 	body.add_child(UI.section("파일"))
 	for f in g.files:
-		body.add_child(UI.row(f.get_file(), f.get_base_dir().trim_prefix(Omni.user_dir + "/")))
+		body.add_child(UI.info(f.get_file(), f.get_base_dir().trim_prefix(Omni.user_dir + "/")))
 	body.add_child(UI.section("편집"))
 	body.add_child(UI.row("이름 바꾸기", "목록에 보이는 이름 (파일 이름은 그대로)", "", func(): pages.push(rename_page(g))))
 	body.add_child(UI.row("목록에서 숨기기", "파일은 그대로 두고 라이브러리에서만 뺍니다", "", func():

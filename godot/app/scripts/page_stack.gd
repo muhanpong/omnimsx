@@ -2,7 +2,9 @@ class_name PageStack
 extends VBoxContainer
 # Page stack with back navigation (project rule): drilling in pushes a page,
 # back pops it and restores its scroll position. A page is
-#   {"title": String, "build": Callable(body: VBoxContainer),
+#   {"title": String or Callable that returns it,
+#    "full_title": the same, shown in its place when the title does not fit,
+#    "build": Callable(body: VBoxContainer),
 #    "related": [[text, Callable] or [text, Callable, now] or null, ...]}
 # Related menus sit in one row at the bottom of the page (no dropdowns);
 # "now" is the target's current value, shown on the chip so the user sees
@@ -16,7 +18,7 @@ signal emptied   # back on the first page
 var stack: Array = []
 var header: HBoxContainer
 var back_button: Button
-var title_label: Label
+var title_label: Marquee   # a long title flows by
 var scroll: ScrollContainer
 var body: VBoxContainer
 var related_row: HFlowContainer
@@ -39,10 +41,8 @@ func _init() -> void:
 	back_button.add_theme_stylebox_override("pressed", UI.key(UI.PRESS, 999, UI.KEY_LIP, 12, 3, true))
 	back_button.pressed.connect(back)
 	header.add_child(back_button)
-	title_label = UI.title("")
+	title_label = Marquee.new(UI.title(""))
 	title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	title_label.autowrap_mode = TextServer.AUTOWRAP_OFF
-	title_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	header.add_child(title_label)
 	add_child(header)
 
@@ -226,10 +226,14 @@ func refresh() -> void:
 func depth() -> int:
 	return stack.size()
 
+static func text_of(t) -> String:
+	return t.call() if t is Callable else t
+
 func _show(scroll_to: int) -> void:
 	fling = 0.0
 	var page: Dictionary = stack.back()
-	title_label.text = page.get("title", "")
+	title_label.text = text_of(page.get("title", ""))
+	title_label.full_text = text_of(page.get("full_title", ""))
 	back_button.visible = stack.size() > 1 or allow_back_on_root
 	for c in body.get_children():
 		c.queue_free()
