@@ -164,6 +164,12 @@ jobs:
           timeout 300 xvfb-run -a -s '-screen 0 1280x800x24' ~/godot/godot --path godot/app --rendering-driver opengl3 --audio-driver Dummy --resolution 412x780 | tee run-advanced.log
           grep -q "advanced ok: all back to default" run-advanced.log
           ! grep "advanced FAIL" run-advanced.log
+          # saved states: the VDP output and the chips' settings come back
+          export OMNIMSX_HOME=$PWD/home-state OMNIMSX_SHOT=$PWD/shots/state OMNIMSX_TOUR=state
+          mkdir -p shots/state home-state
+          timeout 300 xvfb-run -a -s '-screen 0 1280x800x24' ~/godot/godot --path godot/app --rendering-driver opengl3 --audio-driver Dummy | tee run-state.log
+          grep -q "state ok: cartridge out" run-state.log
+          ! grep "state FAIL" run-state.log
       - uses: actions/upload-artifact@v4
         if: matrix.target == 'linux'
         with:
