@@ -46,11 +46,11 @@ func start(g: Dictionary, resume := false) -> void:
 
 func running() -> void:
 	gv = root.game_view
-	for i in 10:
+	var until := Time.get_ticks_msec() + 60000   # the core starts on its own thread
+	while not gv.running and not gv.diag_shown and Time.get_ticks_msec() < until:
 		await root.get_tree().process_frame
-		if gv.running:
-			break
 	gv.set_process(false)
+	gv.core.halt()
 
 func quit_game() -> void:
 	gv.exit_game()
