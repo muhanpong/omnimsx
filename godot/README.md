@@ -1,6 +1,6 @@
 # OmniMSX (Godot)
 
-OmniMSX를 Godot 4.5로 옮기는 작업 폴더입니다. 계획: [OmniMSX Godot 전환 계획](https://claude.ai/artifact/Sah8t8Bbm9Cu8Vp9pdtcUy). 2026-12-15부터 Tauri 앱(저장소 루트)은 버그 수정만 하고, 새 기능은 여기에 만듭니다.
+지금의 OmniMSX 앱입니다. Godot 4.5 안에서 openMSX 코어를 돌리며, Android, Linux, Windows에서 같은 앱을 씁니다. 처음 계획: [OmniMSX Godot 전환 계획](https://claude.ai/artifact/Sah8t8Bbm9Cu8Vp9pdtcUy). 새 기능은 모두 여기에 만듭니다. 예전 Tauri 앱(저장소 루트의 `src-tauri/`, `dist/`)은 2026-12-15부터 버그 수정만 합니다.
 
 ## 구조
 
@@ -69,7 +69,7 @@ godot/scripts/prepare-android-build.sh (공용 디버그 키: GODOT_ANDROID_KEYS
 godot --headless --path godot/app --export-release Android ../build/omnimsx-godot.apk
 ```
 
-APK 패키지 이름은 `io.github.muhanpong.omnimsx.godot`라서 지금 Tauri 앱 옆에 따로 설치됩니다.
+APK 패키지 이름은 `io.github.muhanpong.omnimsx.godot`라서 예전 Tauri 앱 옆에 따로 설치됩니다.
 
 CI: `.github/workflows/godot.yml`이 세 코어(Linux, Windows, Android)를 빌드하고, Linux에서 부팅, 키 입력, 명령 통로, 상태 저장을 확인한 뒤 스크린샷을 남기고, Linux AppImage, Linux·Windows 묶음과 APK를 만듭니다. 저장소 secret `OMNIMSX_DEBUG_KEYSTORE_B64`(공용 디버그 키의 base64)가 있으면 그 키로 서명하고, 없으면 일회용 키로 서명합니다.
 
