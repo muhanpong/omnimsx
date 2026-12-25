@@ -14,9 +14,12 @@ const MY_DIR := "share/software/my-media"
 # openMSX's names of the media slots, in the order the menu shows them
 const SLOTS := [
 	["carta", "카트리지 A", "rom"], ["cartb", "카트리지 B", "rom"], ["cartc", "카트리지 C", "rom"], ["cartd", "카트리지 D", "rom"],
+	["carte", "카트리지 E", "rom"], ["cartf", "카트리지 F", "rom"],   # with a slot expander
 	["diska", "디스크 드라이브 A", "disk"], ["diskb", "디스크 드라이브 B", "disk"],
 	["cassetteplayer", "테이프", "tape"],
 	["hda", "하드디스크", "hdd"], ["hdb", "하드디스크 2", "hdd"], ["hdc", "하드디스크 3", "hdd"], ["hdd", "하드디스크 4", "hdd"]]
+
+const CARTS := ["carta", "cartb", "cartc", "cartd", "carte", "cartf"]
 
 # where a game's own file goes, by its kind
 const OWN_SLOT := {"disk": "diska", "tape": "cassetteplayer", "hdd": "hda"}

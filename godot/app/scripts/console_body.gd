@@ -241,7 +241,7 @@ func quick_menu() -> Control:
 				return
 			gv.cmd("savestate " + gv.game.key + "_undo")
 			var r: Dictionary = gv.cmd("loadstate " + gv.quick_name())
-			gv.show_toast("불러왔습니다 · 메뉴에서 되돌리기" if r.ok else "불러오지 못했습니다")],
+			gv.show_toast(gv.loaded("불러왔습니다 · 메뉴에서 되돌리기") if r.ok else "불러오지 못했습니다")],
 		["reset", "리셋", func():
 			gv.do_reset()
 			gv.show_toast("리셋했습니다")],

@@ -416,8 +416,8 @@ func machine_slots(machine_id: String) -> int:
 	return int(machine_by_id(machine_id).get("slots", 2))
 
 # {need, have, expander (added by the app), ok}
-func slot_plan(game_kind: String, machine_id: String, exts: Array) -> Dictionary:
-	var need := 1 if game_kind == "rom" else 0
+func slot_plan(game_kind: String, machine_id: String, exts: Array, roms := 0) -> Dictionary:
+	var need := (1 if game_kind == "rom" else 0) + roms
 	var has_expander := false
 	for id in exts:
 		if id == EXPANDER:
@@ -435,9 +435,10 @@ func slot_plan(game_kind: String, machine_id: String, exts: Array) -> Dictionary
 	return plan
 
 # the extensions a game starts with: the chosen ones, an expander first if needed
-func start_extensions(game_kind: String, machine_id: String, exts: Array) -> Array:
+# (roms: how many are plugged in beside the game)
+func start_extensions(game_kind: String, machine_id: String, exts: Array, roms := 0) -> Array:
 	var out := exts.duplicate()
-	if slot_plan(game_kind, machine_id, exts).expander:
+	if slot_plan(game_kind, machine_id, exts, roms).expander:
 		out.push_front(EXPANDER)
 	return out.slice(0, 10)
 
@@ -575,7 +576,7 @@ func take_over_records(g: Dictionary) -> void:
 		rec.state_sources = kept
 	save_game_record(g.key, rec)
 	for st in ["_auto", "_quick"]:
-		for ext in [".oms", ".png"]:
+		for ext in [".oms", ".png", ".media.json"]:
 			var path: String = user_dir + "/savestates/" + from + st + ext
 			if FileAccess.file_exists(path):
 				DirAccess.copy_absolute(path, user_dir + "/savestates/" + g.key + st + ext)
@@ -587,7 +588,7 @@ func take_over_records(g: Dictionary) -> void:
 func delete_game(g: Dictionary) -> void:
 	var paths: Array = g.files.duplicate()
 	for st in [autosave_name(g.key), g.key + "_quick"]:
-		for ext in [".oms", ".png"]:
+		for ext in [".oms", ".png", ".media.json"]:
 			paths.append(user_dir + "/savestates/" + st + ext)
 	DirAccess.remove_absolute(ui_path("game/%s.json" % g.key))
 	delete_files(paths)
@@ -692,6 +693,10 @@ func exts_for(g: Dictionary) -> Array:
 		if id != "":
 			exts = exts + [id]
 	return exts
+
+# the ROMs a game was last played with in the other slots, as in its record
+func beside(g: Dictionary) -> Array:
+	return game_record(g.key).get("beside", []).filter(func(rel): return FileAccess.file_exists(Media.from_record(rel)))
 
 func exts_of(rec: Dictionary) -> Array:
 	if rec.has("exts"):

@@ -11,6 +11,29 @@ extends RefCounted
 
 const EMPTY := "비어 있음"
 
+# What is in two cartridge slots changes places. An extension is known to
+# openMSX by its own commands, a ROM goes back in with the mapper it had.
+# Everything comes out before anything goes in.
+const TRADE := """proc omni_trade {a b} {
+	set out {}
+	set in {}
+	foreach from [list $a $b] to [list $b $a] {
+		set what [lindex [$from] 1]
+		if {$what in {empty {}}} continue
+		set info [machine_info media $from]
+		if {[dict get $info type] eq "extension"} {
+			lappend out [list remove_extension [dict get $info devicename]]
+			lappend in [list [string map {cart ext} $to] [dict get $info target]]
+		} else {
+			lappend out [list $from eject]
+			set put [list $to insert [dict get $info target] -romtype [dict get $info mappertype]]
+			foreach p [dict get $info patches] {lappend put -ips $p}
+			lappend in $put
+		}
+	}
+	foreach c [concat $out $in] {{*}$c}
+}"""
+
 var gv: GameView
 var picking := ""      # the slot a file is being picked for
 
@@ -32,6 +55,11 @@ func has_slot(id: String) -> bool:
 # what is in a slot: its path or "" (openMSX answers with a Tcl list:
 # "diska:", the file, flags such as "empty", "readonly", the tape's "play")
 func path_in(id: String) -> String:
+	if Media.slot(id)[2] == "rom":
+		# not the slot's own answer: a ROM put in again (another mapper) is
+		# "Game.rom (1)" there
+		var c := gv.cmd("set i [machine_info media %s]; expr {[dict exists $i target] ? [dict get $i target] : {}}" % id)
+		return c.result if c.ok and c.result != "empty" else ""
 	var r := gv.cmd("lindex [%s] 1" % id)
 	return "" if not r.ok or r.result == "empty" else Media.origin(r.result)
 
@@ -62,6 +90,13 @@ func hdd_locked() -> String:
 func start() -> String:
 	var g := gv.game
 	var failed := []
+	gv.cmd(TRADE)
+	for rel in Omni.beside(g):
+		var path := Media.from_record(rel)
+		var free := slots().filter(func(s): return s[2] == "rom" and path_in(s[0]) == "")
+		if free.is_empty() or not put(free[0][0], path).ok:
+			failed.append(path.get_file())
+	arrange()   # first: moving a drive's cartridge empties the drive
 	var media := Media.remembered(Omni.game_record(g.key))
 	if g.kind == "hdd" and not g.files.is_empty():
 		media["hda"] = g.files[0]   # no content of the core's: attached here
@@ -72,7 +107,7 @@ func start() -> String:
 			var r := put(s[0], media[s[0]], false)
 			if not r.ok:
 				failed.append(s[1])
-	return "" if failed.is_empty() else "넣지 못했습니다: %s (기종이나 확장에 없음)" % ", ".join(failed)
+	return "" if failed.is_empty() else "넣지 못했습니다: %s (이 기종에 넣을 곳이 없음)" % ", ".join(failed)
 
 # --- putting in and taking out ----------------------------------------------
 
@@ -98,7 +133,8 @@ func put(id: String, path: String, autorun := true) -> Dictionary:
 			var r := gv.cmd("cassetteplayer insert " + Media.tcl(path))
 			gv.cmd("set autoruncassettes " + before)
 			return r
-	var r := gv.cmd("%s insert %s" % [id, Media.tcl(path)])
+	var mapper := gv.chosen_mapper(path) if kind == "rom" else ""
+	var r := gv.cmd("%s insert %s%s" % [id, Media.tcl(path), " -romtype " + mapper if mapper != "" else ""])
 	if r.ok and kind == "rom":
 		gv.cmd("reset")
 	return r
@@ -127,7 +163,9 @@ func insert(id: String, path: String) -> void:
 	if not r.ok:
 		fail("넣지 못했습니다: " + str(r.result))
 		return
-	if s[2] != "rom":
+	if s[2] == "rom":
+		keep_carts()
+	else:
 		keep(id, path)
 	var text := "넣었습니다: %s → %s" % [path.get_file(), s[1]]
 	if s[2] == "hdd" and not "hotswappable" in flags(id):
@@ -137,6 +175,164 @@ func insert(id: String, path: String) -> void:
 		gv.disks.refresh()
 	if gv.paused:
 		gv.set_paused(false)
+
+# --- changing places --------------------------------------------------------
+# Two cartridges, or the disks of two drives, change places (Arthur 12-25):
+# dragged by the row's grip, or from the row's hold keys (SlotDrag). A slot
+# may be empty: then the other one moves.
+
+# the slots this one's content can change places with
+func partners(id: String, there: Array) -> Array:
+	var kind: String = Media.slot(id)[2]
+	if not kind in ["rom", "disk"] or path_in(id) == Omni.EXPANDER:
+		return []
+	return there.filter(func(s): return s[0] != id and s[2] == kind and path_in(s[0]) != Omni.EXPANDER)
+
+func swap(a: String, b: String) -> void:
+	if gv.jog != null:
+		gv.jog.take_over()   # in a replay openMSX would not listen
+	if Media.slot(a)[2] == "disk":
+		swap_disks(a, b)
+		return
+	var moved := path_in(b) == ""
+	var undo: String = gv.game.key + "_undo"
+	if not gv.cmd("savestate " + undo).ok or not gv.has_state(undo):
+		fail("되돌릴 상태를 저장하지 못해 바꾸지 않았습니다. 저장 공간을 확인해 주세요.")
+		return
+	var r := trade(a, b)
+	if not r.ok:
+		# one of them may be out already
+		var back := gv.cmd("loadstate " + undo)
+		gv.pages.refresh()
+		var why := str(r.result)
+		if why.contains("slot"):
+			why = "이 확장은 그 슬롯에 들어가지 않습니다"
+		fail("바꾸지 못했습니다: " + why + ("" if back.ok else " · 원래대로 되돌리지도 못했습니다: " + str(back.result)))
+		return
+	gv.cmd("reset")
+	gv.reset_pending = false
+	keep_carts()
+	gv.pages.refresh()
+	gv.pages.result("%s · 리셋했습니다" % ("%s로 옮겼습니다" % Media.slot(b)[1] if moved else "%s와 %s를 맞바꿨습니다" % [Media.slot(a)[1], letter(b)]), [
+		["되돌리기", func():
+			var u := gv.cmd("loadstate " + undo)
+			if u.ok:
+				keep_carts()
+			gv.pages.refresh()
+			gv.pages.result("바꾸기 전으로 되돌렸습니다" if u.ok else str(u.result), [["계속하기", func(): gv.set_paused(false)]])],
+		["계속하기", func(): gv.set_paused(false)]])
+
+static func letter(id: String) -> String:
+	return Media.slot(id)[1].right(1)
+
+# the bare exchange, what hangs on the cartridges included: the media of
+# their drives, the chips' settings and the chosen VDP output
+func trade(a: String, b: String) -> Dictionary:
+	var drives := {}
+	for s in slots():
+		if s[2] != "rom":
+			drives[s[0]] = path_in(s[0])
+	var source := gv.current_source()
+	var r := gv.cmd("omni_trade %s %s" % [a, b])
+	if not r.ok:
+		return r
+	for id in drives:
+		if drives[id] != "" and has_slot(id) and path_in(id) != drives[id]:
+			var p := put(id, drives[id], false)
+			if not p.ok:
+				return p
+	Advanced.apply(gv.core)
+	gv.show_source(source)
+	return r
+
+# Where the game's cartridge ("game"), the ROMs beside it (their files) and
+# the extensions are: {name: slot}
+func places() -> Dictionary:
+	var out := {}
+	var own: String = gv.game.files[0] if gv.game.kind == "rom" and not gv.game.files.is_empty() else ""
+	for s in slots():
+		if s[2] != "rom":
+			continue
+		var what := path_in(s[0])
+		if what != "" and what == own:
+			out["game"] = s[0]
+		elif Omni.kind_of(what) == "rom":
+			out[Media.to_record(what)] = s[0]
+		elif what != Omni.EXPANDER and not Omni.extension_by_id(what).is_empty():
+			out[what] = s[0]
+	return out
+
+# For the next start of this game, under the file it was started with. With
+# the game's own cartridge out it is another game that is played: not kept.
+func keep_carts() -> void:
+	var where := places()
+	if gv.game.kind == "rom" and not gv.game.files.is_empty() and not where.has("game"):
+		return
+	keep_places(where)
+
+func keep_places(where: Dictionary) -> void:
+	var rec := Omni.game_record(gv.game.key)
+	rec["beside"] = where.keys().filter(func(w): return Omni.kind_of(w) == "rom")
+	if where.is_empty():
+		rec.erase("slots")
+	else:
+		rec["slots"] = where
+	Omni.save_game_record(gv.game.key, rec)
+
+# At the start openMSX fills the slots in its own order, extensions first:
+# back to where the player had them. What is no longer there is passed over.
+func arrange() -> void:
+	var wanted: Dictionary = Omni.game_record(gv.game.key).get("slots", {})
+	var changed := false
+	for what in wanted:
+		var now := places()
+		var to: String = wanted[what]
+		if now.has(what) and now[what] != to and has_slot(to) and path_in(to) != Omni.EXPANDER:
+			var r := trade(now[what], to)
+			if not r.ok:
+				gv.core.note("slots: %s to %s: %s" % [what, to, r.result])
+				keep_places({})
+				gv.restart.call_deferred()   # a cartridge may be missing now
+				return
+			changed = true
+	if changed:
+		gv.cmd("reset")
+
+func swap_disks(a: String, b: String) -> void:
+	gv.disks.look()
+	if gv.disks.busy:   # goes on when the drive is done, as any disk does
+		gv.disks.wait_for(DiskChange.BOTH, path_in(b) if path_in(b) != "" else path_in(a))
+		if gv.paused:
+			gv.set_paused(false)
+		return
+	var r := trade_disks()
+	gv.pages.refresh()
+	if r.ok:
+		gv.pages.result("디스크 드라이브 A와 B의 디스크를 맞바꿨습니다", [["되돌리기", func(): swap_disks(a, b)], ["계속하기", func(): gv.set_paused(false)]])
+	else:
+		fail("바꾸지 못했습니다: " + str(r.result))
+
+func trade_disks() -> Dictionary:
+	var was := {"diska": path_in("diska"), "diskb": path_in("diskb")}
+	var r := exchange_disks(was.diskb, was.diska)
+	if not r.ok:
+		exchange_disks(was.diska, was.diskb)
+	elif gv.game.kind != "disk":
+		# (a disk game starts with its own disk in A, whatever was there last)
+		Media.remember(gv.game, "diska", was.diskb)
+		Media.remember(gv.game, "diskb", was.diska)
+	gv.disks.refresh()
+	return r
+
+func exchange_disks(in_a: String, in_b: String) -> Dictionary:
+	gv.cmd("diska eject")
+	gv.cmd("diskb eject")
+	for d in [["diska", in_a], ["diskb", in_b]]:
+		if d[1] != "":
+			var r := put(d[0], d[1])
+			if not r.ok:
+				return r
+	return {"ok": true, "result": ""}
 
 # for the next start, and in drive A for changing back to it
 func keep(id: String, path: String) -> void:
@@ -170,6 +366,7 @@ func eject(id: String) -> void:
 		return
 	if s[2] == "rom":
 		gv.cmd("reset")
+		keep_carts()
 	Media.remember(gv.game, id, "")
 	gv.disks.refresh()
 	gv.pages.back()
@@ -199,38 +396,37 @@ func build(body: VBoxContainer) -> void:
 	if gv.disks.choice():
 		body.add_child(UI.section("디스크 바꾸기 (드라이브 A)"))
 		body.add_child(UI.chips(gv.disks.disks.map(func(d): return UI.chip(gv.disks.name_of(d.path), d.path == gv.disks.now, func(): insert("diska", d.path)))))
-	var gc := gv.game_cart()
+	var can_swap := false
 	for s in there:
 		var name := name_in(s[0])
 		var sub: String = "넣거나 바꾸기" if name != EMPTY else {"disk": "넣기, 빈 디스크 만들기", "tape": "넣기, 새 테이프에 녹음"}.get(s[2], "넣기")
 		if s[2] == "rom":
 			if name == EMPTY:
 				sub = "비어 있음 · 넣으면 리셋됩니다"
-			elif not gc.is_empty() and gc.slot == s[0]:
-				sub = "이 게임 · 매퍼 " + Omni.mapper_name(gc.mapper).split(" (")[0]
-			elif not Omni.extension_by_id(name).is_empty():
-				sub = "확장"
+			else:
+				var c := gv.cart_in(s[0])
+				if c.is_empty():
+					sub = "확장"
+				else:
+					sub = ("이 게임 · " if c.path in gv.game.files else "") + "매퍼 " + c.mapper
 		elif s[2] == "tape" and name != EMPTY:
 			sub = tape_text()
 		var row := UI.row(s[1] + ": " + name, sub, "", func(): open_slot(s[0]))
 		body.add_child(row)
-		if s[2] != "rom":
+		var others := partners(s[0], there)
+		if not others.is_empty():
+			can_swap = can_swap or name != EMPTY
+			SlotDrag.attach(row, s[0], name if name != EMPTY else "", swap)
+		if s[2] != "rom" or (name != EMPTY and not others.is_empty()):
 			Hold.attach(row, func(): return hold_items(s))
+	if can_swap:
+		body.add_child(UI.caption("왼쪽 점 손잡이를 끌어 다른 슬롯에 놓으면 서로 바뀝니다. 카트리지를 바꾸면 리셋됩니다."))
 	if not there.any(func(s): return s[2] == "disk"):
 		body.add_child(UI.reason("이 기종엔 디스크 드라이브가 없습니다.", [
 			["디스크 드라이브 확장 켜기", func(): gv.pages.push(gv.add_extension_page("fdd"))],
 			["디스크 있는 기종으로 다시 켜기", func(): gv.pages.push(gv.game_machine_page("fdc"))]]))
 	if not there.any(func(s): return s[2] == "hdd"):
 		body.add_child(UI.row("하드디스크: 없음", "카트리지를 끼우고 연결하기", "", func(): gv.pages.push(add_hdd_page())))
-	if not gc.is_empty():
-		var row := UI.row("매퍼", Omni.mapper_name(gc.mapper) + ("" if Omni.game_record(gv.game.key).get("romtype", "") != "" else " · 자동"), "바꾸기", func(): gv.pages.push(gv.mapper_page()))
-		body.add_child(row)
-		# hold: the common mappers right beside the row (Tauri 0.12)
-		Hold.attach(row, func():
-			var items := [["자동", func(): gv.set_mapper("")]]
-			for id in ["ASCII8", "ASCII16", "Konami", "KonamiSCC"]:
-				items.append([id, func(): gv.set_mapper(id)])
-			return items)
 	if Omni.android == null:
 		body.add_child(UI.caption("디스크, 테이프, 하드디스크 파일을 게임 창에 끌어다 놓아도 바로 넣습니다."))
 
@@ -238,6 +434,11 @@ func build(body: VBoxContainer) -> void:
 func hold_items(s: Array) -> Array:
 	var id: String = s[0]
 	var items := []
+	if path_in(id) != "":
+		for o in partners(id, slots()).slice(0, 3):
+			items.append(["%s와 맞바꾸기" % letter(o[0]) if path_in(o[0]) != "" else "%s로 옮기기" % letter(o[0]), func(): swap(id, o[0])])
+	if s[2] == "rom":
+		return items
 	if s[2] == "disk":
 		var now := path_in(id)
 		for d in Media.changing_disks(gv.game, now):
@@ -267,13 +468,52 @@ func build_slot(body: VBoxContainer, s: Array) -> void:
 	match kind:
 		"rom":
 			body.add_child(UI.caption("카트리지를 넣거나 빼면 기계를 리셋합니다."))
+			var c := gv.cart_in(id)
+			if not c.is_empty():
+				var row := UI.row("매퍼", Omni.mapper_name(c.mapper) + ("" if gv.chosen_mapper(c.path) != "" else " · 자동"), "바꾸기", func(): gv.pages.push(gv.mapper_page(id)))
+				body.add_child(row)
+				# hold: the common mappers right beside the row (Tauri 0.12)
+				Hold.attach(row, func():
+					var items := [["자동", func(): gv.set_mapper(id, "")]]
+					for m in ["ASCII8", "ASCII16", "Konami", "KonamiSCC"]:
+						items.append([m, func(): gv.set_mapper(id, m)])
+					return items)
 		"tape":
 			build_tape(body, now)
 		"hdd":
 			build_hdd_notes(body, id, now)
+	if kind in ["disk", "hdd"] and now != "":
+		build_versions(body, id, now)
 	if now != "" and (kind != "hdd" or "hotswappable" in flags(id)):
 		body.add_child(UI.row("꺼내기", "", "", func(): eject(id)))
 	build_files(body, kind, now, func(path): insert(id, path), func(template): create(id, template), id)
+
+# what a loaded state replaced on this disk
+func build_versions(body: VBoxContainer, id: String, now: String) -> void:
+	var path := Media.live(now)
+	if StateMedia.too_large(path):
+		body.add_child(UI.caption("%dMB보다 큰 하드디스크라 저장 상태에 내용이 담기지 않습니다. 무엇을 끼웠는지만 기억합니다." % (StateMedia.LIMIT >> 20)))
+		return
+	var list := StateMedia.versions(path)
+	if list.is_empty():
+		return
+	body.add_child(UI.section("상태를 불러오기 전 내용"))
+	for v in list:
+		body.add_child(UI.row(SavedStates.when(int(v.time)), "이 디스크를 그때 내용으로 바꾸기", "", func(): put_version(id, now, v.entry)))
+
+func put_version(id: String, path: String, entry: Dictionary) -> void:
+	gv.disks.look()
+	if Media.slot(id)[2] == "disk" and gv.disks.busy:
+		fail("디스크를 쓰는 중입니다. 게임이 다 쓴 뒤에 바꿔 주세요")
+		return
+	StateMedia.flush(gv)
+	var was := StateMedia.put_back(Media.live(path), entry)
+	if was.is_empty():
+		fail("이미 그 내용이거나, 내용을 읽지 못했습니다")
+		return
+	var r := put(id, path, false)
+	gv.pages.refresh()
+	gv.pages.result("내용을 바꿨습니다" if r.ok else str(r.result), [["되돌리기", func(): put_version(id, path, was)], ["계속하기", func(): gv.set_paused(false)]])
 
 # blank ones, a file from outside, the user's own, the library
 func build_files(body: VBoxContainer, kind: String, now: String, choose: Callable, make: Callable, slot_id: String) -> void:

@@ -145,12 +145,12 @@ func _input(event: InputEvent) -> void:
 				samples.pop_front()
 			get_viewport().set_input_as_handled()
 
-# a slider keeps the finger that starts on it
+# a slider, or the grip of a row, keeps the finger that starts on it
 func on_slider(at: Vector2) -> bool:
 	for s in body.find_children("*", "Slider", true, false):
 		if s.is_visible_in_tree() and s.get_global_rect().has_point(at):
 			return true
-	return false
+	return SlotDrag.on_grip(get_tree(), at)
 
 # speed over the last 0.12 s of the drag (dp/s, + = finger moved up)
 func release_speed() -> float:

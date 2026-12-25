@@ -81,7 +81,8 @@ static func state_page(gv: GameView, s: Dictionary) -> Dictionary:
 				(del.get_child(0).get_child(0).get_child(0) as Label).text = "한 번 더 누르면 지웁니다"
 				return
 			gv.cmd("savestate_status " + s.state + " -wait")
-			Omni.delete_files([path(s.state), path(s.state).get_basename() + ".png"])
+			StateMedia.settle()
+			Omni.delete_files([path(s.state), path(s.state).get_basename() + ".png", StateMedia.list_path(s.state)])
 			gv.pages.back()
 			gv.pages.result("지웠습니다: " + s.name))
 		body.add_child(del),

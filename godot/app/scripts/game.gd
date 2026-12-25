@@ -136,7 +136,7 @@ func quick_items() -> Array:
 				return
 			cmd("savestate " + game.key + "_undo")
 			var r := cmd("loadstate " + quick_name())
-			show_toast(("불러왔습니다 (메뉴에서 되돌리기)" if media.hdd_locked() == "" else HDD_LOCKED) if r.ok else "불러오지 못했습니다")],
+			show_toast(loaded("불러왔습니다 (메뉴에서 되돌리기)") if r.ok else "불러오지 못했습니다")],
 		["리셋", do_reset],
 		["나가기", exit_game]]
 
@@ -162,6 +162,7 @@ func _exit_tree() -> void:
 		cmd("savestate " + Omni.autosave_name(game.key))
 		core.stop()
 		running = false
+		StateMedia.sweep()
 	Omni.game_running = false
 
 func _notification(what: int) -> void:
@@ -178,6 +179,7 @@ func _notification(what: int) -> void:
 			set_paused(true)
 		cmd("savestate " + Omni.autosave_name(game.key))
 		cmd("store_machine_status -wait")   # on disk before the copy
+		StateMedia.settle()
 		core.note("*** backgrounded")
 		Omni.sync_up()
 	elif what == NOTIFICATION_APPLICATION_RESUMED:
@@ -195,7 +197,7 @@ func start_core() -> void:
 	core.clear_options()
 	var machine: String = Omni.machine_for(game)
 	core.set_option("openmsx_machine", machine)
-	var exts: Array = Omni.start_extensions(game.kind, machine, Omni.exts_for(game))
+	var exts: Array = Omni.start_extensions(game.kind, machine, Omni.exts_for(game), Omni.beside(game).size())
 	for i in exts.size():
 		core.set_option("openmsx_ext%d" % (i + 1), exts[i])
 	var content := ""
@@ -220,7 +222,7 @@ func start_core() -> void:
 		core.command("set mute on")
 	speed = Advanced.speed()
 	if Omni.game_record(game.key).get("romtype", "") != "":
-		set_mapper(Omni.game_record(game.key).romtype, true)
+		set_mapper(game_cart().get("slot", "carta"), Omni.game_record(game.key).romtype, true)
 	var media_failed: String = media.start()
 	disks.start()
 	toast.visible = false   # "준비 중"
@@ -281,7 +283,7 @@ func start_core() -> void:
 	var resumed := false
 	if game.get("resume", false):
 		resumed = cmd("loadstate " + Omni.autosave_name(game.key)).ok
-		show_toast(("이어서 합니다" if media.hdd_locked() == "" else HDD_LOCKED) if resumed else "이어 하기 파일을 읽지 못했습니다")
+		show_toast(loaded("이어서 합니다") if resumed else "이어 하기 파일을 읽지 못했습니다")
 	if jog != null and not resumed:   # cmd() starts it after a loaded state
 		jog.start()
 
@@ -303,13 +305,34 @@ static func copy_out(res: String, dest: String) -> String:
 		f.close()
 	return dest
 
+var disks_went_back := false   # the state just loaded changed what is on a disk
+
+# what to say after a load: the text, unless a hard disk is only for reading now
+func loaded(text: String) -> String:
+	if media.hdd_locked() != "":
+		return HDD_LOCKED
+	return text + (" · 디스크 내용도 그때로" if disks_went_back else "")
+
 func cmd(tcl: String) -> Dictionary:
 	if not running:
 		return {"ok": false, "result": ""}
+	var saves := tcl.begins_with("savestate ")
+	var loads := tcl.begins_with("loadstate ")
+	var replaced := {}
+	if saves or loads:
+		core.halt()   # nothing goes onto a disk meanwhile; the next frame goes on
+	if loads:
+		replaced = StateMedia.restore(self, tcl.trim_prefix("loadstate "))
 	var r: Dictionary = core.command(tcl)
-	if r.ok and tcl.begins_with("savestate "):
+	if loads and not r.ok:
+		for path in replaced:
+			StateMedia.put_back(path, replaced[path])
+	if loads:
+		disks_went_back = r.ok and not replaced.is_empty()
+	if r.ok and saves:
+		StateMedia.capture(self, tcl.trim_prefix("savestate "))
 		keep_source(tcl.trim_prefix("savestate "))
-	elif r.ok and tcl.begins_with("loadstate "):
+	elif r.ok and loads:
 		# another machine: all its own settings start at openMSX's values
 		Advanced.apply(core)
 		restore_source(tcl.trim_prefix("loadstate "))
@@ -618,7 +641,7 @@ func load_now() -> void:
 	if r.ok:
 		reset_pending = false
 	show_toast("불러오지 못했습니다: " + str(r.result) if not r.ok
-		else HDD_LOCKED if media.hdd_locked() != "" else "불러왔습니다 · 되돌리려면 메뉴 › 저장 목록", 3.0)
+		else loaded("불러왔습니다 · 되돌리려면 메뉴 › 저장 목록"), 3.0)
 
 func set_fast(on: bool) -> void:
 	set_frozen(false)
@@ -1146,7 +1169,7 @@ func load_named(state: String, called := "") -> void:
 		pages.result("불러오기 전으로 되돌렸습니다", [["계속하기", func(): set_paused(false)]])
 	elif r.ok:
 		reset_pending = false
-		pages.result(("불러왔습니다" + (": " + called if called != "" else "")) if media.hdd_locked() == "" else HDD_LOCKED, [["되돌리기", func():
+		pages.result(loaded("불러왔습니다" + (": " + called if called != "" else "")), [["되돌리기", func():
 			var u := cmd("loadstate " + game.key + "_undo")
 			pages.result("불러오기 전으로 되돌렸습니다" if u.ok else u.result)], ["계속하기", func(): set_paused(false)]])
 	else:
@@ -1157,6 +1180,7 @@ func exit_game() -> void:
 		cmd("savestate " + Omni.autosave_name(game.key))
 		core.stop()
 		running = false
+		StateMedia.sweep()
 	Omni.game_running = false
 	exited.emit()
 
@@ -1186,49 +1210,83 @@ func show_toast(text: String, seconds := 3.0) -> void:
 
 # --- media -----------------------------------------------------------------
 
-# The game's own cartridge: which slot command holds it and its mapper
+# The ROM in a cartridge slot and the mapper it runs with; {} when there is
+# none (empty, or an extension)
+func cart_in(slot: String) -> Dictionary:
+	var r := cmd("set i [machine_info media %s]; if {[dict exists $i mappertype]} {list [dict get $i mappertype] [dict get $i target]}" % slot)
+	if not r.ok or r.result == "":
+		return {}
+	return {"slot": slot, "path": media.path_in(slot), "mapper": str(r.result).get_slice(" ", 0)}
+
+# The game's own cartridge, wherever it is plugged in
 func game_cart() -> Dictionary:
 	if game.kind != "rom" or game.files.is_empty():
 		return {}
-	var path: String = game.files[0]
-	for slot in ["carta", "cartb", "cartc", "cartd"]:
-		var r := cmd(slot)
-		if r.ok and path in str(r.result):
-			var info := cmd("foreach d [machine_info device] { if {[string first {%s} $d] == 0} { return [dict get [machine_info device $d] mappertype] } }" % path)
-			return {"slot": slot, "path": path, "mapper": str(info.result) if info.ok else ""}
+	for slot in Media.CARTS:
+		var c := cart_in(slot)
+		if not c.is_empty() and c.path == game.files[0]:
+			return c
 	return {}
 
-func mapper_page() -> Dictionary:
-	return {"title": "매퍼", "build": func(body: VBoxContainer):
-		var gc := game_cart()
-		Omni.build_mapper_body(body, gc.get("mapper", ""), Omni.game_record(game.key).get("romtype", ""), set_mapper),
-		"related": [["미디어", func(): pages.back()]]}
-
-# put the game's cartridge back in with another mapper and reset; the
-# result line can undo it
-func set_mapper(id: String, quiet := false) -> void:
-	var gc := game_cart()
-	if gc.is_empty():
-		return
+# The mapper chosen for a ROM while this game runs, "" = automatic. The
+# game's own is "romtype" in its record (the launcher has it too), those of
+# ROMs plugged in beside it are in "romtypes", by file.
+func chosen_mapper(path: String) -> String:
 	var rec := Omni.game_record(game.key)
-	var before: String = rec.get("romtype", "")
-	var r := cmd("%s {%s}%s" % [gc.slot, gc.path, (" -romtype " + id) if id != "" else ""])
+	if path in game.files:
+		return rec.get("romtype", "")
+	return rec.get("romtypes", {}).get(Media.to_record(path), "")
+
+func keep_mapper(path: String, id: String) -> void:
+	var rec := Omni.game_record(game.key)
+	if path in game.files:
+		rec["romtype"] = id
+	else:
+		var others: Dictionary = rec.get("romtypes", {})
+		if id == "":
+			others.erase(Media.to_record(path))
+		else:
+			others[Media.to_record(path)] = id
+		rec["romtypes"] = others
+	Omni.save_game_record(game.key, rec)
+
+func mapper_page(slot: String) -> Dictionary:
+	return {"title": "%s 매퍼" % Media.slot(slot)[1], "build": func(body: VBoxContainer):
+		var c := cart_in(slot)
+		if c.is_empty():
+			return
+		body.add_child(UI.caption(c.path.get_file()))
+		Omni.build_mapper_body(body, c.mapper, chosen_mapper(c.path), func(id): set_mapper(slot, id)),
+		"related": [["미디어", func():
+			pages.reset(root_page())
+			pages.push(media_page())]]}
+
+# Put the cartridge in this slot back in with another mapper and reset; the
+# other slots stay as they are. The result line can undo it.
+func set_mapper(slot: String, id: String, quiet := false) -> void:
+	var c := cart_in(slot)
+	if c.is_empty():
+		return
+	var before := chosen_mapper(c.path)
+	var r := cmd("%s insert %s%s" % [slot, Media.tcl(c.path), (" -romtype " + id) if id != "" else ""])
 	if not r.ok:
 		if not quiet:
 			pages.result("매퍼를 바꾸지 못했습니다: " + str(r.result))
 		return
 	cmd("reset")
 	reset_pending = false
-	rec["romtype"] = id
-	Omni.save_game_record(game.key, rec)
+	keep_mapper(c.path, id)
 	if quiet:
 		return
+	var text := "%s 매퍼: %s · 리셋했습니다" % [Media.slot(slot)[1], Omni.mapper_name(cart_in(slot).get("mapper", id))]
 	if not paused:
-		show_toast("매퍼: " + Omni.mapper_name(id) + " · 리셋했습니다")
+		show_toast(text)
 		return
 	pages.reset(root_page())
-	pages.result("매퍼: %s · 리셋했습니다" % Omni.mapper_name(game_cart().get("mapper", id)), [
-		["되돌리기", func(): set_mapper(before)], ["계속하기", func(): set_paused(false)]])
+	pages.push(media_page())
+	pages.push(media.slot_page(Media.slot(slot)))
+	pages.result(text, [
+		["되돌리기", func(): set_mapper(slot, before)], ["계속하기", func(): set_paused(false)]])
 
 # the pages and the work are in game_media.gd
 func media_page() -> Dictionary:

@@ -14,6 +14,7 @@ extends RefCounted
 const QUIET := 1.5       # MSX seconds without the drive's lamp
 const POLL := 0.25       # s between two looks at the drive
 const PATIENCE := 10.0   # s a disk waits before the player may force it
+const BOTH := "both"      # wanted_slot: drives A and B change disks
 const PICKS_OPEN := 6.0  # s the disk keys stay without a press
 
 var gv: GameView
@@ -134,6 +135,10 @@ func wait_for(slot: String, path: String) -> void:
 	update()
 
 func change(slot: String, path: String) -> void:
+	if slot == BOTH:
+		var t := gv.media.trade_disks()
+		gv.show_toast("디스크 드라이브 A와 B의 디스크를 맞바꿨습니다" if t.ok else "바꾸지 못했습니다: " + str(t.result))
+		return
 	var r := gv.media.put(slot, path)
 	if r.ok:
 		gv.media.keep(slot, path)
