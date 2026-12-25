@@ -22,6 +22,40 @@ static func of(key: String) -> Array:
 	out.sort_custom(func(a, b): return a.time > b.time if a.time != b.time else a.state < b.state)
 	return out
 
+# the first of these ASCII words in a state (gzipped XML); "" = none
+static func first_in(path: String, words: Array) -> String:
+	var bytes := FileAccess.get_file_as_bytes(path)
+	var gz := StreamPeerGZIP.new()
+	if words.is_empty() or bytes.size() < 20 or gz.start_decompression(false, 1 << 18) != OK:
+		return ""
+	var at := 0
+	var tail := ""
+	while at < bytes.size():
+		var r := gz.put_partial_data(bytes.slice(at, at + (1 << 16)))
+		if r[0] != OK:
+			return ""
+		at += r[1]
+		var some: int = r[1]
+		while gz.get_available_bytes() > 0:
+			var got := gz.get_partial_data(gz.get_available_bytes())
+			if got[0] != OK or got[1].is_empty():
+				return ""
+			some += got[1].size()
+			var text: String = tail + (got[1] as PackedByteArray).get_string_from_ascii()
+			var best := -1
+			var found := ""
+			for w in words:
+				var i := text.find(w)
+				if i >= 0 and (best < 0 or i < best):
+					best = i
+					found = w
+			if found != "":
+				return found
+			tail = text.right(64)
+		if some == 0:
+			return ""
+	return ""
+
 static func free_state(key: String) -> String:
 	var n := 1
 	while FileAccess.file_exists(path("%s_%d" % [key, n])):

@@ -129,7 +129,8 @@ static func take_over_games() -> int:
 			var type := ui + "/romtype/" + old
 			if FileAccess.file_exists(type) and not rec.has("romtype"):
 				rec["romtype"] = FileAccess.get_file_as_string(type).strip_edges()
-			take_states(old, g.key)
+			if Omni.base_key(g) == g.key or old != Omni.base_key(g):   # else they are of another game with that name
+				take_states(old, g.key)
 		var last: String = Omni.user_dir + "/savestates/" + Omni.autosave_name(g.key) + ".oms"
 		if FileAccess.file_exists(last):
 			if not rec.has("played"):

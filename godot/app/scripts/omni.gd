@@ -134,7 +134,11 @@ func sync_down() -> void:
 		return
 	syncing = true
 	storage_changed.emit()
+	var gone := forget_later
+	forget_later = []
 	WorkerThreadPool.add_task(func():
+		for rel in gone:
+			android.deleteInFolder(rel)
 		android.syncDown(user_dir)
 		_sync_done.call_deferred(true))
 
@@ -503,7 +507,6 @@ static func game_key(title: String) -> String:
 	return re.sub(title, "_", true).left(40)
 
 func scan_library() -> void:
-	var games := {}
 	var paths := Array(list_files(user_dir + "/share/software", true)).filter(func(f):
 		return kind_of(f) != "" and not f.begins_with(Media.my_dir() + "/"))
 	# a linked openMSX folder's, and files the earlier app used in place
@@ -514,19 +517,14 @@ func scan_library() -> void:
 	for f in more + settings.get("outside", []):
 		if FileAccess.file_exists(f) and kind_of(f) != "" and not (seen.has(f.get_file()) and same_as_mine(f, paths)):
 			paths.append(f)
-	var titles := DiskNames.titles(paths)
-	for path in paths:
-		var kind := kind_of(path)
-		var title: String = titles[path]
-		# a hard disk is not one of the disks of a game of that name
-		var key := game_key(title) if kind != "hdd" else game_key(title).left(36) + "_HDD"
-		if not games.has(key):
-			games[key] = {"key": key, "title": title, "files": [], "kind": kind}
-		games[key].files.append(path)
+	var games := DiskNames.games(paths, settings.get("apart", []).map(Media.from_record))
+	for g in games:
+		g.files.sort_custom(func(a, b): return a.naturalnocasecmp_to(b) < 0)   # Disk 2 before Disk 10
+	give_keys(games)
+	tell_apart(games)
 	library = []
 	hidden_games = []
-	for g in games.values():
-		g.files.sort_custom(func(a, b): return a.naturalnocasecmp_to(b) < 0)   # Disk 2 before Disk 10
+	for g in games:
 		if g.kind == "disk" and g.files.size() > 1:
 			take_over_records(g)
 		g["record"] = game_record(g.key)
@@ -542,6 +540,189 @@ func scan_library() -> void:
 		var tb: float = b.record.get("played", 0.0)
 		return ta > tb if ta != tb else a.title.naturalnocasecmp_to(b.title) < 0)
 	library_changed.emit()
+
+# --- which records are whose --------------------------------------------------
+# An item's records and saved states go by its key. Many titles make the same
+# key (it has 40 characters, and all but letters and digits are "_" in it), so
+# ui/keys.json says which file each key belongs to. The first one keeps the
+# plain key; another item gets one with a checksum in it.
+
+func base_key(g: Dictionary) -> String:
+	# a hard disk is not one of the disks of a game of that name
+	return game_key(g.title) if g.kind != "hdd" else game_key(g.title).left(36) + "_HDD"
+
+func own_key(base: String, path: String, taken: Dictionary) -> String:
+	var of := Media.to_record(path)
+	var key := ""
+	while key == "" or taken.has(key):
+		of = of.md5_text()
+		key = base.left(33) + "_" + of.left(6)
+	return key
+
+func give_keys(games: Array) -> void:
+	var owners: Dictionary = load_json(ui_path("keys.json"), {})   # key -> file
+	var before := owners.duplicate()
+	var key_of := {}
+	for key in owners:
+		key_of[owners[key]] = key
+	var used := {}
+	var take := func(g: Dictionary, key: String):
+		g["key"] = key
+		used[key] = true
+		owners[key] = Media.to_record(g.files[0])
+	for g in games:
+		for f in g.files:
+			var key: String = key_of.get(Media.to_record(f), "")
+			if key != "" and not used.has(key):
+				take.call(g, key)
+				break
+	# a file that is gone, and one of its name elsewhere: it was moved. Or one
+	# of its title: another version in its place
+	for same in [func(f): return f.get_file(), func(f): return kind_of(f, 0) + DiskNames.parse(f).title]:
+		var lost := {}
+		for key in owners:
+			var path := Media.from_record(owners[key])
+			if not used.has(key) and not is_outside(path) and not path.begins_with(Media.my_dir() + "/") and not FileAccess.file_exists(path):
+				lost[same.call(path)] = key
+		for g in games:
+			if not g.has("key") and lost.has(same.call(g.files[0])):
+				take.call(g, lost[same.call(g.files[0])])
+				lost.erase(same.call(g.files[0]))
+	var want := {}
+	for g in games:
+		if not g.has("key"):
+			(want.get_or_add(base_key(g), []) as Array).append(g)
+	for base in want:
+		var list: Array = want[base]
+		# before 0.4.41 all of these were one item
+		var shared: bool = not owners.has(base) and list.size() > 1
+		list.sort_custom(func(a, b): return a.files[0].naturalnocasecmp_to(b.files[0]) < 0)
+		var states := {}   # state -> item, of those another one than the first may own
+		if shared:
+			states = owners_of_states(base, list)
+			var last := there_first(list, states.get(autosave_name(base), list[0]))
+			list.erase(last)
+			list.push_front(last)
+		for g in list:
+			take.call(g, base if not owners.has(base) else own_key(base, g.files[0], owners))
+		if shared:
+			for g in list.slice(1):
+				hand_on(base, g.key, states.keys().filter(func(st): return is_same(states[st], g)))
+	if owners != before:
+		save_json(ui_path("keys.json"), owners)
+
+# The key of a file in "내 미디어", which is started by itself
+func my_key(path: String) -> String:
+	var owners: Dictionary = load_json(ui_path("keys.json"), {})
+	var rel := Media.to_record(path)
+	if owners.find_key(rel) != null:
+		return owners.find_key(rel)
+	var base := game_key("my_" + path.get_file().get_basename())
+	var key := base if not owners.has(base) or not FileAccess.file_exists(Media.from_record(owners[base])) else own_key(base, path, owners)
+	owners[key] = rel
+	save_json(ui_path("keys.json"), owners)
+	return key
+
+# The record is of the item that was there first, not the one that sorts
+# first: the oldest file (one received has the time it came in). Files that
+# came together say nothing; then the one played last.
+func there_first(games: Array, played: Dictionary) -> Dictionary:
+	var by_time := games.map(func(g): return [FileAccess.get_modified_time(g.files[0]), g])
+	by_time.sort_custom(func(a, b): return a[0] < b[0])
+	return by_time[0][1] if by_time[1][0] > by_time[0][0] + 2 else played
+
+# {state: item}: which cartridge the saved states of a shared key are of. A
+# state has the checksum of the ROM in it. Others stay with the first item.
+func owners_of_states(key: String, games: Array) -> Dictionary:
+	var out := {}
+	var roms := {}
+	for s in SavedStates.of(key):
+		if roms.is_empty():
+			for g in games:
+				if g.kind == "rom":
+					roms[sha1_of(g.files[0])] = g
+		var sha := SavedStates.first_in(SavedStates.path(s.state), roms.keys())
+		if sha != "":
+			out[s.state] = roms[sha]
+	return out
+
+# Another item goes on with the machine, extensions and so on of this one,
+# and with those of its saved states that are the other's
+func hand_on(from: String, to: String, states: Array = []) -> void:
+	var old := game_record(from)
+	if not old.is_empty() and not FileAccess.file_exists(ui_path("game/%s.json" % to)):
+		var rec := old.duplicate(true)
+		for what in ["title", "own_disk", "state_sources"]:
+			rec.erase(what)
+		if states.is_empty():   # never played: what was found out about the other ROM is not its own
+			for what in ["played", "romtype", "romtypes", "slots", "beside"]:
+				rec.erase(what)
+		var sources := {}
+		for st in states:
+			if old.get("state_sources", {}).has(st):
+				sources[to + st.trim_prefix(from)] = old.state_sources[st]
+		if not sources.is_empty():
+			rec["state_sources"] = sources
+		if not rec.is_empty():
+			save_game_record(to, rec)
+	var dir := user_dir + "/savestates/"
+	var gone := []
+	for st in states:
+		for ext in [".oms", ".png", ".media.json"]:
+			if FileAccess.file_exists(dir + st + ext) and DirAccess.rename_absolute(dir + st + ext, dir + to + st.trim_prefix(from) + ext) == OK:
+				gone.append("savestates/" + st + ext)
+	if not gone.is_empty():
+		forget_in_folder(gone)
+		sync_up.call_deferred()
+
+# Takes files of an item out of it, each to be an item of its own (false: puts
+# them back). The one with the first file keeps the records and saves.
+func set_apart(g: Dictionary, files: Array, on := true) -> void:
+	var apart: Array = settings.get("apart", []).duplicate()
+	for f in files:
+		apart.erase(Media.to_record(f))
+		if on:
+			apart.append(Media.to_record(f))
+	settings["apart"] = apart
+	save_settings()
+	scan_library()
+	if not on:
+		return
+	for other in library + hidden_games:
+		if other.key != g.key and other.files.any(func(f): return f in g.files):
+			hand_on(g.key, other.key)
+	scan_library()
+
+# the files that were one item with this one before they were taken apart
+func joint_files(g: Dictionary) -> Array:
+	if not g.has("joint"):
+		return []
+	var out := []
+	for other in library + hidden_games:
+		if other.kind == g.kind and other.get("joint", other.get("file_title", "")) == g.joint:
+			out.append_array(other.files)
+	return out if out.size() > 1 else []
+
+# Items of one title get their file name, or their folder or type, into it;
+# long titles that start alike get a "tail": the list cuts titles at the end
+func tell_apart(games: Array) -> void:
+	for name in [func(g): return DiskNames.base_name(g.files[0]),
+			func(g): return "%s (%s)" % [g.title, g.files[0].get_base_dir().get_file()],
+			func(g): return "%s (%s)" % [g.title, g.files[0].get_extension()]]:
+		var same := {}
+		for g in games:
+			(same.get_or_add(g.kind + g.title, []) as Array).append(g)
+		for list in same.values():
+			if list.size() > 1 and list.any(func(g): return name.call(g) != name.call(list[0])):
+				for g in list:
+					if g.files.size() == 1:
+						g.title = name.call(g)
+	var starts := {}
+	for g in games:
+		starts[g.title.left(24)] = starts.get(g.title.left(24), 0) + 1
+	for g in games:
+		if g.title.length() > 30 and starts[g.title.left(24)] > 1:
+			g["tail"] = "…" + g.title.right(18)
 
 # is a file from outside also in the user folder (same name and content)?
 func same_as_mine(path: String, mine: Array) -> bool:
@@ -587,10 +768,14 @@ func take_over_records(g: Dictionary) -> void:
 # Documents/OmniMSX), with its records and saves.
 func delete_game(g: Dictionary) -> void:
 	var paths: Array = g.files.duplicate()
-	for st in [autosave_name(g.key), g.key + "_quick"]:
+	for s in SavedStates.of(g.key):
 		for ext in [".oms", ".png", ".media.json"]:
-			paths.append(user_dir + "/savestates/" + st + ext)
+			paths.append(user_dir + "/savestates/" + s.state + ext)
 	DirAccess.remove_absolute(ui_path("game/%s.json" % g.key))
+	# the key is free again: a new version may have the same one
+	var owners: Dictionary = load_json(ui_path("keys.json"), {})
+	owners.erase(g.key)
+	save_json(ui_path("keys.json"), owners)
 	delete_files(paths)
 	scan_library()
 
@@ -602,9 +787,18 @@ func delete_files(paths: Array) -> void:
 			continue   # what is not ours is only read
 		DirAccess.remove_absolute(f)
 		rels.append(f.trim_prefix(user_dir + "/"))
-	if android != null and not rels.is_empty():
-		# the mirror would bring the files back otherwise; the folder lock
-		# may be held by a sync, so not on the main thread
+	forget_in_folder(rels)
+
+# Files that are gone here go in Documents/OmniMSX too: the mirror would
+# bring them back otherwise. The folder lock may be held by a sync, so not
+# on the main thread.
+var forget_later := []   # gone before the plugin was there: first thing in sync_down()
+
+func forget_in_folder(rels: Array) -> void:
+	if android == null:
+		if OS.get_name() == "Android":
+			forget_later.append_array(rels)
+	elif not rels.is_empty():
 		var a: Object = android
 		WorkerThreadPool.add_task(func():
 			for rel in rels:
