@@ -15,6 +15,9 @@ extends Control
 # cut the rest off. So the app says when the player takes over: take_over(),
 # called before any press reaches the core.
 #
+# The jumps are done on the core's thread (MsxCore.start_job), one at a time,
+# so the handle keeps following the finger however long one takes.
+#
 # While the handle is held a jump is a preview ("reverse goto -preview"): the
 # same picture and game for less work, but without the state of the sound
 # chips. be_exact() makes up for that before the game goes on.
@@ -29,8 +32,7 @@ const HEIGHT := 48.0
 const END := 44.0         # width of an end key
 const MOUSE := -2         # "touch index" of a mouse (DeX, Chromebook, desktop)
 const AHEAD := 48         # most frames the shuttle may owe past now
-const BATCH := 8          # frames at a time past now, only the last are drawn
-const BUDGET := 24000     # microseconds a step may run ahead: on a slow phone
+const BUDGET := 30000     # microseconds a job may run ahead: on a slow phone
                           # better fewer pictures than less speed
 
 var gv: GameView
@@ -52,7 +54,9 @@ var current := 0.0
 var target := 0.0
 var moving := false       # target not reached yet
 var rough := false        # the machine is at a preview
-var next_at := 0          # no jump before this, so that drawing keeps up
+var waiting := ""         # what the core's thread is doing for us: "", "go", "ahead"
+var go_time := 0.0        # where it is going
+var go_preview := false
 var preview_ms := 0.0     # what a jump takes on this device, while held
 var exact_ms := 0.0       # and the one after it
 var jumps := 0
@@ -159,73 +163,83 @@ func roll(seconds: float) -> void:
 
 # the handle is held or the game still on its way: the game does not run on by itself
 func busy() -> bool:
-	return (finger != -1 and refused == "") or moving or ahead > 0
+	return (finger != -1 and refused == "") or moving or ahead > 0 or waiting != ""
 
-# the machine at this moment of the history, drawn
-func go_to(t: float, preview: bool) -> bool:
-	var t0 := Time.get_ticks_usec()
-	var r := gv.cmd("reverse goto %s%f" % ["-preview " if preview else "", t])
-	rough = preview and r.ok
+# the machine at this moment of the history, drawn; finish() has the outcome
+func go_to(t: float, preview: bool) -> void:
+	waiting = "go"
+	go_time = t
+	go_preview = preview
+	gv.core.start_job("reverse goto %s%f" % ["-preview " if preview else "", t], 1, 0)
+
+# what start_job() came to; false if the machine did not go there
+func finish(r: Dictionary) -> bool:
+	var what := waiting
+	waiting = ""
+	if what == "ahead":
+		ahead = maxi(0, ahead - int(r.frames))
+		var at_now := target >= end - 0.001   # not pulled back meanwhile
+		read_times()
+		if at_now:
+			target = current
+		return true
+	rough = go_preview and r.ok
 	if not r.ok:
 		say("되돌리지 못했습니다")
 		let_go()
 		return false
-	gv.core.run_frame()
-	var ms := (Time.get_ticks_usec() - t0) / 1000.0
 	jumps += 1
-	worst_ms = maxf(worst_ms, ms)
-	if preview:
-		preview_ms = ms if preview_ms == 0.0 else lerpf(preview_ms, ms, 0.2)
+	worst_ms = maxf(worst_ms, r.ms)
+	if go_preview:
+		preview_ms = r.ms if preview_ms == 0.0 else lerpf(preview_ms, r.ms, 0.2)
 	else:
-		exact_ms = ms if exact_ms == 0.0 else lerpf(exact_ms, ms, 0.5)
-	# as long again for drawing: the handle must follow the finger even where
-	# the machine is slow to go back
-	next_at = Time.get_ticks_msec() + int(ms)
-	current = t
+		exact_ms = r.ms if exact_ms == 0.0 else lerpf(exact_ms, r.ms, 0.5)
+	current = go_time
 	past = current < end - 0.001
 	return true
 
-# before the game goes on from a preview
+# before the game goes on from a preview, when that cannot wait for step()
 func be_exact() -> void:
 	if rough:
 		go_to(current, false)
+		finish(gv.core.wait_job())
 
 # One screen frame while busy. However far the handle went since the
-# last one, it is one jump, so a slow phone shows fewer moments, not late ones.
+# last jump, it is one jump, so a slow phone shows fewer moments, not late ones.
 func step() -> void:
-	if moving:
-		if Time.get_ticks_msec() < next_at:
+	queue_redraw()
+	if waiting != "":
+		var r: Dictionary = gv.core.take_job()
+		if r.is_empty() or not finish(r):
 			return
+	if moving:
 		moving = false
-		if absf(target - current) > 0.001 and not go_to(target, finger != -1):
+		if absf(target - current) > 0.001:
+			go_to(target, finger != -1)
 			return
 	# in the same step: the shuttle moves the target again before the next one
-	if ahead > 0 and not moving:
-		be_exact()
+	if rough and (ahead > 0 or finger == -1):
+		go_to(current, false)
+		return
+	if ahead > 0:
 		if past:
 			read_times()
-		var t1 := Time.get_ticks_usec()
-		while ahead > 0:
-			var n := mini(ahead, BATCH)
-			gv.core.run_frames(n)
-			ahead -= n
-			if Time.get_ticks_usec() - t1 > BUDGET:
-				break
-		read_times()
-		target = current
+		waiting = "ahead"
+		gv.core.start_job("", ahead, BUDGET)
+		return
 	if not busy():
 		settle()
-	queue_redraw()
 
 # off the handle: the game goes on from here
 func settle() -> void:
-	be_exact()
 	gv.core.set_audio_playback(gv.playback)
 	read_times()
 	if not past:
 		free_disks()
 
 func let_go() -> void:
+	if waiting != "" and not finish(gv.core.wait_job()):
+		return   # finish() let go
 	finger = -1
 	gear = 0
 	refused = ""
@@ -239,7 +253,7 @@ func let_go() -> void:
 # The player presses something (or opens the menu): what comes after this
 # moment is dropped and the game goes on from here.
 func take_over() -> void:
-	if finger != -1 or moving or ahead > 0:
+	if finger != -1 or moving or ahead > 0 or waiting != "":
 		let_go()
 	if not past:
 		be_exact()
@@ -397,7 +411,7 @@ func release() -> void:
 		say(refused)
 		refused = ""
 	elif not busy():
-		settle()
+		moving = true   # step() makes a preview exact and goes on from there
 
 func jump(side: int) -> void:
 	if finger != -1:
@@ -475,7 +489,7 @@ func draw_status() -> void:
 	var font := get_theme_default_font()
 	var text := message if refused == "" else refused
 	# where the handle points, the picture may still be on its way there
-	var at := target if moving else current
+	var at := target if moving else (go_time if waiting == "go" else current)
 	if busy():
 		text = "−%.1f초" % (end - at) if at < end - 0.05 else ("빨리 감기" if ahead > 0 else "지금")
 		if gear != 0:

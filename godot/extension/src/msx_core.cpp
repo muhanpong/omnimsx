@@ -1,4 +1,5 @@
 #include "msx_core.h"
+#include "emu_thread.h"
 #include "libretro.h"
 
 #include <string>
@@ -36,7 +37,9 @@ static const char* dlerror() {
 #include <unistd.h>
 #include <unwind.h>
 #endif
+#include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdarg>
 #include <cstdint>
 #include <deque>
@@ -55,7 +58,7 @@ namespace {
 // signal and the call stack (module + offset, for addr2line on the
 // unstripped core) before the process dies. stop() marks a clean end; the
 // app reads the file at its next start. No logcat on a tester's phone.
-int g_crash_fd = -1;
+std::atomic<int> g_crash_fd{-1};
 
 void crash_write(const char* text) {
 	if (g_crash_fd >= 0 && text) {
@@ -113,7 +116,8 @@ void install_crash_handler() {
 
 // --- hang record -------------------------------------------------------------
 // A core call that does not come back (a loop or a wait inside the core)
-// freezes Godot's main thread, so no screen can say so. A watchdog thread
+// stops the game, and the app too once it asks the core something, so no
+// screen can say so. A watchdog thread
 // notices a call that runs for HANG_SECONDS and signals the calling thread,
 // whose handler writes the call stack to the crash record and returns: the
 // call goes on. Killing the frozen app leaves the record without
@@ -128,7 +132,7 @@ std::atomic<int64_t> g_busy_since{0};
 std::atomic<int64_t> g_busy_limit{5};
 std::atomic<const char*> g_busy_call{nullptr};
 std::atomic<pthread_t> g_busy_thread{};
-uint64_t g_next_gen = 0; // host thread only
+uint64_t g_next_gen = 0; // the core's thread only
 
 int64_t now_seconds() {
 	timespec ts{};
@@ -236,7 +240,9 @@ int16_t input_tramp(unsigned port, unsigned dev, unsigned idx, unsigned id) {
 // (std types: a Godot type as a global would be built before Godot is
 // ready, when the library is loaded)
 std::deque<std::string> g_log;
+std::mutex g_log_mutex;  // written by the core's threads, read by the app
 void remember(const String& line) {
+	std::lock_guard lock(g_log_mutex);
 	g_log.push_back(line.utf8().get_data());
 	crash_write(g_log.back().c_str());
 	crash_write("\n");
@@ -302,6 +308,25 @@ MsxCore::~MsxCore() { stop(); }
 
 bool MsxCore::start(const String& core_path, const String& content,
                     const String& system_dir, const String& save_dir) {
+	start_async(core_path, content, system_dir, save_dir);
+	EmuThread::get().run([] {});
+	return loaded;
+}
+
+void MsxCore::start_async(const String& core_path, const String& content,
+                          const String& system_dir, const String& save_dir) {
+	if (starting || loaded) { report_error("this core is already started"); return; }
+	used = true;
+	starting = true;
+	system_dir_c = system_dir.utf8();
+	save_dir_c = save_dir.utf8();
+	EmuThread::get().post([this, core_path, content] {
+		do_start(core_path, content);
+		starting = false;
+	});
+}
+
+bool MsxCore::do_start(const String& core_path, const String& content) {
 	if (g_core) { report_error("a core is already running"); return false; }
 	handle = dlopen(core_path.utf8().get_data(), RTLD_NOW | RTLD_LOCAL);
 	if (!handle) { report_error(String("dlopen ") + core_path + ": " + dlerror()); return false; }
@@ -323,8 +348,6 @@ bool MsxCore::start(const String& core_path, const String& content,
 		install_hang_watch();
 		crash_write(("core: " + core_path + "\n").utf8().get_data());
 	}
-	system_dir_c = system_dir.utf8();
-	save_dir_c = save_dir.utf8();
 	content_c = content.utf8();
 	api.set_environment(env_tramp);
 	api.set_video_refresh(video_tramp);
@@ -367,6 +390,16 @@ void MsxCore::note(const String& text) {
 }
 
 void MsxCore::stop() {
+	if (!used) return;
+	EmuThread& emu = EmuThread::get();
+	emu.halt();
+	emu.run([this] { do_stop(); });
+	used = false;
+	job_given = false;
+	set_audio_playback(Ref<AudioStreamGeneratorPlayback>());
+}
+
+void MsxCore::do_stop() {
 	if (loaded) { Busy busy("retro_unload_game"); api.unload_game(); api.deinit(); loaded = false; }
 	keyboard_cb = nullptr;
 	pad_state = 0;
@@ -384,39 +417,142 @@ void MsxCore::stop() {
 	}
 }
 
-void MsxCore::run_frame() { if (loaded) { Busy busy("retro_run"); api.run(); } }
+void MsxCore::do_frame() { if (loaded) { Busy busy("retro_run"); api.run(); } }
 
 // Fast forward: drawing the frames nobody gets to see is about half the work.
 // The last two are drawn, not one, because the core decides at a frame's
 // start and that can be at the end of the run before.
-void MsxCore::run_frames(int count) {
+void MsxCore::do_frames(int count) {
 	for (int i = 0; i < count; ++i) {
 		video_wanted = i >= count - 2;
-		run_frame();
+		do_frame();
 	}
 	video_wanted = true;
 }
+
+using SteadyClock = std::chrono::steady_clock;
+static int64_t us_since(SteadyClock::time_point t0) {
+	return std::chrono::duration_cast<std::chrono::microseconds>(SteadyClock::now() - t0).count();
+}
+
+void MsxCore::do_play_frame() {
+	const auto t0 = SteadyClock::now();
+	do_frame();
+	const int64_t us = us_since(t0);
+	++frames_played;
+	++perf_count;
+	perf_sum += us;
+	if (us > perf_worst) perf_worst = us;
+	if (us > 1000000.0 / fps) ++perf_slow;
+	usual_us = usual_us == 0 ? us : (usual_us * 7 + us) / 8;
+}
+
+void MsxCore::advance(double seconds) {
+	if (!loaded) return;
+	EmuThread& emu = EmuThread::get();
+	emu.play([this] { do_play_frame(); });
+	// Where a frame is quick, wait for it: it is on the screen now instead of
+	// one screen frame later. Where it is not, touch and menus come first.
+	const int64_t patience = usual_us < 5000 ? 6000 : 0;
+	emu.advance(seconds, fps, std::chrono::microseconds(patience));
+}
+
+void MsxCore::halt() { if (used) EmuThread::get().halt(); }
+
+void MsxCore::run_frame() {
+	if (!loaded) return;
+	halt();
+	EmuThread::get().run([this] { do_frame(); });
+	update_texture();
+}
+
+void MsxCore::run_frames(int count) {
+	if (!loaded) return;
+	halt();
+	EmuThread::get().run([this, count] { do_frames(count); });
+	update_texture();
+}
+
+void MsxCore::start_job(const String& tcl, int frames, int64_t budget_us) {
+	if (!loaded || job_given) return;
+	job_given = true;
+	job_done = false;
+	halt();
+	EmuThread::get().post([this, cmd = std::string(tcl.utf8().get_data()), frames, budget_us] {
+		constexpr int BATCH = 8;  // frames of which the last are drawn
+		const auto t0 = SteadyClock::now();
+		job = Job();
+		job.ok = cmd.empty() || do_command(cmd, job.result);
+		while (job.ok && job.frames < frames) {
+			const int n = std::min(frames - job.frames, BATCH);
+			do_frames(n);
+			job.frames += n;
+			if (us_since(t0) > budget_us) break;
+		}
+		job.ms = us_since(t0) / 1000.0;
+		job_done = true;
+	});
+}
+
+Dictionary MsxCore::take_job() {
+	Dictionary d;
+	if (!job_given || !job_done) return d;
+	job_given = false;
+	d["ok"] = job.ok;
+	d["result"] = String::utf8(job.result.c_str());
+	d["frames"] = job.frames;
+	d["ms"] = job.ms;
+	return d;
+}
+
+Dictionary MsxCore::wait_job() {
+	if (job_given) EmuThread::get().run([] {});
+	return take_job();
+}
+
+Dictionary MsxCore::get_perf() const {
+	Dictionary d;
+	d["count"] = perf_count.load();
+	d["sum_us"] = perf_sum.load();
+	d["worst_us"] = perf_worst.load();
+	d["slow"] = perf_slow.load();
+	return d;
+}
+
+void MsxCore::reset_perf() { perf_count = 0; perf_sum = 0; perf_worst = 0; perf_slow = 0; }
+
 PackedStringArray MsxCore::get_log() const {
 	PackedStringArray out;
+	std::lock_guard lock(g_log_mutex);
 	for (const auto& line : g_log) out.push_back(String::utf8(line.c_str()));
 	return out;
 }
-void MsxCore::reset() { if (loaded) { Busy busy("retro_reset"); api.reset(); } }
+void MsxCore::reset() {
+	if (loaded) EmuThread::get().run([] { Busy busy("retro_reset"); api.reset(); });
+}
 void MsxCore::set_option(const String& key, const String& value) { options[key] = value; }
 void MsxCore::clear_options() { options.clear(); }
 
-Dictionary MsxCore::command(const String& tcl) {
-	Dictionary out;
+bool MsxCore::do_command(const std::string& tcl, std::string& result) {
+	if (!loaded) { result = "no core running"; return false; }
+	if (!api.omnimsx_command) { result = "this core has no command channel"; return false; }
+	Busy busy("retro_omnimsx_command");
 	bool ok = false;
-	String result = "this core has no command channel";
-	if (loaded && api.omnimsx_command) {
-		Busy busy("retro_omnimsx_command");
-		result = String::utf8(api.omnimsx_command(tcl.utf8().get_data(), &ok));
-	} else if (!loaded) {
-		result = "no core running";
+	const char* r = api.omnimsx_command(tcl.c_str(), &ok);
+	result = r ? r : "";
+	return ok;
+}
+
+Dictionary MsxCore::command(const String& tcl) {
+	bool ok = false;
+	std::string result = "no core running";
+	if (loaded) {
+		const std::string text = tcl.utf8().get_data();
+		EmuThread::get().run([&] { ok = do_command(text, result); });
 	}
+	Dictionary out;
 	out["ok"] = ok;
-	out["result"] = result;
+	out["result"] = String::utf8(result.c_str());
 	return out;
 }
 
@@ -425,11 +561,11 @@ double MsxCore::get_sample_rate() const { return sample_rate; }
 
 Dictionary MsxCore::get_audio_stats() const {
 	Dictionary d;
-	d["sample_rate"] = sample_rate;
-	d["frames_in"] = audio_in;
-	d["frames_pushed"] = audio_pushed;
-	d["frames_dropped"] = audio_dropped;
-	d["peak"] = audio_peak;
+	d["sample_rate"] = sample_rate.load();
+	d["frames_in"] = audio_in.load();
+	d["frames_pushed"] = audio_pushed.load();
+	d["frames_dropped"] = audio_dropped.load();
+	d["peak"] = audio_peak.load();
 	d["has_playback"] = playback.is_valid();
 	return d;
 }
@@ -437,24 +573,32 @@ Dictionary MsxCore::get_audio_stats() const {
 PackedByteArray MsxCore::save_state() {
 	PackedByteArray out;
 	if (!loaded) return out;
-	out.resize(api.serialize_size());
-	Busy busy("retro_serialize");
-	if (!api.serialize(out.ptrw(), out.size())) out.resize(0);
+	EmuThread::get().run([&] {
+		out.resize(api.serialize_size());
+		Busy busy("retro_serialize");
+		if (!api.serialize(out.ptrw(), out.size())) out.resize(0);
+	});
 	return out;
 }
 
 bool MsxCore::load_state(const PackedByteArray& data) {
 	if (!loaded || !data.size()) return false;
-	Busy busy("retro_unserialize");
-	return api.unserialize(data.ptr(), data.size());
+	bool ok = false;
+	EmuThread::get().run([&] {
+		Busy busy("retro_unserialize");
+		ok = api.unserialize(data.ptr(), data.size());
+	});
+	return ok;
 }
 
 void MsxCore::key_event(int k, bool pressed) {
-	if (!keyboard_cb) return;
+	if (!loaded) return;
 	unsigned rk = to_retrok(k);
 	if (rk == RETROK_UNKNOWN) return;
 	uint32_t ch = (rk < 128) ? rk : 0;
-	reinterpret_cast<retro_keyboard_event_t>(keyboard_cb)(pressed, rk, ch, 0);
+	EmuThread::get().post([this, rk, ch, pressed] {
+		if (keyboard_cb) reinterpret_cast<retro_keyboard_event_t>(keyboard_cb)(pressed, rk, ch, 0);
+	});
 }
 
 void MsxCore::set_pad(int button, bool pressed) {
@@ -506,12 +650,10 @@ bool MsxCore::on_environment(unsigned cmd, void* data) {
 
 void MsxCore::on_video(const void* data, unsigned w, unsigned h, size_t pitch) {
 	if (!data) return;  // dupe frame
-	if ((int)w != frame_w || (int)h != frame_h) {
-		frame_w = w; frame_h = h;
-		pixels.resize(w * h * 4);
-		image.unref();
-	}
-	uint8_t* dst = pixels.ptrw();
+	work.w = (int)w;
+	work.h = (int)h;
+	work.pixels.resize(size_t(w) * h * 4);
+	uint8_t* dst = work.pixels.data();
 	for (unsigned y = 0; y < h; ++y) {
 		const uint32_t* src = reinterpret_cast<const uint32_t*>(static_cast<const uint8_t*>(data) + y * pitch);
 		for (unsigned x = 0; x < w; ++x) {
@@ -519,14 +661,34 @@ void MsxCore::on_video(const void* data, unsigned w, unsigned h, size_t pitch) {
 			*dst++ = (p >> 16) & 0xff; *dst++ = (p >> 8) & 0xff; *dst++ = p & 0xff; *dst++ = 0xff;
 		}
 	}
-	if (image.is_null()) {
-		image = Image::create_from_data(w, h, false, Image::FORMAT_RGBA8, pixels);
-		if (texture.is_null()) texture = ImageTexture::create_from_image(image);
-		else texture->set_image(image);
-	} else {
-		image->set_data(w, h, false, Image::FORMAT_RGBA8, pixels);
-		texture->update(image);
+	std::lock_guard lock(frame_mutex);
+	std::swap(work, ready);
+	ready_new = true;
+}
+
+bool MsxCore::update_texture() {
+	{
+		std::lock_guard lock(frame_mutex);
+		if (!ready_new) return false;
+		std::swap(ready, front);
+		ready_new = false;
 	}
+	const bool resized = image.is_null() || front.w != shown_w || front.h != shown_h;
+	if (resized) {
+		image = Image::create_empty(front.w, front.h, false, Image::FORMAT_RGBA8);
+		shown_w = front.w;
+		shown_h = front.h;
+	}
+	memcpy(image->ptrw(), front.pixels.data(), front.pixels.size());
+	if (texture.is_null()) texture = ImageTexture::create_from_image(image);
+	else if (resized) texture->set_image(image);
+	else texture->update(image);
+	return true;
+}
+
+void MsxCore::set_audio_playback(const Ref<AudioStreamGeneratorPlayback>& p) {
+	std::lock_guard lock(audio_mutex);
+	playback = p;
 }
 
 size_t MsxCore::on_audio(const int16_t* data, size_t frames) {
@@ -535,6 +697,7 @@ size_t MsxCore::on_audio(const int16_t* data, size_t frames) {
 		int v = data[i] < 0 ? -(int)data[i] : data[i];
 		if (v > audio_peak) audio_peak = v;
 	}
+	std::lock_guard lock(audio_mutex);
 	if (playback.is_null()) { audio_dropped += (int64_t)frames; return frames; }
 	int n = (int)frames;
 	int room = playback->get_frames_available();
@@ -558,7 +721,19 @@ int16_t MsxCore::on_input(unsigned port, unsigned device, unsigned, unsigned id)
 
 void MsxCore::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("start", "core_path", "content", "system_dir", "save_dir"), &MsxCore::start);
+	ClassDB::bind_method(D_METHOD("start_async", "core_path", "content", "system_dir", "save_dir"), &MsxCore::start_async);
+	ClassDB::bind_method(D_METHOD("is_starting"), &MsxCore::is_starting);
+	ClassDB::bind_method(D_METHOD("is_running"), &MsxCore::is_running);
 	ClassDB::bind_method(D_METHOD("stop"), &MsxCore::stop);
+	ClassDB::bind_method(D_METHOD("advance", "seconds"), &MsxCore::advance);
+	ClassDB::bind_method(D_METHOD("halt"), &MsxCore::halt);
+	ClassDB::bind_method(D_METHOD("update_texture"), &MsxCore::update_texture);
+	ClassDB::bind_method(D_METHOD("start_job", "tcl", "frames", "budget_us"), &MsxCore::start_job);
+	ClassDB::bind_method(D_METHOD("take_job"), &MsxCore::take_job);
+	ClassDB::bind_method(D_METHOD("wait_job"), &MsxCore::wait_job);
+	ClassDB::bind_method(D_METHOD("get_perf"), &MsxCore::get_perf);
+	ClassDB::bind_method(D_METHOD("reset_perf"), &MsxCore::reset_perf);
+	ClassDB::bind_method(D_METHOD("get_frame_count"), &MsxCore::get_frame_count);
 	ClassDB::bind_method(D_METHOD("run_frame"), &MsxCore::run_frame);
 	ClassDB::bind_method(D_METHOD("run_frames", "count"), &MsxCore::run_frames);
 	ClassDB::bind_method(D_METHOD("reset"), &MsxCore::reset);

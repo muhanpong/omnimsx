@@ -27,13 +27,11 @@ var status_label: Label
 var toast: Label
 var playback: AudioStreamGeneratorPlayback
 var paused := false
-var acc := 0.0
 var running := false
 var touch: TouchPad
 var jog: JogShuttle   # phones only
 var gamepad: Gamepad
 var pad_in_use := false   # a real gamepad plays; the touch pad steps aside
-var frames_run := 0
 var diag_shown := false
 
 func _init(g: Dictionary) -> void:
@@ -120,13 +118,9 @@ func _ready() -> void:
 	build_sheet()
 	get_window().files_dropped.connect(on_drop)
 	Omni.files_received.connect(on_files_received)
-	# the first start unpacks openMSX's files (seconds on a phone): show
-	# that something is happening before the core holds the main thread
-	show_toast("준비 중…")
-	await get_tree().process_frame
-	await get_tree().process_frame
-	if is_inside_tree():
-		start_core()
+	# the first start unpacks openMSX's files (seconds on a phone)
+	show_toast("준비 중…", 60.0)
+	start_core()
 
 func corner_button(icon_name: String) -> Button:
 	var b := Button.new()
@@ -169,8 +163,9 @@ func _notification(what: int) -> void:
 
 var started_at := 0
 
+# The core starts on its own thread (msx_core.h); the app stays alive
+# meanwhile, and leaving the game before it runs is fine
 func start_core() -> void:
-	started_at = Time.get_ticks_msec()
 	core = MsxCore.new()
 	add_child(core)
 	Omni.core_env()
@@ -188,8 +183,11 @@ func start_core() -> void:
 		content = game.files[0]
 	DirAccess.make_dir_recursive_absolute(Omni.user_dir + "/logs")
 	core.set_crash_file(Omni.crash_log_path())
-	var ok := core.start(core_path(), content, Omni.data_dir + "/system", Omni.data_dir + "/saves")
-	if not ok:
+	core.start_async(core_path(), content, Omni.data_dir + "/system", Omni.data_dir + "/saves")
+	while core.is_starting():
+		await get_tree().process_frame
+	started_at = Time.get_ticks_msec()
+	if not core.is_running():
 		show_diagnostics("게임을 시작하지 못했습니다")
 		return
 	running = true
@@ -279,26 +277,18 @@ func cmd(tcl: String) -> Dictionary:
 
 var shader_size := Vector2.ZERO
 
+# The core plays on its own thread, in step with the screen: advance() tells
+# it how much time went by. Here only its newest picture is fetched.
 func _process(delta: float) -> void:
 	if not running or paused:
 		return
-	acc += delta
-	var step := 1.0 / core.get_fps()
-	var n := 0
 	if jog != null and jog.busy():
-		acc = 0.0
+		core.halt()
 		jog.step()
 	else:
 		gamepad.poll()
-	while acc >= step and n < 4:
-		var t := Time.get_ticks_usec()
-		core.run_frame()
-		perf_note(Time.get_ticks_usec() - t)
-		frames_run += 1
-		acc -= step
-		n += 1
-	if acc > step:
-		acc = 0.0
+		core.advance(delta)
+	core.update_texture()
 	if screen.texture == null and core.get_texture():
 		screen.texture = core.get_texture()
 	if screen.texture != null:
@@ -307,42 +297,25 @@ func _process(delta: float) -> void:
 		if size != shader_size:
 			shader_size = size
 			(screen.material as ShaderMaterial).set_shader_parameter("src_size", size)
-	if screen.texture == null and frames_run >= 180 and not diag_shown:
+	if diag_shown:
+		return
+	if screen.texture == null and core.get_frame_count() >= 180:
 		show_diagnostics("3초가 지나도 화면이 오지 않습니다")
-	elif frames_run == 0 and not diag_shown and Time.get_ticks_msec() - started_at > 3000:
+	elif core.get_frame_count() == 0 and Time.get_ticks_msec() - started_at > 3000:
 		show_diagnostics("코어가 프레임을 돌리지 않습니다")
 
 # --- performance -----------------------------------------------------------
 # How long the core takes per MSX frame (retro_run), measured on this device:
 # the budget is one frame, 16.7 ms at 60 Hz (20 ms PAL).
 
-var perf_sum := 0
-var perf_count := 0
-var perf_worst := 0
-var perf_slow := 0       # frames over the budget
-var perf_started := 0
-
-func perf_note(us: int) -> void:
-	perf_sum += us
-	perf_count += 1
-	perf_worst = max(perf_worst, us)
-	if us > 1000000.0 / core.get_fps():
-		perf_slow += 1
-
-func perf_reset() -> void:
-	perf_sum = 0
-	perf_count = 0
-	perf_worst = 0
-	perf_slow = 0
-	perf_started = Time.get_ticks_msec()
-
 func perf_summary() -> String:
-	if perf_count == 0:
+	var p: Dictionary = core.get_perf() if core != null else {"count": 0}
+	if p.count == 0:
 		return "아직 잰 프레임이 없습니다"
 	var budget := 1000.0 / core.get_fps()
-	var avg := perf_sum / float(perf_count) / 1000.0
+	var avg: float = p.sum_us / float(p.count) / 1000.0
 	return "프레임당 평균 %.2f ms · 가장 느린 %.2f ms · 한 프레임 시간(%.1f ms)의 %d%% · 넘친 프레임 %d/%d · 화면 %d fps" % [
-		avg, perf_worst / 1000.0, budget, int(avg / budget * 100.0), perf_slow, perf_count, Engine.get_frames_per_second()]
+		avg, p.worst_us / 1000.0, budget, int(avg / budget * 100.0), p.slow, p.count, Engine.get_frames_per_second()]
 
 func perf_page() -> Dictionary:
 	return {"title": "성능", "build": func(body: VBoxContainer):
@@ -351,13 +324,13 @@ func perf_page() -> Dictionary:
 		var l := UI.label(perf_summary(), 15, UI.FG)
 		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		body.add_child(l)
-		body.add_child(UI.caption("코어가 MSX 한 프레임을 만드는 데 걸린 시간입니다. 100%를 넘으면 느려지거나 소리가 끊깁니다."))
+		body.add_child(UI.caption("코어가 MSX 한 프레임을 만드는 데 걸린 시간입니다. 100%를 넘으면 게임이 느려지거나 소리가 끊깁니다. 터치와 메뉴는 따로 돌아서 그대로입니다."))
 		body.add_child(UI.chips([UI.chip("게임하며 10초 재기", false, perf_run)])),
 		"related": [["소리", func(): pages.push(audio_page())], ["진단 기록", func(): show_diagnostics("진단 기록")]]}
 
 func perf_run() -> void:
 	set_paused(false)
-	perf_reset()
+	core.reset_perf()
 	show_toast("10초 동안 재는 중", 2.0)
 	get_tree().create_timer(10.0).timeout.connect(func():
 		if not running:
@@ -374,7 +347,7 @@ func diagnostics_text() -> String:
 	var lines := PackedStringArray()
 	lines.append("OmniMSX %s, %s" % [ProjectSettings.get_setting("application/config/version", ""), OS.get_name()])
 	lines.append("core: " + core_path())
-	lines.append("running: %s, frames: %d, fps: %.2f, frame: %s" % [running, frames_run, core.get_fps() if core else 0.0, str(core.get_frame_size()) if core else "-"])
+	lines.append("running: %s, frames: %d, fps: %.2f, frame: %s" % [running, core.get_frame_count() if core else 0, core.get_fps() if core else 0.0, str(core.get_frame_size()) if core else "-"])
 	lines.append("machine: " + Omni.machine_for(game))
 	lines.append("audio: " + audio_summary())
 	lines.append("perf: " + perf_summary())
@@ -712,6 +685,8 @@ func set_paused(p: bool) -> void:
 		# what the menu does happens at the moment on the screen
 		jog.take_over()
 	paused = p
+	if p and core != null:
+		core.halt()
 	menu_layer.visible = p
 	menu_button.visible = not p
 	if rotate_button != null:

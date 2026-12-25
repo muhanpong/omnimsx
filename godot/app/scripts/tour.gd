@@ -15,7 +15,7 @@ func shot(name: String) -> void:
 
 func frames(game_view: GameView, n: int) -> void:
 	for i in n:
-		game_view.core.run_frame()
+		game_view.core.run_frame()   # by hand: the game does not run by itself then
 	if game_view.screen.texture == null:
 		game_view.screen.texture = game_view.core.get_texture()
 
@@ -250,6 +250,32 @@ func rotate_test(gv: GameView) -> void:
 
 # --- jog shuttle ---------------------------------------------------------------
 
+# the core starts on its own thread; the first time it unpacks its files
+func started(gv: GameView) -> void:
+	var until := Time.get_ticks_msec() + 60000
+	while not gv.running and not gv.diag_shown and Time.get_ticks_msec() < until:
+		await root.get_tree().process_frame
+
+# the app held up for 0.3 seconds: the game and its sound go on; paused it stops
+func own_thread_test(gv: GameView) -> void:
+	gv.set_process(true)
+	await wait(5)
+	var n: int = gv.core.get_frame_count()
+	OS.delay_msec(300)
+	var on: int = gv.core.get_frame_count() - n
+	gv.set_process(false)
+	gv.core.halt()
+	await wait(1)
+	n = gv.core.get_frame_count()
+	OS.delay_msec(300)
+	print("own thread: goes on %s (%d frames), halts %s" % [on >= 8 and on <= 22, on, gv.core.get_frame_count() == n])
+
+# the jog shuttle's jumps are done on the core's thread: until it is there
+func arrived(jog: JogShuttle) -> void:
+	var until := Time.get_ticks_msec() + 5000
+	while (jog.moving or jog.waiting != "") and Time.get_ticks_msec() < until:
+		await root.get_tree().process_frame
+
 # events come in window pixels, the UI may be scaled up
 func on_window(p: Vector2) -> Vector2:
 	return root.get_viewport().get_screen_transform() * p
@@ -304,7 +330,7 @@ func jog_test(gv: GameView) -> void:
 	var t0 := msx_time(gv)
 	var px := 1.0 / jog.per_px()  # pixels for a second
 	await roll(gv, -4.5 * px)     # into the second A was held
-	await wait(4)
+	await arrived(jog)
 	var t1 := msx_time(gv)
 	note("back", absf(t0 - t1 - 4.5) < 0.3, "%.2f -> %.2f" % [t0, t1])
 	note("recorded button is back", port_a(gv) == 47, str(port_a(gv)))
@@ -322,6 +348,7 @@ func jog_test(gv: GameView) -> void:
 	await root.get_tree().create_timer(0.3).timeout
 	note("held: a preview of that moment", absf(jog.current - jog.target) < 0.001 and not jog.moving and jog.rough, "%.2f of %.2f" % [jog.current, jog.target])
 	await lift(gv, -2.6 * px)
+	await arrived(jog)
 	note("let go: exact", not jog.rough)
 	await wait(30)
 	# held while the game cannot go back: it moves, and says why
@@ -378,6 +405,7 @@ func jog_test(gv: GameView) -> void:
 	await shot("06o-shuttle-ahead")
 	note("forward past now", not jog.past and msx_time(gv) > t0 + 0.5, "%.2f" % msx_time(gv))
 	await lift(gv, jog.reach())
+	await arrived(jog)
 	note("stops winding at once", not jog.busy() and jog.gear == 0)
 	print("jog timing: ", jog.summary())
 	await wait(20)
@@ -385,7 +413,8 @@ func jog_test(gv: GameView) -> void:
 	finger(jog.end_rect(-1).get_center(), true)
 	await wait(2)
 	finger(jog.end_rect(-1).get_center(), false)
-	await wait(4)
+	await wait(2)
+	await arrived(jog)
 	note("end key: 5 seconds back", absf(t2 - msx_time(gv) - 5.0) < 0.6, "%.2f" % msx_time(gv))
 	gv.touch.press(TouchPad.UP, true)
 	await wait(8)
@@ -578,11 +607,8 @@ func run(r: Node, d: String) -> void:
 
 	root.start_game(g, false)
 	var gv: GameView = root.game_view
-	# the game view starts the core a few frames in (it shows "preparing" first)
-	for i in 10:
-		await root.get_tree().process_frame
-		if gv.running:
-			break
+	# the core starts on its own thread; the game view shows "preparing" meanwhile
+	await started(gv)
 	gv.set_process(false)
 	if not gv.running:
 		print("tour: core did not start")
@@ -623,6 +649,7 @@ func run(r: Node, d: String) -> void:
 		await shot("06g-stick")
 		gv.touch.release_all()
 		await touch_stick_test(gv)
+	await own_thread_test(gv)
 	await jog_test(gv)
 	await rotate_test(gv)
 	await gamepad_test(gv)
@@ -709,10 +736,7 @@ func run(r: Node, d: String) -> void:
 	launcher.pages.reset(launcher.library_page())
 	root.start_game(g, false)
 	gv = root.game_view
-	for i in 10:
-		await root.get_tree().process_frame
-		if gv.running:
-			break
+	await started(gv)
 	print("second start: ", gv.running)
 	if gv.running:
 		frames(gv, 30)
