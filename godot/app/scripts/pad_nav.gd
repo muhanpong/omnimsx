@@ -7,6 +7,7 @@ extends Node
 #   RB                  the related menus at the page bottom, one after another
 #   X                   the item's hold row (이어 하기, 기종, ...), if it has one
 #   LT / RT             a long list, one screen up / down
+#   left / right        in a list with letters, the letter before / after
 # The widgets keep Godot's focus off (a finger or mouse needs none), so the
 # ring is ours: drawn over the item, shown while the gamepad is in use and
 # gone at the first touch or click. Each page keeps its place on the stack.
@@ -198,6 +199,8 @@ func move(d: Vector2i) -> void:
 		if score < best_score:
 			best_score = score
 			best = a[0]
+	if best == null and d.x != 0 and in_body(from) and from.get_parent() == pages().body:
+		best = pages().index.row_beside(from, d.x)
 	if best != null:
 		go_to(best, r)
 	elif d.y != 0:
@@ -384,7 +387,7 @@ func _process(delta: float) -> void:
 	var p := pages()
 	for q in [main.launcher.pages, main.game_view.pages if main.game_view != null else null]:
 		if q != null:
-			q.show_pad_hint(HINT if on and q == p else "")
+			q.show_pad_hint(("좌우 글자 이동 · " if q.index.visible else "") + HINT if on and q == p else "")
 	if not menu or not on:
 		ring.visible = false
 		return

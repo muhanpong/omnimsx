@@ -217,9 +217,9 @@ static func remember_own_disk(g: Dictionary, path: String) -> void:
 	rec["own_disk"] = to_record(path)
 	Omni.save_game_record(g.key, rec)
 
-# files that go into a slot of this kind, library order, one game's first
-static func library_files(kind: String, first: Array = []) -> Array:
-	var out := first.filter(func(f): return Omni.kind_of(f) == kind)
+# files that go into a slot of this kind, library order
+static func library_files(kind: String) -> Array:
+	var out := []
 	for g in Omni.library:
 		for f in g.files:
 			if Omni.kind_of(f) == kind and not f in out:

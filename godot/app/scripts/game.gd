@@ -1455,12 +1455,15 @@ func build_add_extension(body: VBoxContainer, cat := "") -> void:
 			quick.append(UI.chip(Omni.extension_name(id), false, func(): set_extension(id, true)))
 		body.add_child(UI.chips(quick))
 	body.add_child(UI.section("모든 확장"))
+	var list := []
 	for e in Omni.extensions:
 		if e.id in running_exts or e.id == Omni.EXPANDER or not Omni.extension_ready(e):
 			continue
 		if cat != "" and e.get("cat", "") != cat:
 			continue
-		body.add_child(UI.row(e.get("name", e.code), "%s · %s%s" % [e.mf, e.type, " · 카트리지 슬롯" if int(e.get("slot", 0)) == 1 else ""], "", func(): set_extension(e.id, true)))
+		list.append(e)
+	AzIndex.fill(body, list, func(e): return e.get("name", e.code), func(e):
+		return UI.row(e.get("name", e.code), "%s · %s%s" % [e.mf, e.type, " · 카트리지 슬롯" if int(e.get("slot", 0)) == 1 else ""], "", func(): set_extension(e.id, true)))
 
 # changing the machine means a new start (a saved state is for one machine)
 func game_machine_page(need := "") -> Dictionary:
@@ -1470,13 +1473,10 @@ func build_game_machine(body: VBoxContainer, need := "") -> void:
 	var rec := Omni.game_record(game.key)
 	var current: String = cmd("machine_info config_name").result
 	body.add_child(UI.caption("고르면 게임을 그 기종으로 처음부터 다시 켭니다 (지금 상태는 이어 하기로 저장)."))
-	for m in Omni.machines:
-		if not Omni.machine_ready(m):
-			continue
-		if need != "" and not need in m.get("has", []):
-			continue
+	var list := Omni.machines.filter(func(m): return Omni.machine_ready(m) and (need == "" or need in m.get("has", [])))
+	AzIndex.fill(body, list, func(m): return Omni.machine_name(m.id), func(m):
 		var sub: String = ("%s · %s" % [m.type, m.year]) if m.has("year") else str(m.type)
-		body.add_child(UI.row(Omni.machine_name(m.id), sub, "지금" if m.id == current else "", func():
+		return UI.row(Omni.machine_name(m.id), sub, "지금" if m.id == current else "", func():
 			if m.id == current:
 				pages.back()
 				return

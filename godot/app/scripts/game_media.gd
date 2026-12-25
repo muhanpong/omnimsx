@@ -285,12 +285,13 @@ func build_files(body: VBoxContainer, kind: String, now: String, choose: Callabl
 		body.add_child(UI.row("다른 파일 고르기", "고른 파일은 라이브러리에 넣고 바로 끼웁니다", "", func():
 			picking = slot_id
 			Omni.pick_files()))
-	for group in [["내 미디어", Media.mine(kind)], ["라이브러리", Media.library_files(kind, gv.game.files)]]:
+	var own: Array = gv.game.files.filter(func(f): return Omni.kind_of(f) == kind)
+	for group in [["이 게임", own], ["내 미디어", Media.mine(kind)], ["라이브러리", Media.library_files(kind).filter(func(f): return not f in own)]]:
 		if group[1].is_empty():
 			continue
 		body.add_child(UI.section(group[0]))
-		for f in group[1]:
-			body.add_child(UI.row(f.get_file(), Media.size_text(f), "지금" if f == now else "넣기", func(): choose.call(f)))
+		AzIndex.fill(body, group[1], func(f): return f.get_file(), func(f):
+			return UI.row(f.get_file(), Media.size_text(f), "지금" if f == now else "넣기", func(): choose.call(f)))
 
 # --- tape -------------------------------------------------------------------
 

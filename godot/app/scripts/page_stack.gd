@@ -9,6 +9,7 @@ extends VBoxContainer
 # Related menus sit in one row at the bottom of the page (no dropdowns);
 # "now" is the target's current value, shown on the chip so the user sees
 # it without going there; null entries (condition not met) are left out.
+# A long list of names gets its letters in front (AzIndex).
 # A result line under the header says what just happened and offers the
 # next step ("켰습니다 · 리셋해야 알아봅니다 [지금 리셋] [VDP 출력 ›]"); it
 # stays until the next page change or result.
@@ -21,6 +22,7 @@ var back_button: Button
 var title_label: Marquee   # a long title flows by
 var scroll: ScrollContainer
 var body: VBoxContainer
+var index: AzIndex
 var related_row: HFlowContainer
 var result_row: HFlowContainer
 var allow_back_on_root := false
@@ -60,7 +62,14 @@ func _init() -> void:
 	scroll.scroll_deadzone = 1000000
 	# the list sits in a recessed screen, like the console's display
 	scroll.add_theme_stylebox_override("panel", UI.screen_box())
-	add_child(scroll)
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	index = AzIndex.new(self)
+	var row := HBoxContainer.new()
+	row.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	row.add_theme_constant_override("separation", 4)
+	row.add_child(index)
+	row.add_child(scroll)
+	add_child(row)
 	body = VBoxContainer.new()
 	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	body.add_theme_constant_override("separation", 8)
@@ -240,6 +249,7 @@ func _show(scroll_to: int) -> void:
 	for c in related_row.get_children():
 		c.queue_free()
 	page.build.call(body)
+	index.read(body)
 	var rel = page.get("related", [])
 	if rel is Callable:   # worked out at each show, so values stay current
 		rel = rel.call()

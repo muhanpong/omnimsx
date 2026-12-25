@@ -42,6 +42,8 @@ func show_notice(text: String) -> void:
 
 # --- library ---------------------------------------------------------------
 
+const RECENT := 5   # games played last, on top of a long library
+
 func library_page() -> Dictionary:
 	var related := [["기본 설정", func(): pages.push(defaults_page())], ["시스템 ROM", func(): pages.push(sysrom_page())], ["내 미디어", func(): pages.push(my_media_page())], ["정보", func(): pages.push(about_page())]]
 	if Omni.can_pick_files() and Omni.has_folder():
@@ -77,40 +79,49 @@ func build_library(body: VBoxContainer) -> void:
 		body.add_child(UI.row("C-BIOS로 시험 카트리지 실행", "게임 없이 화면, 소리, 메뉴 확인", "", func():
 			play.emit({"key": "hello", "title": "시험 카트리지", "files": [], "kind": "rom", "record": {}}, false)))
 		return
-	for g in Omni.library:
-		var rec: Dictionary = g.record
-		var sub := Omni.machine_name(Omni.machine_for(g))
-		if rec.has("played"):
-			sub += " · " + ago(rec.played)
-		if g.files.size() > 1:
-			sub += " · 디스크 %d장" % g.files.size()
-		elif g.kind != "rom":
-			sub += " · " + Media.KIND_NAMES[g.kind]
-		var row := UI.row(g.title, sub, "", func(): pages.push(game_page(g)))
-		# hold: start right from the list
-		Hold.attach(row, func():
-			var list := []
-			if Omni.has_autosave(g.key):
-				list.append(["이어 하기", func(): play.emit(g, true)])
-			list.append(["처음부터", func(): play.emit(g, false)])
-			list.append(["기종", func():
-				pages.push(game_page(g))
-				pages.push(machine_page(g))])
-			list.append(["확장", func():
-				pages.push(game_page(g))
-				pages.push(extension_page(g))])
-			return list)
-		body.add_child(row)
+	if Omni.library.size() >= AzIndex.LONG:
+		# by name; the ones played last are also on top
+		var recent := Omni.library.filter(func(g): return g.record.has("played")).slice(0, RECENT)
+		if not recent.is_empty():
+			body.add_child(UI.section("최근에 한 게임"))
+			for g in recent:
+				body.add_child(library_row(g))
+	AzIndex.fill(body, Omni.library, func(g): return g.title, library_row)
 	if not Omni.hidden_games.is_empty():
 		body.add_child(UI.row("숨긴 게임 %d개" % Omni.hidden_games.size(), "목록에 다시 넣기", "", func(): pages.push(hidden_page())))
+
+func library_row(g: Dictionary) -> Button:
+	var rec: Dictionary = g.record
+	var sub := Omni.machine_name(Omni.machine_for(g))
+	if rec.has("played"):
+		sub += " · " + ago(rec.played)
+	if g.files.size() > 1:
+		sub += " · 디스크 %d장" % g.files.size()
+	elif g.kind != "rom":
+		sub += " · " + Media.KIND_NAMES[g.kind]
+	var row := UI.row(g.title, sub, "", func(): pages.push(game_page(g)))
+	# hold: start right from the list
+	Hold.attach(row, func():
+		var list := []
+		if Omni.has_autosave(g.key):
+			list.append(["이어 하기", func(): play.emit(g, true)])
+		list.append(["처음부터", func(): play.emit(g, false)])
+		list.append(["기종", func():
+			pages.push(game_page(g))
+			pages.push(machine_page(g))])
+		list.append(["확장", func():
+			pages.push(game_page(g))
+			pages.push(extension_page(g))])
+		return list)
+	return row
 
 func hidden_page() -> Dictionary:
 	return {"title": "숨긴 게임", "build": build_hidden, "related": []}
 
 func build_hidden(body: VBoxContainer) -> void:
 	body.add_child(UI.caption("누르면 라이브러리에 다시 나옵니다."))
-	for g in Omni.hidden_games:
-		body.add_child(UI.row(g.title, g.files[0].get_file() if not g.files.is_empty() else "", "", func():
+	AzIndex.fill(body, Omni.hidden_games, func(g): return g.title, func(g):
+		return UI.row(g.title, g.files[0].get_file() if not g.files.is_empty() else "", "", func():
 			var rec := Omni.game_record(g.key)
 			rec.erase("hidden")
 			Omni.save_game_record(g.key, rec)
@@ -322,6 +333,7 @@ func build_machines(body: VBoxContainer, g: Dictionary, need := "") -> void:
 			body.add_child(UI.caption("지금은 기본 기종을 따릅니다."))
 	if need != "":
 		body.add_child(UI.chips([UI.chip("조건 없이 모두 보기", false, func(): pages.back(); pages.push(machine_page(g)))]))
+	var list := []
 	for m in Omni.machines:
 		if not Omni.machine_ready(m):
 			missing += 1
@@ -330,14 +342,14 @@ func build_machines(body: VBoxContainer, g: Dictionary, need := "") -> void:
 			continue
 		if need == "slots" and not Omni.slot_plan(g.kind, m.id, Omni.exts_for(g)).ok:
 			continue
-		var name := Omni.machine_name(m.id)
+		list.append(m)
+	AzIndex.fill(body, list, func(m): return Omni.machine_name(m.id), func(m):
 		var sub: String = ("%s · %s" % [m.type, m.year]) if m.has("year") else str(m.type)
-		var b := UI.row(name, sub, "선택됨" if m.id == current else "", func():
+		return UI.row(Omni.machine_name(m.id), sub, "선택됨" if m.id == current else "", func():
 			rec["machine"] = m.id
 			Omni.save_game_record(g.key, rec)
 			Omni.scan_library()
-			pages.back())
-		body.add_child(b)
+			pages.back()))
 	if missing > 0:
 		body.add_child(UI.row("ROM이 없어 못 쓰는 기종 %d개" % missing, "시스템 ROM을 넣으면 여기 나타납니다", "", func(): pages.push(sysrom_page())))
 
@@ -400,6 +412,7 @@ func build_extensions(body: VBoxContainer, g: Dictionary) -> void:
 			pages.refresh()))
 	body.add_child(UI.chips(chip_list))
 	var missing := 0
+	var list := []
 	for e in Omni.extensions:
 		var grp: String = Omni.EXT_GROUPS.get(e.get("cat", "etc"), "기타·개발용")
 		if ext_group != "all" and grp != ext_group:
@@ -409,7 +422,9 @@ func build_extensions(body: VBoxContainer, g: Dictionary) -> void:
 			continue
 		if e.id in chosen or e.id == Omni.EXPANDER:
 			continue   # in use: listed on top; the expander goes in by itself
-		body.add_child(UI.row(e.get("name", e.code), "%s · %s%s" % [e.mf, e.type, " · 카트리지 슬롯" if int(e.get("slot", 0)) == 1 else ""], "", func(): toggle.call(e.id)))
+		list.append(e)
+	AzIndex.fill(body, list, func(e): return e.get("name", e.code), func(e):
+		return UI.row(e.get("name", e.code), "%s · %s%s" % [e.mf, e.type, " · 카트리지 슬롯" if int(e.get("slot", 0)) == 1 else ""], "", func(): toggle.call(e.id)))
 	if missing > 0:
 		body.add_child(UI.caption("ROM이 없어 못 쓰는 확장 %d개는 숨겼습니다." % missing))
 
@@ -646,8 +661,8 @@ func file_rows(body: VBoxContainer, kind: String, now: String, choose: Callable)
 		if group[1].is_empty():
 			continue
 		body.add_child(UI.section(group[0]))
-		for f in group[1]:
-			body.add_child(UI.row(f.get_file(), Media.size_text(f), "선택됨" if f == now else "", func(): choose.call(f)))
+		AzIndex.fill(body, group[1], func(f): return f.get_file(), func(f):
+			return UI.row(f.get_file(), Media.size_text(f), "선택됨" if f == now else "", func(): choose.call(f)))
 
 func my_media_page() -> Dictionary:
 	return {"title": "내 미디어", "build": build_my_media, "related": []}
@@ -663,8 +678,8 @@ func build_my_media(body: VBoxContainer) -> void:
 	var files := Media.mine()
 	if not files.is_empty():
 		body.add_child(UI.section("가지고 있는 것"))
-	for f in files:
-		body.add_child(UI.row(f.get_file(), Media.KIND_NAMES[Omni.kind_of(f)] + " · " + Media.size_text(f), "", func(): pages.push(my_file_page(f))))
+	AzIndex.fill(body, files, func(f): return f.get_file(), func(f):
+		return UI.row(f.get_file(), Media.KIND_NAMES[Omni.kind_of(f)] + " · " + Media.size_text(f), "", func(): pages.push(my_file_page(f))))
 
 func my_file_page(path: String) -> Dictionary:
 	return {"title": path.get_file(), "build": func(body: VBoxContainer):
