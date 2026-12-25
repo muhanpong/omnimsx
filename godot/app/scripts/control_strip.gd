@@ -18,7 +18,6 @@ const WIDE := 640.0       # from here on empty slots are shown too, and time is 
 const HINT_LEAST := 56.0  # less room than this: no words
 const DRIVE_POLL := 0.25  # s between two looks at the drive's lamp
 const SLOT_POLL := 1.0    # and at what is in the slots
-const CARTS := ["carta", "cartb", "cartc", "cartd"]
 
 var gv: GameView
 var left := row()         # disk, cartridges, tape
@@ -232,7 +231,7 @@ func look(delta: float) -> void:
 
 func read_slots() -> void:
 	# one command for all of them: the core is asked once
-	var r := gv.cmd("set o [list [set mute]]; foreach s {carta cartb cartc cartd diska cassetteplayer} {if {$s in [machine_info media]} {lappend o $s [lindex [$s] 1] [lindex [$s] 2]}}; join $o \\n")
+	var r := gv.cmd("set o [list [set mute]]; foreach s {carta cartb cartc cartd carte cartf diska cassetteplayer} {if {$s in [machine_info media]} {set w [lindex [$s] 1]; if {[string match cart* $s] && [dict exists [machine_info media $s] target]} {set w [dict get [machine_info media $s] target]}; lappend o $s $w [lindex [$s] 2]}}; join $o \\n")
 	if not r.ok:
 		return
 	carts = []

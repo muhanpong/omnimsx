@@ -209,6 +209,12 @@ jobs:
           timeout 300 xvfb-run -a -s '-screen 0 1920x1080x24' sh -c 'openbox & sleep 2; exec ~/godot/godot --path godot/app --rendering-driver opengl3 --audio-driver Dummy' | tee run-desktop.log
           grep -q "desktop done" run-desktop.log
           ! grep "desktop FAIL" run-desktop.log
+          # cartridges changing places by a drag, a mapper for each slot
+          export OMNIMSX_HOME=$PWD/home-swap OMNIMSX_SHOT=$PWD/shots/swap OMNIMSX_TOUR=swap
+          mkdir -p shots/swap home-swap
+          timeout 300 xvfb-run -a -s '-screen 0 1920x1080x24' sh -c 'openbox & sleep 2; exec ~/godot/godot --path godot/app --rendering-driver opengl3 --audio-driver Dummy' | tee run-swap.log
+          grep -q "swap done" run-swap.log
+          ! grep "swap FAIL" run-swap.log
       - uses: actions/upload-artifact@v4
         if: matrix.target == 'linux'
         with:
