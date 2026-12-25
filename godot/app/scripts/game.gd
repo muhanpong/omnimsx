@@ -12,6 +12,7 @@ const SCREEN_MODES := [["sharp", "선명"], ["smooth", "부드럽게"], ["scanli
 
 var game: Dictionary
 var media: GameMedia
+var disks: DiskChange
 var core: MsxCore
 var screen: Picture
 var body: Control
@@ -40,6 +41,7 @@ var speed := 1.0          # openMSX's "speed" (고급 설정)
 func _init(g: Dictionary) -> void:
 	game = g
 	media = GameMedia.new(self)
+	disks = DiskChange.new(self)
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -88,6 +90,7 @@ func _ready() -> void:
 		["리셋", do_reset],
 		["나가기", exit_game]])
 	add_child(menu_button)
+	disks.build_corner()
 	if Omni.can_rotate():
 		# 회전: the other way round, and stay there; held: pick one
 		rotate_button = corner_button("rotate")
@@ -198,6 +201,7 @@ func start_core() -> void:
 	if Omni.game_record(game.key).get("romtype", "") != "":
 		set_mapper(Omni.game_record(game.key).romtype, true)
 	var media_failed: String = media.start()
+	disks.start()
 	toast.visible = false   # "준비 중"
 	if media_failed != "":
 		show_toast(media_failed, 5.0)
@@ -206,6 +210,7 @@ func start_core() -> void:
 	controls.changed.connect(func(): handheld.call_deferred())
 	if DisplayServer.is_touchscreen_available() or OS.get_environment("OMNIMSX_TOUCH") != "":
 		touch = TouchPad.new(controls)
+		touch.keep_clear = disks.covers
 		touch.flicking.connect(show_flick)
 		touch.flicked.connect(flicked)
 		add_child(touch)
@@ -282,6 +287,8 @@ func cmd(tcl: String) -> Dictionary:
 		# another machine: all its own settings start at openMSX's values
 		Advanced.apply(core)
 		restore_source(tcl.trim_prefix("loadstate "))
+		media.free_disks()   # else the game could not save on them any more
+		disks.start()
 		if jog != null:
 			jog.start()   # a loaded state has no history
 	return r
@@ -299,6 +306,7 @@ func _process(delta: float) -> void:
 	else:
 		gamepad.poll()
 		core.advance(delta * speed)
+	disks.tick(delta)
 	core.update_texture()
 	if screen.texture == null and core.get_texture():
 		screen.texture = core.get_texture()
@@ -543,6 +551,8 @@ func _input(event: InputEvent) -> void:
 		if menu_button.get_global_rect().has_point(event.position):
 			return
 		if rotate_button != null and rotate_button.get_global_rect().has_point(event.position):
+			return
+		if disks.covers(event.position):
 			return
 		if console != null and console.visible and console.covers(event.position):
 			return
@@ -832,6 +842,8 @@ func set_paused(p: bool) -> void:
 		jog.visible = not p and bezel.visible and jog_fits
 	if console != null:
 		console.visible = not p and is_portrait()
+	disks.close()
+	disks.update()
 	if p:
 		status_label.text = ""
 		pages.reset(root_page())
@@ -1354,6 +1366,7 @@ func fit_height() -> void:
 	if jog_fits:
 		jog.small = true
 		jog.place(Rect2(8, 8, clampf(side - 16, JogShuttle.SMALL_MIN, JogShuttle.SMALL_MAX), JogShuttle.HEIGHT - 8))
+	disks.place(false, side, JogShuttle.HEIGHT + 12.0 if jog_fits else 16.0)
 
 func handheld() -> void:
 	# a short screen (phone held sideways) gets the menu at full height,
@@ -1379,6 +1392,7 @@ func handheld() -> void:
 	var frame := 14.0
 	if full:
 		screen.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		disks.place(true, 0.0, 0.0)
 		return
 	touch.side_width = 0.0 if portrait else 1.0
 	touch.tight = false
@@ -1404,6 +1418,7 @@ func handheld() -> void:
 		screen.size = Vector2(lw - frame * 2, ph)
 		if jog_fits:
 			jog.place(Rect2(screen.position.x, screen.position.y + ph + 4, screen.size.x, JogShuttle.HEIGHT - 8))
+		disks.place(false, bezel.position.x, 16.0)
 		return
 	var w := size.x - m * 2
 	# as high as the picture gets at this width
@@ -1420,6 +1435,7 @@ func handheld() -> void:
 		add_child(console)
 		move_child(console, touch.get_index())
 	console.visible = not paused
+	disks.update()
 	touch.layout()
 	# without the touch pad the body reaches down to the menu button
 	var bottom := touch.top_y() if touch_shown() else size.y - 72.0

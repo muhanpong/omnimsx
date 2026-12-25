@@ -35,6 +35,7 @@ var slip := Vector2.ZERO  # how far the drawn knob still is from there (it glide
 var center := Vector2.ZERO  # of the pad now: pad_center, or where the thumb landed (floating stick)
 var base_slip := Vector2.ZERO  # the same glide for the floating stick's base
 var tight := false  # the picture takes the full height: keep to the sides
+var keep_clear := Callable()  # (point) -> bool: a key of the app lies there
 var side_width := 0.0  # held sideways: how much room there is left of the picture
 
 const GLIDE := 45.0  # per second: the knob arrives in about 0.06 s
@@ -199,6 +200,8 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 func hit(p: Vector2) -> Variant:
+	if keep_clear.is_valid() and keep_clear.call(p):
+		return null
 	if style() == "float":
 		# one thumb steers; the buttons on the right come first
 		if float_zone().has_point(p) and not "pad" in touches.values():

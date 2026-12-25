@@ -134,6 +134,31 @@ static func disk_set(path: String) -> Array:
 			return disks if disks.size() > 1 else []
 	return []
 
+# The disks a running game changes between, [{path, name}]: its own set (or
+# the set of the disk in the drive) and the disk the player added to it, to
+# save on. "now" is the disk in drive A.
+static func changing_disks(g: Dictionary, now: String) -> Array:
+	var disks: Array = g.files.filter(func(f): return Omni.kind_of(f) == "disk")
+	if disks.is_empty():
+		disks = disk_set(now)
+	var out := []
+	for i in disks.size():
+		out.append({"path": disks[i], "name": str(i + 1)})
+	var rel: String = Omni.game_record(g.key).get("own_disk", "")
+	if rel != "":
+		var path := from_record(rel)
+		if not path in disks and FileAccess.file_exists(path):
+			out.append({"path": path, "name": "유저" if path.begins_with(my_dir() + "/") else "추가"})
+	return out
+
+# a disk put into drive A that is none of the game's: one to change to
+static func remember_own_disk(g: Dictionary, path: String) -> void:
+	if g.get("kind", "") != "disk" or path in g.files:
+		return
+	var rec := Omni.game_record(g.key)
+	rec["own_disk"] = to_record(path)
+	Omni.save_game_record(g.key, rec)
+
 # files that go into a slot of this kind, library order, one game's first
 static func library_files(kind: String, first: Array = []) -> Array:
 	var out := first.filter(func(f): return Omni.kind_of(f) == kind)

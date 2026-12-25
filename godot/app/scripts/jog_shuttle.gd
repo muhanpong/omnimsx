@@ -238,7 +238,7 @@ func settle() -> void:
 	gv.core.set_audio_playback(gv.playback)
 	read_times()
 	if not past:
-		free_disks()
+		gv.media.free_disks()
 
 func let_go() -> void:
 	if waiting != "" and not finish(gv.core.wait_job()):
@@ -264,19 +264,8 @@ func take_over() -> void:
 	past = false
 	rough = false   # truncatereplay sees to that
 	gv.cmd("reverse truncatereplay")
-	free_disks()
+	gv.media.free_disks()
 	say("여기서부터 새로 플레이")
-
-# A disk written since the moment we went back to is write-protected by
-# openMSX; putting it in again lifts that (its contents stay the newer ones)
-func free_disks() -> void:
-	for id in ["diska", "diskb"]:
-		if not gv.media.has_slot(id):
-			continue
-		var path := gv.media.path_in(id)
-		if path != "" and "readonly" in gv.media.flags(id) and gv.cmd("file writable " + Media.tcl(path)).result == "1":
-			gv.cmd(id + " eject")
-			gv.media.put(id, path)
 
 func say(text: String) -> void:
 	message = text
@@ -300,7 +289,7 @@ func _process(delta: float) -> void:
 	if past and not busy() and ticks % 10 == 0:
 		read_times()
 		if not past:
-			free_disks()   # the replay reached "now"
+			gv.media.free_disks()   # the replay reached "now"
 		queue_redraw()
 	if message != "" and Time.get_ticks_msec() > message_until:
 		message = ""

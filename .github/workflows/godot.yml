@@ -189,6 +189,12 @@ jobs:
             grep -q "controls ok: MSX joystick again" run-controls.log
             ! grep "controls FAIL" run-controls.log
           done
+          # games on several disks: which files are one game (the drive itself needs system ROMs)
+          export OMNIMSX_HOME=$PWD/home-disks OMNIMSX_SHOT=$PWD/shots/disks OMNIMSX_TOUR=disks
+          mkdir -p shots/disks home-disks
+          timeout 300 xvfb-run -a -s '-screen 0 1900x1900x24' ~/godot/godot --path godot/app --rendering-driver opengl3 --audio-driver Dummy --resolution 824x1830 | tee run-disks.log
+          grep -q "disks done" run-disks.log
+          ! grep "disks FAIL" run-disks.log
       - uses: actions/upload-artifact@v4
         if: matrix.target == 'linux'
         with:

@@ -14,6 +14,8 @@ var top_y := 0.0  # where the body starts (under the bezel)
 var bottom_y := 0.0  # where the touch controls start
 var strip: VBoxContainer
 var panel: PanelContainer
+var toggles: HBoxContainer
+var picks: HBoxContainer    # one key per disk, in the place of the toggles (DiskChange)
 var menu_toggle: Button
 var keys_toggle: Button
 var sticky := {}  # modifier keycode -> Button, held until the next key
@@ -46,18 +48,31 @@ func _ready() -> void:
 	for i in 5:
 		fkeys.add_child(key_button("F%d" % (i + 1), KEY_F1 + i, true))
 	strip.add_child(fkeys)
-	var toggles := HBoxContainer.new()
+	toggles = HBoxContainer.new()
 	toggles.add_theme_constant_override("separation", 8)
 	menu_toggle = toggle_button("more", "빠른 메뉴", "menu")
 	keys_toggle = toggle_button("keyboard", "키보드", "keys")
 	toggles.add_child(menu_toggle)
 	toggles.add_child(keys_toggle)
+	var disk_key := toggle_look("floppy", "디스크")
+	toggles.add_child(disk_key)
 	strip.add_child(toggles)
+	picks = HBoxContainer.new()
+	picks.add_theme_constant_override("separation", 8)
+	picks.visible = false
+	strip.add_child(picks)
+	gv.disks.attach(disk_key, false)
 	panel = PanelContainer.new()
 	panel.add_theme_stylebox_override("panel", UI.screen_box(14, 10))
 	add_child(panel)
 	show_panel(Omni.settings.get("portrait_panel", ""))
 	gv.controls.changed.connect(mark_keys)
+	gv.disks.update()
+
+# three keys in the row: the disk's keeps its picture, the others their words
+func show_disk_key(on: bool) -> void:
+	menu_toggle.icon = null if on else UI.tex("more")
+	keys_toggle.icon = null if on else UI.tex("keyboard")
 
 func place(top: float, bottom: float) -> void:
 	top_y = top
@@ -79,11 +94,16 @@ func covers(p: Vector2) -> bool:
 	return strip.get_global_rect().has_point(p) or (panel.visible and panel.get_global_rect().has_point(p))
 
 func toggle_button(icon_name: String, text: String, which: String) -> Button:
+	var b := toggle_look(icon_name, text)
+	b.toggle_mode = true
+	b.pressed.connect(func(): show_panel("" if Omni.settings.get("portrait_panel", "") == which else which))
+	return b
+
+func toggle_look(icon_name: String, text: String) -> Button:
 	var b := Button.new()
 	b.text = text
 	b.icon = UI.tex(icon_name)
 	b.add_theme_constant_override("icon_max_width", 20)
-	b.toggle_mode = true
 	b.focus_mode = Control.FOCUS_NONE
 	b.custom_minimum_size = Vector2(0, UI.HIT)
 	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -93,7 +113,6 @@ func toggle_button(icon_name: String, text: String, which: String) -> Button:
 	b.add_theme_color_override("font_hover_pressed_color", UI.ACCENT)
 	b.add_theme_color_override("icon_pressed_color", UI.ACCENT)
 	b.add_theme_color_override("icon_hover_pressed_color", UI.ACCENT)
-	b.pressed.connect(func(): show_panel("" if Omni.settings.get("portrait_panel", "") == which else which))
 	return b
 
 func key_button(text: String, code: int, wide := false) -> Button:

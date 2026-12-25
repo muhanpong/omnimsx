@@ -451,15 +451,6 @@ static func kind_of(path: String, size := -1) -> String:
 		return "tape"
 	return ""
 
-# "Game (Disk 1 of 2).dsk" and "Game (Disk 2 of 2).dsk" are one game
-static func title_of(path: String) -> String:
-	var t := path.get_file().get_basename()
-	if t.get_extension().to_lower() in DISK_EXT + CART_EXT:
-		t = t.get_basename()
-	var re := RegEx.create_from_string("(?i)[ _-]*[\\(\\[]?(disk|disc|side)[ _-]*[0-9a-z]+( of [0-9]+)?[\\)\\]]?$")
-	t = re.sub(t, "")
-	return t.strip_edges()
-
 # file-name rule of the Tauri app: <game> = title, other chars -> _, max 40
 static func game_key(title: String) -> String:
 	var re := RegEx.create_from_string("[^A-Za-z0-9가-힣_-]")
@@ -467,11 +458,12 @@ static func game_key(title: String) -> String:
 
 func scan_library() -> void:
 	var games := {}
-	for path in list_files(user_dir + "/share/software", true):
+	var paths := Array(list_files(user_dir + "/share/software", true)).filter(func(f):
+		return kind_of(f) != "" and not f.begins_with(Media.my_dir() + "/"))
+	var titles := DiskNames.titles(paths)
+	for path in paths:
 		var kind := kind_of(path)
-		if kind == "" or path.begins_with(Media.my_dir() + "/"):
-			continue
-		var title := title_of(path)
+		var title: String = titles[path]
 		# a hard disk is not one of the disks of a game of that name
 		var key := game_key(title) if kind != "hdd" else game_key(title).left(36) + "_HDD"
 		if not games.has(key):
@@ -480,7 +472,9 @@ func scan_library() -> void:
 	library = []
 	hidden_games = []
 	for g in games.values():
-		g.files.sort()
+		g.files.sort_custom(func(a, b): return a.naturalnocasecmp_to(b) < 0)   # Disk 2 before Disk 10
+		if g.kind == "disk" and g.files.size() > 1:
+			take_over_records(g)
 		g["record"] = game_record(g.key)
 		g["file_title"] = g.title
 		if g.record.get("title", "") != "":
@@ -494,6 +488,39 @@ func scan_library() -> void:
 		var tb: float = b.record.get("played", 0.0)
 		return ta > tb if ta != tb else a.title.naturalnocasecmp_to(b.title) < 0)
 	library_changed.emit()
+
+# Disks that were games of their own before 0.4.33 (names it did not know)
+# are one game now: it goes on with the record and saves of the one played
+# last. The old ones stay where they are.
+func take_over_records(g: Dictionary) -> void:
+	if FileAccess.file_exists(ui_path("game/%s.json" % g.key)):
+		return
+	var from := ""
+	var last := -1.0
+	for f in g.files:
+		var old := game_key(DiskNames.old_title(f))
+		if old == g.key or not FileAccess.file_exists(ui_path("game/%s.json" % old)):
+			continue
+		var played: float = game_record(old).get("played", 0.0)
+		if played > last:
+			last = played
+			from = old
+	if from == "":
+		return
+	var rec := game_record(from)
+	if rec.has("state_sources"):
+		var kept := {}
+		for st in rec.state_sources:
+			kept[g.key + st.trim_prefix(from)] = rec.state_sources[st]
+		rec.state_sources = kept
+	save_game_record(g.key, rec)
+	for st in ["_auto", "_quick"]:
+		for ext in [".oms", ".png"]:
+			var path: String = user_dir + "/savestates/" + from + st + ext
+			if FileAccess.file_exists(path):
+				DirAccess.copy_absolute(path, user_dir + "/savestates/" + g.key + st + ext)
+	if android != null:
+		sync_up.call_deferred()
 
 # Removes a game's files from the user folder (and on Android from
 # Documents/OmniMSX), with its records and saves.

@@ -127,7 +127,7 @@ func game_page(g: Dictionary) -> Dictionary:
 		"build": func(body): build_game(body, g), "related": func(): return game_related(g)}
 
 # The file name behind a title that is one: with its extension and what
-# title_of() took off. "" for a renamed game or one of several disks, whose
+# DiskNames took off. "" for a renamed game or one of several disks, whose
 # file names are listed on the page.
 func full_name(g: Dictionary) -> String:
 	if g.files.size() != 1 or g.title != g.get("file_title", g.title):
