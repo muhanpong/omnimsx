@@ -35,8 +35,9 @@ connects its picture, sound, input and saved states to Godot.
   button assignment, turbo.
 - **Picture**: TV 4:3 or whole-pixel scaling, border width, scanlines.
 
-Not carried over from the Tauri app yet: cheats, MIDI, and adding a dropped
-file "just this once" without copying it into the library.
+Not carried over from the Tauri app yet: cheats, choosing devices for joystick
+port 2 and the other ports, and adding a dropped file "just this once" without
+copying it into the library.
 
 ## Build and run
 
