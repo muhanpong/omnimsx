@@ -26,7 +26,11 @@ var pad_radius := 90.0
 var a_center := Vector2.ZERO
 var b_center := Vector2.ZERO
 var button_radius := 46.0
-var knob := Vector2.ZERO  # stick knob offset from pad_center (stick style)
+var knob := Vector2.ZERO  # where the thumb holds the stick, from pad_center
+var slip := Vector2.ZERO  # how far the drawn knob still is from there (it glides when the thumb lands or lets go)
+
+const GLIDE := 28.0  # per second: the knob arrives in about 0.1 s
+const STICKY := deg_to_rad(7.0)  # how far past the border a held direction stays
 
 # "dpad": a raised cross; "stick": a round analog-style stick that still
 # gives the MSX its 8 directions (Arthur 12-16, chosen in the menu)
@@ -70,7 +74,9 @@ func _input(event: InputEvent) -> void:
 				return
 			touches[event.index] = what
 			if what is String:
+				var from := knob + slip
 				set_pad(event.position)
+				slip = from - knob
 			else:
 				press(what, true)
 			get_viewport().set_input_as_handled()
@@ -78,6 +84,7 @@ func _input(event: InputEvent) -> void:
 			var what = touches[event.index]
 			touches.erase(event.index)
 			if what is String:
+				slip += knob
 				knob = Vector2.ZERO
 				set_pad_dirs([])
 			else:
@@ -100,10 +107,35 @@ func hit(p: Vector2) -> Variant:
 func set_pad(p: Vector2) -> void:
 	var d := p - pad_center
 	knob = d.limit_length(pad_radius * 0.55)
+	if style() == "stick":
+		# every move, not only a new direction: the knob follows the thumb
+		queue_redraw()
+		set_pad_dirs(stick_directions(d))
+		return
 	if d.length() < pad_radius * 0.25:
 		set_pad_dirs([])
 		return
 	set_pad_dirs(directions(d))
+
+# The stick's direction, with some give at the borders: a thumb resting on
+# one must not make the direction flicker between its two sides.
+func stick_directions(d: Vector2) -> Array:
+	if d.length() < pad_radius * (0.25 if pad_dir.is_empty() else 0.18):
+		return []
+	if not pad_dir.is_empty() and absf(direction_of(pad_dir).angle_to(d)) < PI / 8.0 + STICKY:
+		return pad_dir
+	return directions(d)
+
+static func direction_of(dirs: Array) -> Vector2:
+	return Vector2(int(RIGHT in dirs) - int(LEFT in dirs), int(DOWN in dirs) - int(UP in dirs))
+
+func _process(delta: float) -> void:
+	if slip == Vector2.ZERO:
+		return
+	slip *= exp(-GLIDE * delta)
+	if slip.length() < 0.5:
+		slip = Vector2.ZERO
+	queue_redraw()
 
 # 8 directions, 45 degrees each
 static func directions(d: Vector2) -> Array:
@@ -140,6 +172,7 @@ func release_all() -> void:
 	held.clear()
 	pad_dir = []
 	knob = Vector2.ZERO
+	slip = Vector2.ZERO
 	touches.clear()
 	queue_redraw()
 
@@ -223,13 +256,14 @@ func rounded(c: Color, r: float) -> StyleBoxFlat:
 
 func draw_stick(depth: float) -> void:
 	# recessed well with 8 faint notches, and a raised knob that follows
-	# the thumb; the notch it points at lights up
-	var at := knob if knob != Vector2.ZERO else mirror_knob * pad_radius * 0.55
+	# the thumb; the notch of the direction the MSX gets lights up
+	var at := (knob if knob != Vector2.ZERO else mirror_knob * pad_radius * 0.55) + slip
+	var sent := direction_of([UP, DOWN, LEFT, RIGHT].filter(is_down))
 	draw_circle(pad_center, pad_radius * 0.95, Color(0, 0, 0, 0.35))
 	draw_arc(pad_center, pad_radius * 0.95, PI * 0.15, PI * 0.85, 32, Color(1, 1, 1, 0.08), 2.0, true)
 	for i in 8:
 		var dir := Vector2.RIGHT.rotated(i * PI / 4.0)
-		var lit := at.length() > pad_radius * 0.14 and absf(wrapf(at.angle() - dir.angle(), -PI, PI)) < PI / 8.0
+		var lit := sent != Vector2.ZERO and absf(sent.angle_to(dir)) < 0.1
 		draw_circle(pad_center + dir * pad_radius * 0.80, 4.0 if lit else 2.5, Color(UI.ACCENT, 0.9) if lit else Color(1, 1, 1, 0.25))
 	var c := pad_center + at
 	var r := pad_radius * 0.48
@@ -238,6 +272,6 @@ func draw_stick(depth: float) -> void:
 	draw_circle(c, r, Color(UI.KEY_TOP, 0.75))
 	draw_circle(c, r * 0.62, Color(0, 0, 0, 0.18))
 	draw_arc(c, r - 1.5, PI * 1.15, PI * 1.85, 32, Color(1, 1, 1, 0.22), 2.0, true)
-	if at.length() > pad_radius * 0.14:
+	if sent != Vector2.ZERO and at.length() > pad_radius * 0.14:
 		# the knob covers the lit notch at full tilt: its rim shows the push
 		draw_arc(c, r * 0.8, at.angle() - PI / 5.0, at.angle() + PI / 5.0, 24, Color(UI.ACCENT, 0.9), 4.0, true)
