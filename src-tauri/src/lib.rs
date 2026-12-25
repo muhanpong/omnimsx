@@ -89,16 +89,19 @@ fn rom_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
     }
     #[cfg(not(target_os = "android"))]
     {
-        let dir = app.path().document_dir().map_err(|e| e.to_string())?.join("OmniMSX");
+        // No XDG documents folder configured (minimal Linux): ~/Documents.
+        let docs = app.path().document_dir().or_else(|_| app.path().home_dir().map(|h| h.join("Documents")));
+        let dir = docs.map_err(|e| e.to_string())?.join("OmniMSX");
         for sub in DIRS {
             std::fs::create_dir_all(dir.join(sub)).map_err(|e| e.to_string())?;
         }
+        desktop::write_markers(&dir, &DIRS);
         Ok(dir)
     }
 }
 
 #[cfg(not(target_os = "android"))]
-fn add_media(dir: &std::path::Path, depth: u32, out: &mut Vec<RomEntry>) {
+fn add_media(root: &std::path::Path, dir: &std::path::Path, depth: u32, out: &mut Vec<RomEntry>) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -108,14 +111,19 @@ fn add_media(dir: &std::path::Path, depth: u32, out: &mut Vec<RomEntry>) {
         let Ok(meta) = entry.metadata() else { continue };
         if meta.is_dir() {
             if depth < 3 {
-                add_media(&entry.path(), depth + 1, out);
+                add_media(root, &entry.path(), depth + 1, out);
             }
             continue;
         }
         let Some(kind) = kind_of(&name) else { continue };
         out.push(RomEntry {
             name,
-            path: entry.path().to_string_lossy().into_owned(),
+            // Relative to the user folder with '/', as on Android, so the
+            // launcher's per-game records don't depend on where it is.
+            path: entry.path().strip_prefix(root).map_or_else(
+                |_| entry.path().to_string_lossy().into_owned(),
+                |r| r.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/"),
+            ),
             kind: kind.into(),
             size: meta.len(),
             outside: false,
@@ -130,8 +138,8 @@ struct MediaList {
     items: Vec<RomEntry>,
 }
 
-/// ROM, disk and tape files in share/software. On Android `path` is
-/// relative to the user folder; launch takes it as is.
+/// ROM, disk and tape files in share/software. `path` is relative to the
+/// user folder (share/software/...); launch takes it as is.
 #[tauri::command]
 async fn list_roms(app: tauri::AppHandle) -> Result<Vec<RomEntry>, String> {
     #[cfg(target_os = "android")]
@@ -146,7 +154,7 @@ async fn list_roms(app: tauri::AppHandle) -> Result<Vec<RomEntry>, String> {
     {
         let root = rom_dir(&app)?;
         let mut out = Vec::new();
-        add_media(&root.join("share/software"), 0, &mut out);
+        add_media(&root, &root.join("share/software"), 0, &mut out);
         out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
         Ok(out)
     }
@@ -413,8 +421,7 @@ async fn game_memory(app: tauri::AppHandle, name: String, clear: Option<bool>) -
     }
     #[cfg(not(target_os = "android"))]
     {
-        let _ = (&app, &name, &clear);
-        Ok(serde_json::json!({ "count": 0, "memory": {} }))
+        desktop::game_memory(&app, &name, clear.unwrap_or(false))
     }
 }
 
@@ -478,35 +485,28 @@ async fn launch(app: tauri::AppHandle, args: LaunchArgs) -> Result<(), String> {
     }
     #[cfg(not(target_os = "android"))]
     {
-        // Desktop: start the openmsx binary as its own window.
-        let root = rom_dir(&app)?;
-        let abs = |p: &String| root.join(p).to_string_lossy().into_owned();
-        let mut cmd = std::process::Command::new(
-            std::env::var("OPENMSX_BIN").unwrap_or_else(|_| "openmsx".into()),
-        );
-        cmd.args(["-machine", &args.machine]);
-        if let Some(c) = &args.cart {
-            cmd.args(["-cart", &abs(c)]);
-        }
-        if let Some(d) = &args.disk {
-            cmd.args(["-diska", &abs(d)]);
-        }
-        for c in &args.commands {
-            cmd.args(["-command", c]);
-        }
-        cmd.env("OPENMSX_HOME", &root);
-        cmd.spawn().map_err(|e| e.to_string())?;
-        Ok(())
+        desktop::launch(&app, rom_dir(&app)?, args)
     }
 }
 
+#[cfg(not(target_os = "android"))]
+mod desktop;
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Linux AppImage: the bundled WebKitGTK can show a blank page with the
+    // host's GPU drivers (DMA-BUF renderer, e.g. NVIDIA on Arch/Manjaro);
+    // the plain renderer works everywhere. A value set by the user wins.
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("APPIMAGE").is_some() && std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+        // SAFETY: first thing in main, before any other thread starts.
+        unsafe { std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1") };
+    }
     let native = tauri::plugin::Builder::<tauri::Wry>::new("openmsx-native")
         .setup(|_app, _api| {
             #[cfg(target_os = "android")]
             {
-                let handle = _api.register_android_plugin("org.openmsx.mobile", "OpenMSXPlugin")?;
+                let handle = _api.register_android_plugin("io.github.muhanpong.omnimsx", "OpenMSXPlugin")?;
                 _app.manage(Native(handle));
             }
             Ok(())
@@ -516,6 +516,12 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(native)
         .setup(|app| {
+            // Desktop: Documents/OmniMSX is there from the first start, so
+            // files can be put into it before the launcher is opened.
+            #[cfg(not(target_os = "android"))]
+            if let Err(e) = rom_dir(app.handle()) {
+                eprintln!("OmniMSX folder: {e}");
+            }
             if cfg!(debug_assertions) {
                 app.handle().plugin(
                     tauri_plugin_log::Builder::default()

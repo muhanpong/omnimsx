@@ -538,3 +538,16 @@ document.addEventListener('click', (e) => {
   const sws = row.querySelectorAll('.switch');
   if (sws.length === 1 && !sws[0].disabled) sws[0].click();
 });
+
+// Desktop (Windows/Linux): openMSX runs as its own program and the launcher
+// window hides meanwhile; when it closes, a failed start shows its reason.
+if (window.__TAURI__ && window.__TAURI__.event) {
+  window.__TAURI__.event.listen('openmsx-exit', (ev) => {
+    const r = ev.payload || {};
+    refresh(); renderResume();
+    if (r.ok) return;
+    const why = String(r.log || '').split('\n').pop() || ('종료 코드 ' + r.code);
+    localStorage.setItem('lastError', why.slice(0, 300));
+    toast('게임이 멈췄습니다: ' + why);
+  });
+}

@@ -1,4 +1,4 @@
-package org.openmsx.mobile;
+package io.github.muhanpong.omnimsx;
 
 import android.content.ContentResolver;
 import android.content.Context;

@@ -1,0 +1,31 @@
+{
+  "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
+  "mainBinaryName": "omnimsx",
+  "app": {
+    "windows": [
+      {
+        "title": "OmniMSX",
+        "width": 440,
+        "height": 780,
+        "minWidth": 360,
+        "minHeight": 560,
+        "center": true,
+        "resizable": true,
+        "fullscreen": false
+      }
+    ]
+  },
+  "bundle": {
+    "externalBin": [
+      "binaries/omnimsx-openmsx"
+    ],
+    "resources": {
+      "openmsx-desktop/share/": "openmsx-share/"
+    },
+    "linux": {
+      "appimage": {
+        "bundleMediaFramework": true
+      }
+    }
+  }
+}

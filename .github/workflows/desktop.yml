@@ -1,0 +1,435 @@
+name: Desktop
+
+# Windows and Linux builds of OmniMSX: openMSX from the fork, built with its
+# libraries linked in, goes into the Tauri app as a sidecar program plus its
+# system data. Windows' openMSX is built with Visual C++ (MSBuild, like the
+# official Windows-VC releases) on a Windows runner.
+# See docs/BUILD-desktop.md.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      openmsx_ref:
+        description: "openMSX fork branch, tag or commit"
+        default: topic/mobile-gles
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  OPENMSX_REPO: muhanpong/openMSX-maxiwamoto
+  # The same openMSX as the Android app (desktop GL; GLES is opt-in there).
+  OPENMSX_REF: ${{ inputs.openmsx_ref || 'topic/mobile-gles' }}
+  NODE_VERSION: "22"
+
+defaults:
+  run:
+    shell: bash # -eo pipefail, so `| tee` keeps the exit code
+
+jobs:
+  openmsx:
+    name: openMSX (${{ matrix.target }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        # Windows: openmsx-vc below. scripts/build-openmsx-desktop.sh can
+        # still cross-build it with MinGW (mingw-w64) locally.
+        target: [linux]
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Resolve openMSX commit
+        id: openmsx
+        run: |
+          sha=$(git ls-remote "https://github.com/$OPENMSX_REPO" "$OPENMSX_REF" | head -1 | cut -f1)
+          [ -n "$sha" ] || sha="$OPENMSX_REF"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "openMSX $OPENMSX_REPO $OPENMSX_REF -> $sha"
+          mkdir -p "$RUNNER_TEMP/logs"
+
+      # The program and share/ only change with the fork commit or the build
+      # script, so a hit skips the whole openMSX build.
+      - name: Cache openMSX build
+        id: cache-openmsx
+        uses: actions/cache/restore@v5
+        with:
+          path: out/openmsx
+          key: openmsx-desktop-${{ matrix.target }}-${{ steps.openmsx.outputs.sha }}-${{ hashFiles('scripts/build-openmsx-desktop.sh') }}
+
+      - name: Check out openMSX
+        if: steps.cache-openmsx.outputs.cache-hit != 'true'
+        uses: actions/checkout@v5
+        with:
+          repository: ${{ env.OPENMSX_REPO }}
+          ref: ${{ steps.openmsx.outputs.sha }}
+          path: openMSX
+
+      - name: Cache 3rd party downloads
+        if: steps.cache-openmsx.outputs.cache-hit != 'true'
+        uses: actions/cache@v5
+        with:
+          path: openMSX/derived/3rdparty/download
+          key: openmsx-3rdparty-${{ hashFiles('openMSX/build/3rdparty_libraries.py', 'openMSX/build/packages.py') }}
+          restore-keys: openmsx-3rdparty-
+
+      # Same packages as the fork's .github/actions/build.
+      - name: Install build tools
+        if: steps.cache-openmsx.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y tcl libgl-dev libglu1-mesa-dev libasound2-dev libxext-dev libxcursor-dev \
+            libxi-dev libxfixes-dev libxrandr-dev libxss-dev libxtst-dev
+          if [ "${{ matrix.target }}" = mingw-w64 ]; then
+            sudo apt-get install -y mingw-w64
+            sudo update-alternatives --set x86_64-w64-mingw32-gcc /usr/bin/x86_64-w64-mingw32-gcc-posix
+            sudo update-alternatives --set x86_64-w64-mingw32-g++ /usr/bin/x86_64-w64-mingw32-g++-posix
+          fi
+
+      - name: Build openMSX
+        id: build
+        if: steps.cache-openmsx.outputs.cache-hit != 'true'
+        run: scripts/build-openmsx-desktop.sh openMSX ${{ matrix.target }} out/openmsx 2>&1 | tee "$RUNNER_TEMP/logs/openmsx.log"
+
+      # Saved right away, so a later failing step doesn't cost the build.
+      - name: Save openMSX build
+        if: steps.cache-openmsx.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: out/openmsx
+          key: ${{ steps.cache-openmsx.outputs.cache-primary-key }}
+
+      # Boots C-BIOS for a few seconds on a virtual X screen (Mesa GL).
+      - name: Start openMSX once
+        if: matrix.target == 'linux'
+        continue-on-error: true
+        run: |
+          sudo apt-get install -y xvfb libgl1-mesa-dri
+          mkdir -p "$RUNNER_TEMP/home"
+          OPENMSX_HOME="$RUNNER_TEMP/home" OPENMSX_SYSTEM_DATA=out/openmsx/share SDL_AUDIODRIVER=dummy \
+            timeout 60 xvfb-run -a out/openmsx/openmsx -machine C-BIOS_MSX2+ -command 'after realtime 5 exit' 2>&1 | tail -20
+          echo "::notice title=openMSX ${{ matrix.target }}::starts and boots C-BIOS"
+
+      # The desktop app keeps openMSX's settings apart (OPENMSX_USER_DATA) and
+      # points its search list (__filepool in settings.xml, as desktop.rs
+      # writes it) at the user folder: openMSX must take that list.
+      - name: Check the settings split
+        if: matrix.target == 'linux'
+        continue-on-error: true
+        run: |
+          u="$RUNNER_TEMP/user"; d="$RUNNER_TEMP/userdata"; mkdir -p "$u/share/systemroms" "$u/share/software" "$d"
+          cat > "$d/settings.xml" <<XML
+          <?xml version="1.0" ?>
+          <!DOCTYPE settings SYSTEM 'settings.dtd'>
+          <settings>
+            <settings>
+              <setting id="__filepool">{-path {$u/share/systemroms} -types system_rom} {-path {$u/share/software} -types {rom disk tape}}</setting>
+            </settings>
+          </settings>
+          XML
+          out=$(OPENMSX_HOME="$u" OPENMSX_USER_DATA="$d" OPENMSX_SYSTEM_DATA=out/openmsx/share SDL_AUDIODRIVER=dummy \
+            timeout 60 xvfb-run -a out/openmsx/openmsx -machine C-BIOS_MSX2+ -command "set ::env(OPENMSX_USER_DATA) {$u/share}" -command 'puts stderr "POOL [set __filepool]"' \
+            -command 'savestate ci' -command 'after realtime 3 exit' 2>&1 | grep '^POOL' || true)
+          echo "$out"
+          case $out in *"$u/share/systemroms"*) echo "::notice title=settings split::openMSX reads the user folder's systemroms/software from OPENMSX_USER_DATA/settings.xml" ;;
+            *) echo "::error title=settings split::__filepool not taken: ${out:-no output}"; exit 1 ;; esac
+          # Same first -command as desktop.rs: savestates go to the user folder.
+          if [ -f "$u/savestates/ci.oms" ]; then echo "::notice title=settings split::savestate went to the user folder"
+          else echo "::error title=settings split::savestate not in the user folder: $(find "$RUNNER_TEMP" -name 'ci.oms' | head -3)"; exit 1; fi
+
+      - name: Report failure
+        if: failure()
+        run: |
+          f="$RUNNER_TEMP/logs/openmsx.log"
+          [ -f "$f" ] || exit 0
+          esc() { cut -c1-400 | sed 's/%/%25/g'; }
+          grep -E 'error:|Error [0-9]|\*\*\*|No such file|not found|CMake Error|FAILED|Could not' "$f" \
+            | grep -vE '^\S*(gcc|g\+\+|ar|x86_64-w64-mingw32-\S+) ' | head -8 | esc | while IFS= read -r l; do echo "::error title=openmsx ${{ matrix.target }}::$l"; done
+          grep -v '^\s*$' "$f" | tail -10 | esc | while IFS= read -r l; do echo "::warning title=tail openmsx ${{ matrix.target }}::$l"; done
+
+      - uses: actions/upload-artifact@v6
+        with:
+          # Build step for the app job, not for download: see the omnimsx-* artifacts.
+          name: step-openmsx-${{ matrix.target }}
+          path: out/openmsx
+          if-no-files-found: error
+          retention-days: 1
+
+  # Windows openMSX built with Visual C++ (the fork's build/msvc solution, as
+  # the official Windows-VC releases). The Windows app ships this one.
+  openmsx-vc:
+    name: openMSX (windows-vc)
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Resolve openMSX commit
+        id: openmsx
+        run: |
+          sha=$(git ls-remote "https://github.com/$OPENMSX_REPO" "$OPENMSX_REF" | head -1 | cut -f1)
+          [ -n "$sha" ] || sha="$OPENMSX_REF"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "openMSX $OPENMSX_REPO $OPENMSX_REF -> $sha"
+          mkdir -p "$RUNNER_TEMP/logs"
+
+      - name: Cache openMSX build
+        id: cache-openmsx
+        uses: actions/cache/restore@v5
+        with:
+          path: out/openmsx
+          key: openmsx-desktop-windows-vc-${{ steps.openmsx.outputs.sha }}-${{ hashFiles('.github/workflows/desktop.yml') }}
+
+      - name: Check out openMSX
+        if: steps.cache-openmsx.outputs.cache-hit != 'true'
+        uses: actions/checkout@v5
+        with:
+          repository: ${{ env.OPENMSX_REPO }}
+          ref: ${{ steps.openmsx.outputs.sha }}
+          path: openMSX
+
+      - name: Cache 3rd party downloads
+        if: steps.cache-openmsx.outputs.cache-hit != 'true'
+        uses: actions/cache@v5
+        with:
+          path: openMSX/derived/3rdparty/download
+          key: openmsx-3rdparty-vc-${{ hashFiles('openMSX/build/3rdparty_libraries.py', 'openMSX/build/packages.py') }}
+          restore-keys: openmsx-3rdparty-vc-
+
+      - name: Fetch 3rd party sources
+        if: steps.cache-openmsx.outputs.cache-hit != 'true'
+        working-directory: openMSX
+        run: |
+          # zlib.net answers CI runners with an HTML page; same tarball from GitHub.
+          v=$(python -c "import sys; sys.path.insert(0, 'build'); import packages; print(packages.ZLib.version)")
+          f=derived/3rdparty/download/zlib-$v.tar.gz
+          mkdir -p "$(dirname "$f")"
+          [ -s "$f" ] || curl -fsSL -o "$f" "https://github.com/madler/zlib/releases/download/v$v/zlib-$v.tar.gz"
+          python build/thirdparty_download.py windows 2>&1 | tee "$RUNNER_TEMP/logs/openmsx.log"
+
+      - name: Add MSBuild to PATH
+        if: steps.cache-openmsx.outputs.cache-hit != 'true'
+        uses: microsoft/setup-msbuild@v3
+
+      - name: Build openMSX (MSBuild)
+        id: build
+        if: steps.cache-openmsx.outputs.cache-hit != 'true'
+        working-directory: openMSX
+        shell: pwsh
+        run: |
+          $log = "$env:RUNNER_TEMP\logs\openmsx.log"
+          msbuild /m /p:Configuration=Release /p:Platform=x64 /v:minimal build\3rdparty\3rdparty.sln *>&1 | Tee-Object -FilePath $log -Append
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          msbuild /m /p:Configuration=Release /p:Platform=x64 /v:minimal build\msvc\openmsx.sln *>&1 | Tee-Object -FilePath $log -Append
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmd /c "build\package-windows\package.cmd x64 release NOCATAPULT ZIPONLY" *>&1 | Tee-Object -FilePath $log -Append
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Unpack openMSX package
+        if: steps.cache-openmsx.outputs.cache-hit != 'true'
+        working-directory: openMSX
+        run: |
+          z=$(ls derived/x64-VC-Release/package-windows/*-bin.zip | head -1)
+          echo "package $z"
+          rm -rf ../out/openmsx; mkdir -p ../out/openmsx
+          python -m zipfile -e "$z" ../out/openmsx
+          # Only the program and its data go on: the package also carries the
+          # old ZMBV video codec (codec/zmbv.dll + .inf installer), which
+          # browsers' malware checks flag, and docs the app doesn't use.
+          rm -rf ../out/openmsx/codec ../out/openmsx/doc
+          git rev-parse HEAD > ../out/openmsx/openmsx-commit.txt
+          ls -l ../out/openmsx
+
+      - name: Save openMSX build
+        if: steps.cache-openmsx.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: out/openmsx
+          key: ${{ steps.cache-openmsx.outputs.cache-primary-key }}
+
+      # Starts openMSX (C-BIOS) for a few seconds; the runner has a desktop
+      # session but no GPU (software GL), so this may not get far.
+      - name: Start openMSX once
+        continue-on-error: true
+        run: |
+          mkdir -p "$RUNNER_TEMP/home"
+          rc=0
+          OPENMSX_HOME="$RUNNER_TEMP/home" OPENMSX_SYSTEM_DATA="$PWD/out/openmsx/share" SDL_AUDIODRIVER=dummy \
+            timeout 60 out/openmsx/openmsx.exe -machine C-BIOS_MSX2+ -command 'after realtime 5 exit' || rc=$?
+          [ $rc = 0 ] && echo "::notice title=openMSX windows-vc::starts and boots C-BIOS" || echo "::warning title=openMSX windows-vc::start check ended with $rc"
+
+      - name: Report failure
+        if: failure()
+        run: |
+          f="$RUNNER_TEMP/logs/openmsx.log"
+          [ -f "$f" ] || exit 0
+          esc() { cut -c1-400 | sed 's/%/%25/g'; }
+          grep -E 'error [A-Z]+[0-9]+|: error|Error|FAILED|not found|corrupt' "$f" | head -8 | esc | while IFS= read -r l; do echo "::error title=openmsx windows-vc::$l"; done
+          grep -v '^\s*$' "$f" | tail -10 | esc | while IFS= read -r l; do echo "::warning title=tail openmsx windows-vc::$l"; done
+
+      - uses: actions/upload-artifact@v6
+        with:
+          # Build step for the app job, not for download: see the omnimsx-* artifacts.
+          name: step-openmsx-windows-vc
+          path: out/openmsx
+          if-no-files-found: error
+          retention-days: 1
+
+  app:
+    name: App (${{ matrix.name }})
+    needs: [openmsx, openmsx-vc]
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux
+            image: ubuntu-24.04
+            openmsx: linux
+            bundles: appimage,deb
+            arch: x86_64
+          - name: windows
+            image: windows-latest
+            openmsx: windows-vc
+            bundles: msi,nsis
+            arch: x64
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v6
+        with:
+          name: step-openmsx-${{ matrix.openmsx }}
+          path: openmsx-build
+
+      - name: Install WebKitGTK and bundling tools
+        if: matrix.name == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libxdo-dev xvfb
+
+      - id: node
+        uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - id: rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - id: rustcache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: desktop-${{ matrix.name }}
+
+      - id: npm
+        run: npm ci
+
+      - name: Stage openMSX for the bundle
+        run: |
+          mkdir -p "$RUNNER_TEMP/logs"
+          scripts/stage-openmsx-desktop.sh openmsx-build
+
+      - name: Unit tests
+        id: tests
+        if: matrix.name == 'linux'
+        run: cargo test --manifest-path src-tauri/Cargo.toml --lib 2>&1 | tee "$RUNNER_TEMP/logs/test.log"
+
+      - name: Build app
+        id: appbuild
+        env:
+          # Shown in 정보·도움말 / 진단 정보 (build.rs). On a PR, the branch head
+          # rather than GitHub's merge commit.
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: OMNIMSX_GIT_SHA=${HEAD_SHA::7} npx tauri build --bundles ${{ matrix.bundles }} 2>&1 | tee "$RUNNER_TEMP/logs/app.log"
+
+      # The app starts and stays up for 30 s on a headless screen (no game).
+      # Whether it reaches its setup there is only reported: on the runner it
+      # has not made Documents/OmniMSX yet, which a real desktop does.
+      - name: Start the app once
+        if: matrix.name == 'linux'
+        continue-on-error: true
+        run: |
+          # WebKitGTK's web process sandbox needs user namespaces, which the
+          # runner's AppArmor restricts (desktops ship a profile for it).
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          h="$RUNNER_TEMP/apphome"; mkdir -p "$h"
+          rc=0; HOME="$h" timeout 30 xvfb-run -a src-tauri/target/release/omnimsx > "$RUNNER_TEMP/app-run.log" 2>&1 || rc=$?
+          grep -v '^\s*$' "$RUNNER_TEMP/app-run.log" | tail -n 8 | cut -c1-300 | while IFS= read -r l; do echo "::warning title=app output::$l"; done
+          [ $rc = 124 ] || { echo "::error title=App start::exited early ($rc)"; exit 1; }
+          if [ -d "$h/Documents/OmniMSX" ]; then folder="made Documents/OmniMSX"; else folder="no Documents/OmniMSX yet"; fi
+          echo "::notice title=App start::ran 30 s; $folder"
+
+      - name: Report failure
+        if: failure()
+        env:
+          OUTCOMES: >-
+            node=${{ steps.node.outcome }} rust=${{ steps.rust.outcome }}
+            rust-cache=${{ steps.rustcache.outcome }} npm=${{ steps.npm.outcome }}
+            tests=${{ steps.tests.outcome }} app=${{ steps.appbuild.outcome }}
+        run: |
+          echo "::error title=step outcomes::$OUTCOMES"
+          f=$(ls -t "$RUNNER_TEMP"/logs/*.log 2>/dev/null | head -1)
+          [ -n "$f" ] || exit 0
+          esc() { cut -c1-400 | sed 's/%/%25/g'; }
+          grep -E 'error(\[|:)|Error|panicked|failed|not found' "$f" | head -8 | esc | while IFS= read -r l; do echo "::error title=$(basename "$f")::$l"; done
+          grep -v '^\s*$' "$f" | tail -10 | esc | while IFS= read -r l; do echo "::warning title=tail $(basename "$f")::$l"; done
+
+      - name: Collect bundles
+        id: names
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          sha=${HEAD_SHA::7}
+          ver=$(jq -r .version src-tauri/tauri.conf.json)
+          mkdir -p out
+          b=src-tauri/target/release/bundle
+          for f in $b/appimage/*.AppImage $b/deb/*.deb $b/msi/*.msi $b/nsis/*.exe; do
+            [ -f "$f" ] || continue
+            ext=${f##*.}
+            case $f in *setup.exe) ext=setup.exe ;; esac
+            cp "$f" "out/omnimsx-$ver-$sha-${{ matrix.name }}-${{ matrix.arch }}.$ext"
+          done
+          ls -l out
+          echo "::notice title=${{ matrix.name }} bundles::$(cd out && ls | tr '\n' ' ')"
+          echo "artifact=omnimsx-$ver-$sha-${{ matrix.name }}-${{ matrix.arch }}" >> "$GITHUB_OUTPUT"
+
+      # Both Windows installers install for the current user only (no
+      # administrator rights): .msi to %LOCALAPPDATA%\Programs\OmniMSX,
+      # setup.exe to %LOCALAPPDATA%\OmniMSX. Installed, checked, removed.
+      - name: Check per-user install
+        if: matrix.name == 'windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $msi = (Get-ChildItem out\*.msi)[0].FullName
+          $p = Start-Process msiexec -ArgumentList "/i `"$msi`" /qn /l*v `"$env:RUNNER_TEMP\msi.log`"" -Wait -PassThru
+          if ($p.ExitCode) { Get-Content "$env:RUNNER_TEMP\msi.log" -Tail 30; throw "msiexec /i exit $($p.ExitCode)" }
+          $dir = "$env:LOCALAPPDATA\Programs\OmniMSX"
+          foreach ($f in 'omnimsx.exe', 'omnimsx-openmsx.exe', 'openmsx-share\machines') {
+            if (-not (Test-Path "$dir\$f")) { Get-ChildItem -Recurse "$env:LOCALAPPDATA\Programs" -Depth 2 | Select-Object -First 20 FullName; throw "MSI: $dir\$f missing" }
+          }
+          if (Test-Path "$env:ProgramFiles\OmniMSX") { throw "MSI also wrote Program Files" }
+          $lnk = Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Recurse -Filter 'OmniMSX*.lnk' | Select-Object -First 1
+          $p = Start-Process msiexec -ArgumentList "/x `"$msi`" /qn" -Wait -PassThru
+          if ($p.ExitCode -or (Test-Path "$dir\omnimsx.exe")) { throw "MSI uninstall failed ($($p.ExitCode))" }
+          echo "::notice title=MSI per-user::installed to $dir, Start menu shortcut: $(if ($lnk) { 'per-user' } else { 'none found' }); removed again"
+          $exe = (Get-ChildItem out\*.setup.exe)[0].FullName
+          Start-Process $exe -ArgumentList '/S' -Wait
+          $dir = "$env:LOCALAPPDATA\OmniMSX"
+          if (-not (Test-Path "$dir\omnimsx.exe")) { throw "setup.exe: $dir\omnimsx.exe missing" }
+          Start-Process "$dir\uninstall.exe" -ArgumentList '/S' -Wait
+          echo "::notice title=setup.exe per-user::installed to $dir and removed again"
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ${{ steps.names.outputs.artifact }}
+          path: out/*
+          if-no-files-found: error
+          retention-days: 30

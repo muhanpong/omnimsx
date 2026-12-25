@@ -8,3 +8,6 @@ android-sdlonly/
 # Built from the openMSX fork (see docs/BUILD-android.md), not committed:
 src-tauri/gen/android/openmsx-libs/**/*.so
 src-tauri/gen/android/app/src/main/assets/share.zip
+# openMSX desktop build staged for `tauri build` (docs/BUILD-desktop.md):
+src-tauri/binaries/
+src-tauri/openmsx-desktop/

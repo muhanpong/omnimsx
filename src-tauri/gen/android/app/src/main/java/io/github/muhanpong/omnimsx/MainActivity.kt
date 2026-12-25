@@ -1,4 +1,4 @@
-package org.openmsx.mobile
+package io.github.muhanpong.omnimsx
 
 import android.content.Intent
 import android.os.Bundle
