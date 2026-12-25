@@ -148,6 +148,52 @@ static func edge_cursor(edge: int) -> Input.CursorShape:
 
 # --- keys and mouse ------------------------------------------------------------
 
+# What the page shows; the keys themselves are in GameView.desktop_key and
+# _input below. MSX names as openMSX's Keyboard.cc maps them.
+const KEYS := [
+	["게임", [
+		["Pause", "일시정지, 다시 누르면 계속 (Shift+F9도)"],
+		["F9", "빨리감기 4배, 다시 누르면 보통"],
+		["PageUp", "1초 되감기 (누르고 있으면 계속)"],
+		["PageDown", "되감은 뒤 1초 앞으로"],
+		["F6", "상태 저장 (Alt+F8도)"],
+		["Shift+F6", "불러오기 (Alt+F7도)"]]],
+	["소리와 화면", [
+		["F12", "음소거"],
+		["PrtSc", "스크린샷 (Shift+F12도)"],
+		["F11", "전체 화면 (Alt+Enter도)"],
+		["Alt+끌기", "게임 창 옮기기"]]],
+	["메뉴", [
+		["F10", "메뉴 열기, 닫기"],
+		["Esc", "메뉴에서 뒤로"]]],
+	["MSX 키", [
+		["F1~F5", "F1~F5 (F6~F10은 Shift와 함께)"],
+		["F7", "SELECT"],
+		["F8", "STOP (Ctrl+F8은 BASIC 중단)"],
+		["Alt", "GRAPH"],
+		["Home", "HOME, Shift와 함께 CLS"],
+		["Insert, Delete", "INS, DEL"]]]]
+
+static func keys_page() -> Dictionary:
+	return {"title": "단축키", "build": func(body: VBoxContainer):
+		for part in KEYS:
+			body.add_child(UI.section(part[0]))
+			var grid := GridContainer.new()
+			grid.columns = 2
+			grid.add_theme_constant_override("h_separation", 16)
+			grid.add_theme_constant_override("v_separation", 6)
+			for k in part[1]:
+				var name := UI.label(k[0], 15)
+				name.custom_minimum_size.x = 120
+				grid.add_child(name)
+				var what := UI.label(k[1], 15, UI.FG2)
+				what.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				what.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				grid.add_child(what)
+			body.add_child(grid)
+		body.add_child(UI.caption("PrtSc나 Alt 조합은 데스크톱 환경이 먼저 가져갈 수 있습니다. 그때는 Shift+F12, F6, Shift+F6을 쓰세요. 단축키를 MSX 버튼으로 배정하면 (메뉴 › 조작 › 버튼 배정) 그 키는 게임이 받습니다.")),
+		"related": []}
+
 func _input(event: InputEvent) -> void:
 	if event is InputEventKey:
 		var enter: bool = event.keycode in [KEY_ENTER, KEY_KP_ENTER] and event.alt_pressed

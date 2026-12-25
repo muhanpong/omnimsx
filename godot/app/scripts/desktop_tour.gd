@@ -15,11 +15,12 @@ func check(what: String, ok: bool, detail: Variant = "") -> void:
 func pause(seconds: float) -> void:
 	await root.get_tree().create_timer(seconds).timeout
 
-func key(code: int, alt := false) -> void:
+func key(code: int, alt := false, shift := false) -> void:
 	for down in [true, false]:
 		var e := InputEventKey.new()
 		e.keycode = code
 		e.alt_pressed = alt
+		e.shift_pressed = shift
 		e.pressed = down
 		Input.parse_input_event(e)
 		await root.get_tree().process_frame
@@ -180,11 +181,40 @@ func game_test() -> void:
 	check("F9 is fast", rate > 2.0, "%.1f times" % rate)
 	await key(KEY_F9)
 	check("F9 again is not", not gv.fast)
+	# standing still, without the menu
+	await key(KEY_PAUSE)
+	var stood := seconds_now()
+	await pause(0.5)
+	await key(KEY_SPACE)
+	check("Pause stands still", gv.frozen and not gv.paused and seconds_now() == stood and gv.toast.visible and gv.controls.held.is_empty())
+	await shot("d3b-pause")
+	await key(KEY_F12)
+	check("F12 mutes", gv.is_muted() and gv.frozen)
+	await key(KEY_F12)
+	check("and back", not gv.is_muted())
+	await key(KEY_PAUSE)
+	await pause(0.5)
+	check("Pause again goes on", not gv.frozen and seconds_now() > stood)
+	await key(KEY_F9, false, true)
+	check("Shift+F9 pauses too", gv.frozen and not gv.fast)
+	await key(KEY_F10)
+	check("the menu ends the pause", gv.paused and not gv.frozen)
+	await key(KEY_F10)
+	# the quick state by keys, F6 and openMSX's own
+	await key(KEY_F6)
+	var kept_at := seconds_now()
+	await pause(1.0)
+	await key(KEY_F7, true)
+	check("saved and loaded by keys", Omni.game_running and seconds_now() < kept_at + 0.6 and gv.has_state("Linked_undo"), "%.2f %.2f" % [kept_at, seconds_now()])
+	gv.set_paused(true)
+	gv.pages.push(Desktop.keys_page())
+	await shot("d3c-keys")
+	gv.set_paused(false)
 	# a picture of the game
 	for f in DirAccess.get_files_at(Omni.user_dir + "/screenshots"):
 		DirAccess.remove_absolute(Omni.user_dir + "/screenshots/" + f)
-	await key(KEY_F12)
-	check("F12 takes a picture", FileAccess.file_exists(Omni.user_dir + "/screenshots/Linked_0001.png"))
+	await key(KEY_PRINT)
+	check("PrtSc takes a picture", FileAccess.file_exists(Omni.user_dir + "/screenshots/Linked_0001.png"))
 	# saving by itself
 	gv.since_autosave = GameView.AUTOSAVE
 	await pause(1.0)

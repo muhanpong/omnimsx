@@ -547,6 +547,7 @@ func build_about(body: VBoxContainer) -> void:
 		body.add_child(UI.row("사용자 폴더", Omni.user_dir, "", func(): OS.shell_open(Omni.user_dir)))
 	if Desktop.on():
 		body.add_child(UI.row("기존 openMSX 폴더", openmsx_now(), "", func(): pages.push(openmsx_page())))
+		body.add_child(UI.row("단축키", "일시정지, 음소거, 빨리감기, 되감기, 저장, MSX 특수키", "", func(): pages.push(Desktop.keys_page())))
 	body.add_child(UI.row("앱 데이터", Omni.data_dir, "", func(): OS.shell_open(Omni.data_dir)))
 	body.add_child(UI.caption("openMSX (GPL-2.0) libretro 코어를 씁니다. Godot Engine (MIT)."))
 

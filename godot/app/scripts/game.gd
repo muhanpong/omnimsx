@@ -38,6 +38,8 @@ var pad_in_use := false   # a real gamepad plays; the touch pad steps aside
 var diag_shown := false
 var speed := 1.0          # openMSX's "speed" (고급 설정)
 var fast := false         # 빨리감기 (F9), on a computer
+var frozen := false       # 일시정지 (Pause), on a computer: no menu over the picture
+static var muted := false # 음소거 (F12), until the app closes
 var desktop: Desktop      # null on a phone
 var since_autosave := 0.0
 const FAST := 4.0
@@ -205,6 +207,8 @@ func start_core() -> void:
 	Omni.game_running = true
 	apply_sound_thread()
 	Advanced.apply(core)
+	if muted:
+		core.command("set mute on")
 	speed = Advanced.speed()
 	if Omni.game_record(game.key).get("romtype", "") != "":
 		set_mapper(Omni.game_record(game.key).romtype, true)
@@ -311,7 +315,7 @@ func cmd(tcl: String) -> Dictionary:
 # The core plays on its own thread, in step with the screen: advance() tells
 # it how much time went by. Here only its newest picture is fetched.
 func _process(delta: float) -> void:
-	if not running or paused:
+	if not running or paused or frozen:
 		return
 	if jog != null and jog.busy():
 		core.halt()
@@ -484,7 +488,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 	if desktop != null and not paused and event is InputEventKey and event.echo and event.keycode in [KEY_PAGEUP, KEY_PAGEDOWN]:
-		if desktop_key(event.keycode):   # held: on and on
+		if desktop_key(event):   # held: on and on
 			get_viewport().set_input_as_handled()
 			return
 	if event is InputEventKey and not event.echo:
@@ -492,7 +496,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			set_paused(not paused)
 			get_viewport().set_input_as_handled()
 			return
-		if desktop != null and not paused and event.pressed and desktop_key(event.keycode):
+		if desktop != null and not paused and event.pressed and (desktop_key(event) or frozen):
 			get_viewport().set_input_as_handled()
 			return
 		if not paused:
@@ -503,19 +507,85 @@ func _unhandled_input(event: InputEvent) -> void:
 
 # --- on a computer --------------------------------------------------------------
 
-# openMSX's own keys for these, unless the player gave the key to the MSX
-func desktop_key(code: int) -> bool:
+# openMSX's own keys for these (listed in Desktop.KEYS), all of them keys the
+# MSX has no use for, unless the player gave the key to the MSX. F6 is the
+# app's own: some desktops keep Alt+F7 and Alt+F8 for their windows. So are
+# Shift+F9 and Shift+F12, for keyboards without Pause and PrtSc.
+func desktop_key(event: InputEventKey) -> bool:
+	var code := event.keycode
+	if event.alt_pressed and code in [KEY_F7, KEY_F8]:
+		release_input()   # Alt was GRAPH until now
+		if code == KEY_F8: save_now()
+		else: load_now()
+		return true
 	if controls.map.has("k:%d" % code):
 		return false
 	match code:
-		KEY_F9: set_fast(not fast)
-		KEY_F12: screenshot()
+		KEY_PAUSE: set_frozen(not frozen)
+		KEY_F6:
+			if event.shift_pressed: load_now()
+			else: save_now()
+		KEY_F9:
+			if event.shift_pressed: set_frozen(not frozen)
+			else: set_fast(not fast)
+		KEY_F12:
+			if event.shift_pressed: screenshot()
+			else: set_muted(not is_muted())
+		KEY_PRINT: screenshot()
 		KEY_PAGEUP: jump(-1.0)
 		KEY_PAGEDOWN: jump(1.0)
 		_: return false
 	return true
 
+const FROZEN := "일시정지 · 같은 키로 계속"
+
+func set_frozen(on: bool) -> void:
+	if on == frozen:
+		return
+	frozen = on
+	if on:
+		if jog != null:
+			jog.take_over()
+		core.halt()
+		release_input()
+		show_toast(FROZEN, 3600.0)
+	else:
+		show_toast("계속합니다", 1.0)
+
+# openMSX's own setting, so that 고급 설정 shows the same
+func is_muted() -> bool:
+	return str(cmd("set mute").result) in ["on", "true", "1", "yes"]
+
+func set_muted(on: bool) -> void:
+	muted = on
+	cmd("set mute " + ("on" if on else "off"))
+	if not paused:
+		show_toast("음소거 · F12로 소리 켜기" if on else "소리 켬", 2.0)
+
+# the quick state without the menu
+func save_now() -> void:
+	if jog != null:
+		jog.take_over()
+	var r := save_quick()
+	show_toast("저장했습니다 · Shift+F6으로 불러오기" if r.ok else "저장 실패: " + str(r.result), 2.0)
+
+func load_now() -> void:
+	if not has_state(quick_name()):
+		show_toast("저장된 상태가 없습니다 · F6으로 저장", 2.0)
+		return
+	set_frozen(false)
+	release_input()
+	if jog != null:
+		jog.take_over()
+	cmd("savestate %s_undo" % game.key)
+	var r := cmd("loadstate " + quick_name())
+	if r.ok:
+		reset_pending = false
+	show_toast("불러오지 못했습니다: " + str(r.result) if not r.ok
+		else HDD_LOCKED if media.hdd_locked() != "" else "불러왔습니다 · 되돌리려면 메뉴 › 저장 목록", 3.0)
+
 func set_fast(on: bool) -> void:
+	set_frozen(false)
 	fast = on
 	show_toast("빨리감기 %d배 · F9로 끄기" % int(FAST) if on else "보통 빠르기", 2.0)
 
@@ -523,6 +593,7 @@ func jump(seconds: float) -> void:
 	if jog == null or not JogShuttle.enabled():
 		show_toast("되감기가 꺼져 있습니다 (메뉴 › 조작)")
 		return
+	set_frozen(false)
 	release_input()
 	jog.jump(signi(int(seconds)), absf(seconds))
 
@@ -561,7 +632,7 @@ const MOUSE_PER_DOT := 0.5
 # The MSX mouse: a click on the picture takes the pointer, the menu or
 # leaving the window gives it back
 func mouse_input(event: InputEvent) -> bool:
-	if desktop == null or controls == null or controls.type != Controls.MOUSE:
+	if desktop == null or frozen or controls == null or controls.type != Controls.MOUSE:
 		return false
 	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
@@ -728,7 +799,7 @@ func root_page() -> Dictionary:
 				["화면", func(): pages.push(screen_page()), screen_mode_name()],
 				["기계", func(): pages.push(machine_page()), ("확장 %d개" % exts.size()) if not exts.is_empty() else ""],
 				["조작", func(): pages.push(controls_page()), PAD_STYLES.get(Omni.settings.get("pad", "dpad"), "")],
-				["고급", func(): pages.push(advanced_page())]]}
+				["고급", func(): pages.push(advanced_page())]] + ([["단축키", func(): pages.push(Desktop.keys_page())]] if desktop != null else [])}
 
 # --- openMSX's own settings (advanced.gd) ------------------------------------
 
@@ -802,7 +873,7 @@ func controls_page() -> Dictionary:
 				UI.chip("접어 두기", panel_now == "", func(): set_portrait_panel("")),
 				UI.chip("빠른 메뉴 펼침", panel_now == "menu", func(): set_portrait_panel("menu")),
 				UI.chip("키보드 펼침", panel_now == "keys", func(): set_portrait_panel("keys"))])),
-		"related": [["화면", func(): pages.push(screen_page())], ["소리", func(): pages.push(audio_page())]]}
+		"related": [["화면", func(): pages.push(screen_page())], ["소리", func(): pages.push(audio_page())]] + ([["단축키", func(): pages.push(Desktop.keys_page())]] if desktop != null else [])}
 
 func build_touch_pad(body: VBoxContainer) -> void:
 	body.add_child(UI.section("왼쪽 패드"))
@@ -884,7 +955,7 @@ func build_root(body: VBoxContainer) -> void:
 	row.add_child(UI.tile("exit", "나가기", false, exit_game))
 	body.add_child(row)
 	if desktop != null:
-		body.add_child(UI.caption("키: F9 빨리감기 · PageUp, PageDown 1초씩 되감기, 앞으로 · F10 메뉴 · F11 전체 화면 · F12 스크린샷 · F7 SELECT · F8 STOP"))
+		body.add_child(UI.caption("Pause 일시정지 · F9 빨리감기 · PageUp 되감기 · F12 음소거 · 나머지는 아래 단축키에서"))
 
 # every key and button up, however it was pressed
 func release_input() -> void:
@@ -953,6 +1024,9 @@ func set_paused(p: bool) -> void:
 		# what the menu does happens at the moment on the screen
 		jog.take_over()
 	paused = p
+	if p and frozen:
+		frozen = false
+		toast.visible = false
 	if p and core != null:
 		core.halt()
 	menu_layer.visible = p
@@ -1070,6 +1144,8 @@ func show_toast(text: String, seconds := 3.0) -> void:
 	await get_tree().create_timer(seconds).timeout
 	if is_instance_valid(toast) and mine == toast_serial:   # a newer toast keeps its time
 		toast.visible = false
+		if frozen:
+			show_toast(FROZEN, 3600.0)
 
 # --- media -----------------------------------------------------------------
 

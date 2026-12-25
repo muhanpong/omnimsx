@@ -90,7 +90,7 @@ Tauri 앱과 같은 나눔입니다.
 0.4.34부터 데스크톱도 이 앱입니다 (예전 Tauri 앱은 openMSX를 다른 창으로 띄웠습니다). 데스크톱에만 있는 것은 `Desktop.on()`일 때만 켜집니다.
 
 - 창 (`scripts/desktop.gd`): 크기와 자리를 기억하고, 게임 중에는 제목줄을 숨깁니다 (Alt+끌기로 옮기고, 가장자리로 크기를 바꿈). 메뉴 › 화면에서 1.5~4배와 전체 화면을 고릅니다. 가만히 두면 포인터와 메뉴 버튼이 사라집니다. `settings.json`의 `window`, `titlebar`, `ui_size`.
-- 키: F9 빨리감기(4배), F10 메뉴, F11·Alt+Enter 전체 화면, F12 스크린샷, PageUp·PageDown 1초씩 되감기·앞으로, Esc는 메뉴 안에서 뒤로.
+- 키 (목록은 `Desktop.KEYS`, 앱에서는 정보와 게임 메뉴의 "단축키"): openMSX의 기본 키를 따릅니다. Pause 일시정지, F9 빨리감기(4배), PageUp·PageDown 1초씩 되감기·앞으로, F12 음소거, PrtSc 스크린샷, F11·Alt+Enter 전체 화면, Alt+F8·Alt+F7 저장·불러오기. 앱이 더한 것은 F6·Shift+F6 저장·불러오기, Shift+F9 일시정지, Shift+F12 스크린샷, F10 메뉴(openMSX는 콘솔), Esc 메뉴 안에서 뒤로. 모두 MSX가 쓰지 않는 키입니다.
 - 저장: 2분마다 자동 저장, 메뉴의 "저장 목록"(`scripts/saved_states.gd`)에 여러 개 (`<게임>_1`, `_2`, …). 불러오기 직전 상태는 `_undo`.
 - MSX 마우스: 메뉴 › 조작에서 포트 1에 꽂습니다. 게임 화면을 누르면 포인터가 MSX로 들어가고 F10으로 나옵니다. 코어에 한 단계를 주면 MSX에서는 두 점을 움직입니다 (`MOUSE_PER_DOT`).
 - 기존 openMSX 폴더 (`scripts/openmsx_home.gd`, 정보 › 기존 openMSX 폴더): 시스템 ROM과 게임을 있는 자리에서 읽거나 복사합니다. 그 폴더에는 쓰지 않습니다.
