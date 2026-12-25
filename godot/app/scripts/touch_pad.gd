@@ -41,7 +41,8 @@ const GLIDE := 45.0  # per second: the knob arrives in about 0.06 s
 const STICKY := deg_to_rad(4.0)  # how far past the border a held direction stays
 const LET_GO := 0.72  # a direction ends this much nearer the centre than it starts
 const DEAD_ZONE := 0.15  # of pad_radius (Omni.settings.stick_dead)
-const ROUND_DEAD_ZONE := 0.18  # the round pad's hub
+const PILLAR := 0.30  # the round pad's centre pillar: no direction on it, of pad_radius (Arthur 12-25)
+const PILLAR_LET_GO := 0.92  # a thumb sliding back onto it lets go near its edge
 const REACH := 0.55  # how far the knob moves, of pad_radius
 const FLOAT_REACH := 0.42  # beyond this the floating stick's base comes along
 
@@ -227,7 +228,7 @@ func set_pad(p: Vector2) -> void:
 		set_pad_dirs(sticky_directions(d, dead_zone()))
 		return
 	if style() == "round":
-		set_pad_dirs(sticky_directions(d, ROUND_DEAD_ZONE))
+		set_pad_dirs(sticky_directions(d, PILLAR, PILLAR_LET_GO))
 		return
 	if d.length() < pad_radius * 0.25:
 		set_pad_dirs([])
@@ -236,8 +237,8 @@ func set_pad(p: Vector2) -> void:
 
 # The direction of a stick or the round pad, with some give at the borders: a thumb resting on
 # one must not make the direction flicker between its two sides.
-func sticky_directions(d: Vector2, dead: float) -> Array:
-	if d.length() < pad_radius * dead * (1.0 if pad_dir.is_empty() else LET_GO):
+func sticky_directions(d: Vector2, dead: float, let_go := LET_GO) -> Array:
+	if d.length() < pad_radius * dead * (1.0 if pad_dir.is_empty() else let_go):
 		return []
 	if not pad_dir.is_empty() and absf(direction_of(pad_dir).angle_to(d)) < PI / 8.0 + STICKY:
 		return pad_dir
@@ -395,11 +396,12 @@ func rounded(c: Color, r: float) -> StyleBoxFlat:
 	sb.anti_aliasing = true
 	return sb
 
-# a round key of eight equal parts; the one pressed sinks and lights up
+# a round key of eight equal parts around a fixed pillar; the part pressed
+# lights up, the pillar gives no direction
 func draw_round(depth: float) -> void:
 	var c := pad_center
 	var r := pad_radius * 0.98
-	var hub := pad_radius * ROUND_DEAD_ZONE
+	var hub := pad_radius * PILLAR
 	var sent := direction_of([UP, DOWN, LEFT, RIGHT].filter(is_down))
 	draw_circle(c + Vector2(0, depth * 1.6), r * 1.01, Color(0, 0, 0, 0.30))
 	draw_circle(c + Vector2(0, depth), r, Color(UI.KEY_LIP, 0.72))
@@ -422,7 +424,14 @@ func draw_round(depth: float) -> void:
 		var base := c + dir * pad_radius * (0.82 - 0.20 * big)
 		var sw := dir.orthogonal() * pad_radius * 0.12 * big
 		draw_colored_polygon(PackedVector2Array([tip, base + sw, base - sw]), UI.ON_ACCENT if down else Color(1, 1, 1, 0.38 if i % 2 == 0 else 0.28))
-	draw_circle(c, hub, Color(UI.KEY_LIP, 0.9))
+	# the pillar stands in a gap in the key, higher than it, with a hollow top
+	var top := c - Vector2(0, depth * 0.7)
+	draw_circle(c, hub, Color(0, 0, 0, 0.55))
+	draw_circle(c, hub * 0.88, Color(UI.KEY_LIP, 1.0))
+	draw_circle(top, hub * 0.86, Color(UI.KEY_TOP, 1.0))
+	draw_circle(top, hub * 0.56, Color(0, 0, 0, 0.22))
+	draw_arc(top, hub * 0.86 - 1.0, PI * 1.15, PI * 1.85, 32, Color(1, 1, 1, 0.26), 2.0, true)
+	draw_arc(top, hub * 0.56, PI * 0.15, PI * 0.85, 24, Color(1, 1, 1, 0.12), 1.5, true)
 	draw_arc(c, r - 1.5, PI * 1.15, PI * 1.85, 48, Color(1, 1, 1, 0.22), 2.0, true)
 
 func draw_stick(depth: float) -> void:
