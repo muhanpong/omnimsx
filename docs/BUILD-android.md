@@ -1,4 +1,7 @@
-# Building the Android prototype
+# Building the earlier Tauri app for Android
+
+> This is the Tauri app, which gets bug fixes only since 2026-12-15. The
+> current OmniMSX app is the Godot one: see [godot/README.md](../godot/README.md).
 
 The app has two parts:
 

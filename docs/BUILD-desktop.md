@@ -1,4 +1,8 @@
-# Building OmniMSX for Windows and Linux
+# Building the earlier Tauri app for Windows and Linux
+
+> This is the Tauri app, which gets bug fixes only since 2026-12-15. The
+> current OmniMSX app, on the desktop too, is the Godot one: see
+> [godot/README.md](../godot/README.md).
 
 CI does this on every push and pull request (`.github/workflows/desktop.yml`).
 Artifacts per run:
@@ -25,8 +29,8 @@ before) is not replaced by them; remove it first.
 
 ## How it fits together
 
-- openMSX is built from the fork (`muhanpong/openMSX-maxiwamoto`, branch
-  `topic/mobile-gles` like Android) with `make staticbindist`: SDL3, FreeType,
+- openMSX is built from the fork (`muhanpong/openMSX-maxiwamoto`; the branch
+  is `OPENMSX_REF` in the workflow) with `make staticbindist`: SDL3, FreeType,
   Tcl and the rest are linked into one program. Windows' `openmsx.exe` is
   built with Visual C++ (`build/3rdparty/3rdparty.sln` + `build/msvc/openmsx.sln`
   with MSBuild, packaged by `package.cmd ... ZIPONLY`), like the official
@@ -151,14 +155,15 @@ over the game window (`src-tauri/src/game_menu.rs`):
   save states are copied (with their `.png`). Nothing is written into that
   folder; its settings.xml is not read.
 
-## Still Android-only (to port)
+## Android-only in the Tauri app
+
+These will not be ported here; new work goes into the Godot app.
 
 - **Auto save when the game window is closed directly** (its close button
   is gone, but Alt+F4 still closes it): the menu's 라이브러리 and the
   2-minute auto save cover the rest.
 - **Pickers**: BIOS import and 파일 열기 dialogs, file association. Files
   come in by drag and drop (above) or by hand.
-- **Input**: virtual pad and hold gestures are touch-only; desktop wants
-  keyboard shortcuts, right-click and gamepad mapping.
+- **Input**: virtual pad and hold gestures are touch-only.
 - Diagnostics, auto-save thumbnails, slow-device record.
 - The Linux build needs glibc 2.39+ (built on Ubuntu 24.04).
