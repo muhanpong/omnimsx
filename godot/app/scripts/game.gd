@@ -243,13 +243,12 @@ func start_core() -> void:
 	elif not missing.is_empty():
 		show_toast("확장 %d개를 켜지 못했습니다: %s" % [missing.size(), ", ".join(missing.map(func(id): return Omni.extension_name(id)))])
 	# the VDP output last chosen for this game, if the chips are there
-	var source: String = rec.get("videosource", "")
-	if source != "" and source in video_sources():
-		cmd("set videosource " + source)
+	show_source(rec.get("videosource", ""))
+	var resumed := false
 	if game.get("resume", false):
-		var r: Dictionary = core.command("loadstate " + Omni.autosave_name(game.key))
-		show_toast(("이어서 합니다" if media.hdd_locked() == "" else HDD_LOCKED) if r.ok else "이어 하기 파일을 읽지 못했습니다")
-	if jog != null:
+		resumed = cmd("loadstate " + Omni.autosave_name(game.key)).ok
+		show_toast(("이어서 합니다" if media.hdd_locked() == "" else HDD_LOCKED) if resumed else "이어 하기 파일을 읽지 못했습니다")
+	if jog != null and not resumed:   # cmd() starts it after a loaded state
 		jog.start()
 
 func core_path() -> String:
@@ -274,8 +273,12 @@ func cmd(tcl: String) -> Dictionary:
 	if not running:
 		return {"ok": false, "result": ""}
 	var r: Dictionary = core.command(tcl)
-	if r.ok and tcl.begins_with("loadstate "):
-		Advanced.apply(core)   # another machine: its chips start at openMSX's values
+	if r.ok and tcl.begins_with("savestate "):
+		keep_source(tcl.trim_prefix("savestate "))
+	elif r.ok and tcl.begins_with("loadstate "):
+		# another machine: all its own settings start at openMSX's values
+		Advanced.apply(core)
+		restore_source(tcl.trim_prefix("loadstate "))
 		if jog != null:
 			jog.start()   # a loaded state has no history
 	return r
@@ -939,6 +942,27 @@ func set_source(source: String) -> void:
 		rec["videosource"] = source
 		Omni.save_game_record(game.key, rec)
 		show_toast("화면: " + source_label(source))
+
+func show_source(source: String) -> void:
+	if source != "" and source in video_sources():
+		cmd("set videosource " + source)
+
+# openMSX leaves the output out of a saved state. The game's record keeps
+# which one each state was saved with ("state_sources", by state name).
+func keep_source(state: String) -> void:
+	var source := current_source()
+	var rec := Omni.game_record(game.key)
+	var kept: Dictionary = rec.get("state_sources", {})
+	if source == "" or kept.get(state, "") == source or (video_sources().size() < 2 and not kept.has(state)):
+		return
+	kept[state] = source
+	rec["state_sources"] = kept
+	Omni.save_game_record(game.key, rec)
+
+# a state from before 0.4.26 has none kept: the one last chosen for the game
+func restore_source(state: String) -> void:
+	var rec := Omni.game_record(game.key)
+	show_source(rec.get("state_sources", {}).get(state, rec.get("videosource", "")))
 
 func build_screen(body: VBoxContainer) -> void:
 	var sources := video_sources()
