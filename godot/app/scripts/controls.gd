@@ -23,9 +23,11 @@ signal changed
 const JOYSTICK := "msx"
 const MEGA3 := "mega3"
 const MEGA6 := "mega6"
-const TYPES := {JOYSTICK: "MSX 조이스틱", MEGA3: "메가드라이브 3버튼", MEGA6: "메가드라이브 6버튼"}
-# RETRO_DEVICE_JOYPAD, and the core's subclass 1 of it for the JoyMega
-const PORT_DEVICE := {JOYSTICK: 1, MEGA3: 0x201, MEGA6: 0x201}
+const MOUSE := "mouse"   # on a computer only (Desktop): the mouse is the MSX's
+const TYPES := {JOYSTICK: "MSX 조이스틱", MEGA3: "메가드라이브 3버튼", MEGA6: "메가드라이브 6버튼", MOUSE: "MSX 마우스"}
+# RETRO_DEVICE_JOYPAD, the core's subclass 1 of it for the JoyMega,
+# RETRO_DEVICE_MOUSE
+const PORT_DEVICE := {JOYSTICK: 1, MEGA3: 0x201, MEGA6: 0x201, MOUSE: 2}
 
 const DIRS := [TouchPad.UP, TouchPad.DOWN, TouchPad.LEFT, TouchPad.RIGHT]
 const CURSOR := {TouchPad.UP: KEY_UP, TouchPad.DOWN: KEY_DOWN, TouchPad.LEFT: KEY_LEFT, TouchPad.RIGHT: KEY_RIGHT}
@@ -65,7 +67,7 @@ func _init(c: MsxCore, game_key: String) -> void:
 	core = c
 	key = game_key
 	var rec := Omni.game_record(key)
-	if TYPES.has(rec.get("joyport", "")):
+	if rec.get("joyport", "") in types():
 		type = rec.joyport
 	var t: Variant = rec.get("turbo")
 	if t is Dictionary:
@@ -81,7 +83,10 @@ func start() -> void:
 	core.set_port_device(0, PORT_DEVICE[type])
 
 func mega() -> bool:
-	return type != JOYSTICK
+	return type in [MEGA3, MEGA6]
+
+static func types() -> Array:
+	return TYPES.keys().filter(func(t): return t != MOUSE or Desktop.on())
 
 # --- pressing ----------------------------------------------------------------
 

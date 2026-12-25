@@ -1,0 +1,88 @@
+class_name SavedStates
+extends RefCounted
+# 저장 목록: as many saved states of a game as the player likes, next to the
+# quick one. Files in savestates/: <game>_quick, <game>_1, <game>_2 ...,
+# <game>_auto (leaving the game) and <game>_undo (before the last load); the
+# earlier app used the same names, so its states are listed too.
+
+const NAMES := {"quick": "빠른 저장", "auto": "자동 저장", "undo": "마지막으로 불러오기 직전"}
+
+static func path(state: String) -> String:
+	return Omni.user_dir + "/savestates/" + state + ".oms"
+
+# [{state, name, time}], newest first
+static func of(key: String) -> Array:
+	var out := []
+	for f in DirAccess.get_files_at(Omni.user_dir + "/savestates"):
+		if not f.ends_with(".oms") or not f.begins_with(key + "_"):
+			continue
+		var tail := f.trim_prefix(key + "_").trim_suffix(".oms")
+		if NAMES.has(tail) or tail.is_valid_int():
+			out.append({"state": f.trim_suffix(".oms"), "name": NAMES.get(tail, "저장 " + tail), "time": FileAccess.get_modified_time(path(f.trim_suffix(".oms")))})
+	out.sort_custom(func(a, b): return a.time > b.time if a.time != b.time else a.state < b.state)
+	return out
+
+static func free_state(key: String) -> String:
+	var n := 1
+	while FileAccess.file_exists(path("%s_%d" % [key, n])):
+		n += 1
+	return "%s_%d" % [key, n]
+
+static func when(t: int) -> String:
+	var d := Time.get_datetime_dict_from_unix_time(t + int(Time.get_time_zone_from_system().bias) * 60)
+	return "%d월 %d일 %02d:%02d" % [d.month, d.day, d.hour, d.minute]
+
+static func page(gv: GameView) -> Dictionary:
+	return {"title": "저장 목록", "build": func(body: VBoxContainer):
+		body.add_child(UI.primary("새로 저장", func():
+			var state := free_state(gv.game.key)
+			var r := gv.cmd("savestate " + state)
+			if r.ok:
+				gv.cmd("savestate_status " + state + " -wait")   # to be listed below
+			gv.pages.refresh()
+			gv.pages.result("저장했습니다: 저장 " + state.get_slice("_", state.get_slice_count("_") - 1) if r.ok else "저장 실패")))
+		var list := of(gv.game.key)
+		if list.is_empty():
+			body.add_child(UI.caption("아직 저장한 상태가 없습니다."))
+		for s in list:
+			body.add_child(UI.row(s.name, when(s.time), "", func(): gv.pages.push(state_page(gv, s)))),
+		"related": []}
+
+static func state_page(gv: GameView, s: Dictionary) -> Dictionary:
+	return {"title": s.name, "build": func(body: VBoxContainer):
+		body.add_child(UI.caption(when(s.time)))
+		var picture := path(s.state).get_basename() + ".png"
+		if FileAccess.file_exists(picture):
+			var image := Image.load_from_file(picture)
+			if image != null and not image.is_empty():
+				var r := TextureRect.new()
+				r.texture = ImageTexture.create_from_image(image)
+				r.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+				r.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+				r.custom_minimum_size = Vector2(0, 200)
+				r.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				body.add_child(r)
+		body.add_child(UI.primary("불러오기", func():
+			gv.pages.back()
+			gv.load_named(s.state, s.name)))
+		if s.state.trim_prefix(gv.game.key + "_").is_valid_int():
+			body.add_child(UI.row("여기에 덮어쓰기", "지금 장면을 이 자리에 저장합니다", "", func():
+				var r := gv.cmd("savestate " + s.state)
+				if r.ok:
+					gv.watch_save(s.state)
+				gv.pages.back()
+				gv.pages.result(("저장했습니다: " + s.name) if r.ok else "저장 실패")))
+		var armed := [false]
+		var del := UI.row("지우기", "이 저장 상태만 지웁니다", "", Callable())
+		del.disabled = false
+		del.pressed.connect(func():
+			if not armed[0]:
+				armed[0] = true
+				(del.get_child(0).get_child(0).get_child(0) as Label).text = "한 번 더 누르면 지웁니다"
+				return
+			gv.cmd("savestate_status " + s.state + " -wait")
+			Omni.delete_files([path(s.state), path(s.state).get_basename() + ".png"])
+			gv.pages.back()
+			gv.pages.result("지웠습니다: " + s.name))
+		body.add_child(del),
+		"related": []}

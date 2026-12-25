@@ -11,10 +11,12 @@ const FLICKS := {"off": "끄기", "short": "짧게", "normal": "보통", "long":
 static func port_section(gv: GameView, body: VBoxContainer) -> void:
 	var c := gv.controls
 	body.add_child(UI.section("조이스틱 포트 1에 꽂을 것"))
-	body.add_child(UI.chips(Controls.TYPES.keys().map(func(t): return UI.chip(Controls.TYPES[t], c.type == t, func():
+	body.add_child(UI.chips(Controls.types().map(func(t): return UI.chip(Controls.TYPES[t], c.type == t, func():
 		c.set_type(t)
 		gv.pages.refresh()))))
 	body.add_child(UI.caption("메가드라이브 패드(JoyMega)를 지원하는 게임이면 버튼을 모두 쓸 수 있습니다. 지원하지 않는 게임에서는 B와 C가 트리거 A와 B로 들어갑니다. 이 게임에만 기억합니다."))
+	if c.type == Controls.MOUSE:
+		body.add_child(UI.caption("게임 화면을 누르면 마우스가 MSX로 들어가고, F10(메뉴)이나 창 밖으로 나가면 돌아옵니다. 마우스를 쓰는 프로그램에서만 움직입니다."))
 
 static func flick_section(gv: GameView, body: VBoxContainer) -> void:
 	if gv.touch == null:

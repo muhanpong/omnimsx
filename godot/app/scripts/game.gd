@@ -37,6 +37,13 @@ var flick_label: Label   # says what the drag on a button is about to do
 var pad_in_use := false   # a real gamepad plays; the touch pad steps aside
 var diag_shown := false
 var speed := 1.0          # openMSX's "speed" (고급 설정)
+var fast := false         # 빨리감기 (F9), on a computer
+var frozen := false       # 일시정지 (Pause), on a computer: no menu over the picture
+static var muted := false # 음소거 (F12), until the app closes
+var desktop: Desktop      # null on a phone
+var since_autosave := 0.0
+const FAST := 4.0
+const AUTOSAVE := 120.0
 
 func _init(g: Dictionary) -> void:
 	game = g
@@ -151,7 +158,10 @@ func _exit_tree() -> void:
 func _notification(what: int) -> void:
 	if not running:
 		return
-	if what == NOTIFICATION_APPLICATION_PAUSED:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and desktop != null:
+		# the keys come up in another window, unseen from here
+		release_input()
+	elif what == NOTIFICATION_APPLICATION_PAUSED:
 		# Android may end a background app without a word: save the game
 		# now, write it back to the folder, and mark the record so a
 		# process ended out there is not shown as a crash
@@ -183,7 +193,7 @@ func start_core() -> void:
 	if game.files.is_empty():
 		content = copy_out("res://content/hello.rom", Omni.data_dir + "/content/hello.rom")
 	elif game.kind != "hdd":   # openMSX takes a hard disk after the start (media.start)
-		content = game.files[0]
+		content = Media.live(game.files[0])   # a disk may run from a copy
 	DirAccess.make_dir_recursive_absolute(Omni.user_dir + "/logs")
 	core.set_crash_file(Omni.crash_log_path())
 	core.start_async(core_path(), content, Omni.data_dir + "/system", Omni.data_dir + "/saves")
@@ -197,6 +207,8 @@ func start_core() -> void:
 	Omni.game_running = true
 	apply_sound_thread()
 	Advanced.apply(core)
+	if muted:
+		core.command("set mute on")
 	speed = Advanced.speed()
 	if Omni.game_record(game.key).get("romtype", "") != "":
 		set_mapper(Omni.game_record(game.key).romtype, true)
@@ -219,6 +231,11 @@ func start_core() -> void:
 		add_child(jog)
 		move_child(jog, touch.get_index() + 1)
 		touch.pressing.connect(jog.take_over)
+	elif desktop != null:
+		# no strip to push, but the history: PageUp, PageDown and the menu
+		jog = JogShuttle.new(self)
+		add_child(jog)
+		move_child(jog, screen.get_index() + 1)
 	gamepad = Gamepad.new(controls)
 	gamepad.touch = touch
 	add_child(gamepad)
@@ -298,15 +315,16 @@ func cmd(tcl: String) -> Dictionary:
 # The core plays on its own thread, in step with the screen: advance() tells
 # it how much time went by. Here only its newest picture is fetched.
 func _process(delta: float) -> void:
-	if not running or paused:
+	if not running or paused or frozen:
 		return
 	if jog != null and jog.busy():
 		core.halt()
 		jog.step()
 	else:
 		gamepad.poll()
-		core.advance(delta * speed)
+		core.advance(delta * speed * (FAST if fast else 1.0))
 	disks.tick(delta)
+	autosave(delta)
 	core.update_texture()
 	if screen.texture == null and core.get_texture():
 		screen.texture = core.get_texture()
@@ -466,9 +484,19 @@ func go_back() -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if not running:
 		return
+	if not paused and event is InputEventMouse and mouse_input(event):
+		get_viewport().set_input_as_handled()
+		return
+	if desktop != null and not paused and event is InputEventKey and event.echo and event.keycode in [KEY_PAGEUP, KEY_PAGEDOWN]:
+		if desktop_key(event):   # held: on and on
+			get_viewport().set_input_as_handled()
+			return
 	if event is InputEventKey and not event.echo:
 		if event.keycode == KEY_F10 and event.pressed:
 			set_paused(not paused)
+			get_viewport().set_input_as_handled()
+			return
+		if desktop != null and not paused and event.pressed and (desktop_key(event) or frozen):
 			get_viewport().set_input_as_handled()
 			return
 		if not paused:
@@ -476,6 +504,160 @@ func _unhandled_input(event: InputEvent) -> void:
 				jog.take_over()
 			controls.hold("k:%d" % event.keycode, event.pressed)
 			get_viewport().set_input_as_handled()
+
+# --- on a computer --------------------------------------------------------------
+
+# openMSX's own keys for these (listed in Desktop.KEYS), all of them keys the
+# MSX has no use for, unless the player gave the key to the MSX. F6 is the
+# app's own: some desktops keep Alt+F7 and Alt+F8 for their windows. So are
+# Shift+F9 and Shift+F12, for keyboards without Pause and PrtSc.
+func desktop_key(event: InputEventKey) -> bool:
+	var code := event.keycode
+	if event.alt_pressed and code in [KEY_F7, KEY_F8]:
+		release_input()   # Alt was GRAPH until now
+		if code == KEY_F8: save_now()
+		else: load_now()
+		return true
+	if controls.map.has("k:%d" % code):
+		return false
+	match code:
+		KEY_PAUSE: set_frozen(not frozen)
+		KEY_F6:
+			if event.shift_pressed: load_now()
+			else: save_now()
+		KEY_F9:
+			if event.shift_pressed: set_frozen(not frozen)
+			else: set_fast(not fast)
+		KEY_F12:
+			if event.shift_pressed: screenshot()
+			else: set_muted(not is_muted())
+		KEY_PRINT: screenshot()
+		KEY_PAGEUP: jump(-1.0)
+		KEY_PAGEDOWN: jump(1.0)
+		_: return false
+	return true
+
+const FROZEN := "일시정지 · 같은 키로 계속"
+
+func set_frozen(on: bool) -> void:
+	if on == frozen:
+		return
+	frozen = on
+	if on:
+		if jog != null:
+			jog.take_over()
+		core.halt()
+		release_input()
+		show_toast(FROZEN, 3600.0)
+	else:
+		show_toast("계속합니다", 1.0)
+
+# openMSX's own setting, so that 고급 설정 shows the same
+func is_muted() -> bool:
+	return str(cmd("set mute").result) in ["on", "true", "1", "yes"]
+
+func set_muted(on: bool) -> void:
+	muted = on
+	cmd("set mute " + ("on" if on else "off"))
+	if not paused:
+		show_toast("음소거 · F12로 소리 켜기" if on else "소리 켬", 2.0)
+
+# the quick state without the menu
+func save_now() -> void:
+	if jog != null:
+		jog.take_over()
+	var r := save_quick()
+	show_toast("저장했습니다 · Shift+F6으로 불러오기" if r.ok else "저장 실패: " + str(r.result), 2.0)
+
+func load_now() -> void:
+	if not has_state(quick_name()):
+		show_toast("저장된 상태가 없습니다 · F6으로 저장", 2.0)
+		return
+	set_frozen(false)
+	release_input()
+	if jog != null:
+		jog.take_over()
+	cmd("savestate %s_undo" % game.key)
+	var r := cmd("loadstate " + quick_name())
+	if r.ok:
+		reset_pending = false
+	show_toast("불러오지 못했습니다: " + str(r.result) if not r.ok
+		else HDD_LOCKED if media.hdd_locked() != "" else "불러왔습니다 · 되돌리려면 메뉴 › 저장 목록", 3.0)
+
+func set_fast(on: bool) -> void:
+	set_frozen(false)
+	fast = on
+	show_toast("빨리감기 %d배 · F9로 끄기" % int(FAST) if on else "보통 빠르기", 2.0)
+
+func jump(seconds: float) -> void:
+	if jog == null or not JogShuttle.enabled():
+		show_toast("되감기가 꺼져 있습니다 (메뉴 › 조작)")
+		return
+	set_frozen(false)
+	release_input()
+	jog.jump(signi(int(seconds)), absf(seconds))
+
+# the MSX's whole picture as it is sent, without the screen effect
+func screenshot() -> void:
+	if screen.texture == null:
+		return
+	var image := (screen.texture as Texture2D).get_image()
+	var n := 1
+	var path := ""
+	while path == "" or FileAccess.file_exists(path):
+		path = "%s/screenshots/%s_%04d.png" % [Omni.user_dir, game.key, n]
+		n += 1
+	var ok := image != null and image.save_png(path) == OK
+	if paused:
+		pages.result("스크린샷: " + path.get_file() if ok else "스크린샷을 저장하지 못했습니다",
+			[["폴더 열기", func(): OS.shell_open(path.get_base_dir())]] if ok else [])
+	else:
+		show_toast("스크린샷: " + path.get_file() if ok else "스크린샷을 저장하지 못했습니다")
+
+# every two minutes, as the earlier app for computers did: a crash or a power
+# cut costs no more than that. Not while the picture is of another moment.
+func autosave(delta: float) -> void:
+	if desktop == null or (jog != null and (jog.busy() or jog.past)):
+		return
+	since_autosave += delta
+	if since_autosave >= AUTOSAVE:
+		since_autosave = 0.0
+		if cmd("savestate " + Omni.autosave_name(game.key)).ok:
+			watch_save(Omni.autosave_name(game.key))
+
+# The core moves the MSX mouse two dots for each step it is given
+# (LibretroVideoSystem::getMsxPixelSize is 0.5 at its 640x480 picture).
+const MOUSE_PER_DOT := 0.5
+
+# The MSX mouse: a click on the picture takes the pointer, the menu or
+# leaving the window gives it back
+func mouse_input(event: InputEvent) -> bool:
+	if desktop == null or frozen or controls == null or controls.type != Controls.MOUSE:
+		return false
+	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+			show_toast("마우스를 MSX에 연결했습니다 · F10으로 풀기", 2.0)
+			return true
+		return false
+	if event is InputEventMouseMotion:
+		# from screen pixels to MSX dots: the pointer goes as far as the hand
+		var size_px := Vector2(screen.drawn_px.size)
+		if size_px.x > 0 and size_px.y > 0:
+			var moved: Vector2 = event.screen_relative * Vector2(screen.plan_now.get("dots", Picture.DOTS)) / size_px
+			core.move_mouse(moved.x * MOUSE_PER_DOT, moved.y * MOUSE_PER_DOT)
+	elif event is InputEventMouseButton and event.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
+		if event.pressed and jog != null:
+			jog.take_over()
+		core.set_mouse_button(0 if event.button_index == MOUSE_BUTTON_LEFT else 1, event.pressed)
+	return true
+
+func free_mouse() -> void:
+	if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	if desktop != null and core != null:
+		core.set_mouse_button(0, false)
+		core.set_mouse_button(1, false)
 
 # --- gamepad and touch pad -------------------------------------------------
 # While a real gamepad plays, the touch pad shows what it presses (Arthur
@@ -612,11 +794,12 @@ func root_page() -> Dictionary:
 	return {"title": game.title, "build": build_root,
 		"related": func():
 			var exts := running_extensions().filter(func(id): return id != Omni.EXPANDER)
-			return [["미디어", func(): pages.push(media_page()), ("디스크 " + media.name_in("diska")) if media.has_slot("diska") else ""],
+			return [["저장 목록", func(): pages.push(SavedStates.page(self))],
+				["미디어", func(): pages.push(media_page()), ("디스크 " + media.name_in("diska")) if media.has_slot("diska") else ""],
 				["화면", func(): pages.push(screen_page()), screen_mode_name()],
 				["기계", func(): pages.push(machine_page()), ("확장 %d개" % exts.size()) if not exts.is_empty() else ""],
 				["조작", func(): pages.push(controls_page()), PAD_STYLES.get(Omni.settings.get("pad", "dpad"), "")],
-				["고급", func(): pages.push(advanced_page())]]}
+				["고급", func(): pages.push(advanced_page())]] + ([["단축키", func(): pages.push(Desktop.keys_page())]] if desktop != null else [])}
 
 # --- openMSX's own settings (advanced.gd) ------------------------------------
 
@@ -656,33 +839,18 @@ func dead_zone_slider(body: VBoxContainer, title: String, key: String, now: floa
 # or floating); all give the MSX joystick its 8 directions
 func controls_page() -> Dictionary:
 	return {"title": "조작", "build": func(body: VBoxContainer):
-		body.add_child(UI.section("왼쪽 패드"))
-		var items := []
-		for id in PAD_STYLES:
-			items.append(UI.chip(PAD_STYLES[id], Omni.settings.get("pad", "dpad") == id, func():
-				Omni.settings.pad = id
-				Omni.save_settings()
-				if touch != null:
-					touch.release_all()
-				pages.refresh()))
-		body.add_child(UI.chips(items))
-		var pad: String = Omni.settings.get("pad", "dpad")
-		body.add_child(UI.caption(PAD_NOTES.get(pad, "") + " 어느 것이든 MSX 조이스틱의 8방향으로 들어갑니다."))
-		if pad in ["stick", "float"]:
-			dead_zone_slider(body, "스틱 데드존", "stick_dead", TouchPad.dead_zone(), 5, 50)
-			body.add_child(UI.caption("가운데에서 이만큼 밀어야 방향이 들어갑니다. 작으면 살짝만 밀어도 반응하고, 크면 엄지를 얹어 둬도 움직이지 않습니다. 처음 값은 15%입니다."))
-		if touch == null:
-			body.add_child(UI.caption("터치 화면에서만 보입니다."))
+		if touch != null:
+			build_touch_pad(body)
 		ButtonPages.port_section(self, body)
 		body.add_child(UI.section("버튼 배정과 터보"))
-		body.add_child(UI.row("버튼 배정", "화면 버튼, 게임패드, 키보드", "", func(): pages.push(ButtonPages.list_page(self))))
+		body.add_child(UI.row("버튼 배정", "화면 버튼, 게임패드, 키보드" if touch != null else "게임패드, 키보드", "", func(): pages.push(ButtonPages.list_page(self))))
 		ButtonPages.flick_section(self, body)
 		if jog != null:
-			body.add_child(UI.section("조그 셔틀 (되돌리기 · 앞으로)"))
+			body.add_child(UI.section("조그 셔틀 (되돌리기 · 앞으로)" if touch != null else "되감기"))
 			body.add_child(UI.chips([
-				UI.chip("표시", JogShuttle.enabled(), func(): set_jog(true)),
-				UI.chip("숨기기", not JogShuttle.enabled(), func(): set_jog(false))]))
-			body.add_child(UI.caption("화면 아래 휠을 왼쪽으로 굴리면 최근 1분 안에서 되돌립니다. 되돌린 뒤 아무것도 누르지 않으면 아까의 플레이가 다시 나오고, 누르면 거기서부터 새로 플레이합니다. 숨기면 가로 화면이 조금 커집니다."))
+				UI.chip("표시" if touch != null else "켜기", JogShuttle.enabled(), func(): set_jog(true)),
+				UI.chip("숨기기" if touch != null else "끄기", not JogShuttle.enabled(), func(): set_jog(false))]))
+			body.add_child(UI.caption("PageUp을 누를 때마다 1초씩, 최근 1분 안에서 되돌립니다. PageDown은 앞으로. 되돌린 뒤 아무것도 누르지 않으면 아까의 플레이가 다시 나오고, 누르면 거기서부터 새로 플레이합니다." if touch == null else "화면 아래 휠을 왼쪽으로 굴리면 최근 1분 안에서 되돌립니다. 되돌린 뒤 아무것도 누르지 않으면 아까의 플레이가 다시 나오고, 누르면 거기서부터 새로 플레이합니다. 숨기면 가로 화면이 조금 커집니다."))
 		body.add_child(UI.section("게임패드 (블루투스 · USB)"))
 		var pads := gamepad.summary() if gamepad != null else ""
 		body.add_child(UI.caption(("연결됨: " + pads) if pads != "" else "연결된 게임패드가 없습니다. 휴대폰이나 PC의 블루투스 설정에서 먼저 연결해 주세요."))
@@ -698,13 +866,31 @@ func controls_page() -> Dictionary:
 				UI.chip("항상 표시", view == "show", func(): set_gamepad_view("show")),
 				UI.chip("숨기기", view == "hide", func(): set_gamepad_view("hide"))]))
 			body.add_child(UI.caption("표시하면 게임패드로 누른 방향과 버튼에 불이 들어옵니다. 숨겨도 게임 화면을 누르면 다시 나옵니다."))
-		body.add_child(UI.section("세로 화면 몸체"))
-		var panel_now: String = Omni.settings.get("portrait_panel", "")
-		body.add_child(UI.chips([
-			UI.chip("접어 두기", panel_now == "", func(): set_portrait_panel("")),
-			UI.chip("빠른 메뉴 펼침", panel_now == "menu", func(): set_portrait_panel("menu")),
-			UI.chip("키보드 펼침", panel_now == "keys", func(): set_portrait_panel("keys"))])),
-		"related": [["화면", func(): pages.push(screen_page())], ["소리", func(): pages.push(audio_page())]]}
+		if touch != null:
+			body.add_child(UI.section("세로 화면 몸체"))
+			var panel_now: String = Omni.settings.get("portrait_panel", "")
+			body.add_child(UI.chips([
+				UI.chip("접어 두기", panel_now == "", func(): set_portrait_panel("")),
+				UI.chip("빠른 메뉴 펼침", panel_now == "menu", func(): set_portrait_panel("menu")),
+				UI.chip("키보드 펼침", panel_now == "keys", func(): set_portrait_panel("keys"))])),
+		"related": [["화면", func(): pages.push(screen_page())], ["소리", func(): pages.push(audio_page())]] + ([["단축키", func(): pages.push(Desktop.keys_page())]] if desktop != null else [])}
+
+func build_touch_pad(body: VBoxContainer) -> void:
+	body.add_child(UI.section("왼쪽 패드"))
+	var items := []
+	for id in PAD_STYLES:
+		items.append(UI.chip(PAD_STYLES[id], Omni.settings.get("pad", "dpad") == id, func():
+			Omni.settings.pad = id
+			Omni.save_settings()
+			if touch != null:
+				touch.release_all()
+			pages.refresh()))
+	body.add_child(UI.chips(items))
+	var pad: String = Omni.settings.get("pad", "dpad")
+	body.add_child(UI.caption(PAD_NOTES.get(pad, "") + " 어느 것이든 MSX 조이스틱의 8방향으로 들어갑니다."))
+	if pad in ["stick", "float"]:
+		dead_zone_slider(body, "스틱 데드존", "stick_dead", TouchPad.dead_zone(), 5, 50)
+		body.add_child(UI.caption("가운데에서 이만큼 밀어야 방향이 들어갑니다. 작으면 살짝만 밀어도 반응하고, 크면 엄지를 얹어 둬도 움직이지 않습니다. 처음 값은 15%입니다."))
 
 func set_gamepad_view(mode: String) -> void:
 	Omni.settings.gamepad_view = mode
@@ -758,8 +944,18 @@ func build_root(body: VBoxContainer) -> void:
 		row.add_child(UI.tile("rotate", "가로로" if up else "세로로", false, func():
 			turn_screen()
 			set_paused(false)))
+	if desktop != null:
+		row.add_child(UI.tile("rewind", "5초 전으로", false, func():
+			set_paused(false)
+			jump(-5.0)))
+		row.add_child(UI.tile("ff", "빨리감기", false, func():
+			set_paused(false)
+			set_fast(true)))
+		row.add_child(UI.tile("camera", "스크린샷", false, screenshot))
 	row.add_child(UI.tile("exit", "나가기", false, exit_game))
 	body.add_child(row)
+	if desktop != null:
+		body.add_child(UI.caption("Pause 일시정지 · F9 빨리감기 · PageUp 되감기 · F12 음소거 · 나머지는 아래 단축키에서"))
 
 # every key and button up, however it was pressed
 func release_input() -> void:
@@ -771,6 +967,7 @@ func release_input() -> void:
 		console.release_sticky()
 	if controls != null:
 		controls.release_all()
+	free_mouse()
 
 # --- drags on buttons and keys (flick.gd) -------------------------------------
 # up = assign, down = turbo on or off, sideways = its rate
@@ -827,6 +1024,9 @@ func set_paused(p: bool) -> void:
 		# what the menu does happens at the moment on the screen
 		jog.take_over()
 	paused = p
+	if p and frozen:
+		frozen = false
+		toast.visible = false
 	if p and core != null:
 		core.halt()
 	menu_layer.visible = p
@@ -834,12 +1034,14 @@ func set_paused(p: bool) -> void:
 	if rotate_button != null:
 		rotate_button.visible = not p
 	release_input()
+	if p:
+		fast = false
 	if gamepad != null:
 		gamepad.in_menu = p
 	if touch != null:
 		touch.visible = touch_shown() and not p
 	if jog != null:
-		jog.visible = not p and bezel.visible and jog_fits
+		jog.visible = not p and (touch == null or bezel.visible and jog_fits)
 	if console != null:
 		console.visible = not p and is_portrait()
 	disks.close()
@@ -894,11 +1096,20 @@ func do_load() -> void:
 	if not has_state(quick_name()):
 		pages.result("저장된 상태가 없습니다", [["지금 저장", do_save]])
 		return
-	cmd("savestate " + game.key + "_undo")
-	var r := cmd("loadstate " + quick_name())
-	if r.ok:
+	load_named(quick_name())
+
+func load_named(state: String, called := "") -> void:
+	# going back to the undo state itself: it must not be written over
+	var undo: String = game.key + "_undo"
+	if state != undo:
+		cmd("savestate " + undo)
+	var r := cmd("loadstate " + state)
+	if r.ok and state == undo:
 		reset_pending = false
-		pages.result("불러왔습니다" if media.hdd_locked() == "" else HDD_LOCKED, [["되돌리기", func():
+		pages.result("불러오기 전으로 되돌렸습니다", [["계속하기", func(): set_paused(false)]])
+	elif r.ok:
+		reset_pending = false
+		pages.result(("불러왔습니다" + (": " + called if called != "" else "")) if media.hdd_locked() == "" else HDD_LOCKED, [["되돌리기", func():
 			var u := cmd("loadstate " + game.key + "_undo")
 			pages.result("불러오기 전으로 되돌렸습니다" if u.ok else u.result)], ["계속하기", func(): set_paused(false)]])
 	else:
@@ -933,6 +1144,8 @@ func show_toast(text: String, seconds := 3.0) -> void:
 	await get_tree().create_timer(seconds).timeout
 	if is_instance_valid(toast) and mine == toast_serial:   # a newer toast keeps its time
 		toast.visible = false
+		if frozen:
+			show_toast(FROZEN, 3600.0)
 
 # --- media -----------------------------------------------------------------
 
@@ -1066,6 +1279,8 @@ func build_screen(body: VBoxContainer) -> void:
 				pages.refresh()))
 		body.add_child(UI.chips(list))
 		body.add_child(UI.caption("두 비디오 칩 중 화면에 낼 것을 고릅니다. 이 게임에 기억해 두고 다음에도 씁니다."))
+	if desktop != null:
+		desktop.build_window(body, func(): if paused: pages.refresh())
 	build_picture_size(body)
 	body.add_child(UI.section("화면 효과"))
 	var list := []
@@ -1385,7 +1600,7 @@ func handheld() -> void:
 	bezel.visible = not full
 	jog_fits = jog != null and JogShuttle.enabled() and not full
 	if jog != null:
-		jog.visible = jog_fits and not paused
+		jog.visible = (jog_fits or touch == null) and not paused
 	if console != null:
 		console.visible = portrait and not paused
 	var m := 18.0

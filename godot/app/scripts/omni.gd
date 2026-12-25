@@ -60,7 +60,7 @@ func _ready() -> void:
 	elif OS.get_name() == "Android":
 		user_dir = data_dir + "/home"   # mirror of Documents/OmniMSX
 	else:
-		user_dir = OS.get_system_dir(OS.SYSTEM_DIR_DOCUMENTS) + "/OmniMSX"
+		user_dir = documents_dir() + "/OmniMSX"
 	ensure_layout()
 	machines = CBIOS.duplicate(true) + load_json("res://data/machines.json", [])
 	extensions = load_json("res://data/extensions.json", [])
@@ -69,9 +69,17 @@ func _ready() -> void:
 	var device: String = settings.get("audio_device", "")
 	if device != "" and device in AudioServer.get_output_device_list():
 		AudioServer.output_device = device
+	var first_desktop := Desktop.on() and not settings.has("old_app_seen")
+	if first_desktop:
+		OpenMsxHome.take_over_settings()
 	write_openmsx_settings()
 	scan_sysroms()
 	scan_library()
+	if first_desktop:
+		if OpenMsxHome.take_over_games() > 0:
+			scan_library()
+		settings["old_app_seen"] = true
+		save_settings()
 	if Engine.has_singleton("OmniMSX"):
 		android = Engine.get_singleton("OmniMSX")
 		android.folder_result.connect(_on_folder_result, CONNECT_DEFERRED)
@@ -79,6 +87,23 @@ func _ready() -> void:
 		if android.hasFolder():
 			sync_down()
 		take_received.call_deferred()
+
+# The documents folder. Godot asks the program xdg-user-dir on Linux, which
+# a small system may not have: then the file it would read, then ~/Documents.
+static func documents_dir() -> String:
+	var dir := OS.get_system_dir(OS.SYSTEM_DIR_DOCUMENTS)
+	if OS.get_name() != "Linux" or (dir != "" and dir != "/" and dir != OS.get_environment("HOME")):
+		return dir
+	var config := OS.get_environment("XDG_CONFIG_HOME")
+	var text := FileAccess.get_file_as_string((config if config != "" else OS.get_environment("HOME") + "/.config") + "/user-dirs.dirs")
+	var m := RegEx.create_from_string("(?m)^XDG_DOCUMENTS_DIR=\"(.+)\"").search(text)
+	if m != null:
+		return m.get_string(1).replace("$HOME", OS.get_environment("HOME")).trim_suffix("/")
+	return OS.get_environment("HOME") + "/Documents"
+
+# a file that is not in the user folder: it is only read
+func is_outside(path: String) -> bool:
+	return not path.begins_with(user_dir + "/")
 
 # --- Android user folder ----------------------------------------------------
 
@@ -224,12 +249,29 @@ func ui_path(name: String) -> String:
 	return data_dir + "/ui/" + name
 
 # openMSX looks for system ROMs and software in its file pool: point it at
-# the user folder once, in settings.xml (openMSX keeps the file after that).
+# the user folder, and a linked openMSX folder's after it, in settings.xml.
+# openMSX keeps the file after that; on a computer only the pool is written
+# anew when it changed.
 func write_openmsx_settings() -> void:
 	var path := data_dir + "/openmsx/settings.xml"
-	if FileAccess.file_exists(path):
+	var there := FileAccess.file_exists(path)
+	if there and android != null:
 		return
-	var pool := "{-path {%s/share/systemroms} -types system_rom} {-path {%s/share/software} -types {rom disk tape}} {-path {{{$OPENMSX_SYSTEM_DATA}}/systemroms} -types system_rom}" % [user_dir, user_dir]
+	var pool := "{-path {%s/share/systemroms} -types system_rom} {-path {%s/share/software} -types {rom disk tape}}" % [user_dir, user_dir]
+	if OpenMsxHome.linked_dir("systemroms") != "":
+		pool += " {-path {%s} -types system_rom}" % OpenMsxHome.linked_dir("systemroms")
+	if OpenMsxHome.linked_dir("software") != "":
+		pool += " {-path {%s} -types {rom disk tape}}" % OpenMsxHome.linked_dir("software")
+	pool += " {-path {{{$OPENMSX_SYSTEM_DATA}}/systemroms} -types system_rom}"
+	if there:
+		var old := FileAccess.get_file_as_string(path)
+		var m := RegEx.create_from_string("<setting id=\"__filepool\">([^<]*)</setting>").search(old)
+		if m == null or m.get_string(1).xml_unescape() == pool:
+			return
+		var out := FileAccess.open(path, FileAccess.WRITE)
+		if out:
+			out.store_string(old.substr(0, m.get_start(1)) + pool.xml_escape() + old.substr(m.get_end(1)))
+		return
 	var xml := "<!DOCTYPE settings SYSTEM 'settings.dtd'>\n<settings>\n  <settings>\n    <setting id=\"__filepool\">%s</setting>\n  </settings>\n</settings>\n" % pool.xml_escape()
 	var f := FileAccess.open(path, FileAccess.WRITE)
 	if f:
@@ -316,7 +358,10 @@ func scan_sysroms() -> void:
 	var cache: Dictionary = load_json(ui_path("sysrom-cache.json"), {})
 	var fresh := {}
 	sysrom_sha1.clear()
-	for path in list_files(user_dir + "/share/systemroms", true):
+	var files := list_files(user_dir + "/share/systemroms", true)
+	if OpenMsxHome.linked_dir("systemroms") != "":
+		files.append_array(list_files(OpenMsxHome.linked_dir("systemroms"), true))
+	for path in files:
 		var stamp := "%d:%d" % [FileAccess.get_size(path), FileAccess.get_modified_time(path)]
 		var sha: String = cache.get(path, {}).get("sha1", "") if cache.get(path, {}).get("stamp", "") == stamp else ""
 		if sha == "":
@@ -460,6 +505,14 @@ func scan_library() -> void:
 	var games := {}
 	var paths := Array(list_files(user_dir + "/share/software", true)).filter(func(f):
 		return kind_of(f) != "" and not f.begins_with(Media.my_dir() + "/"))
+	# a linked openMSX folder's, and files the earlier app used in place
+	var seen := {}
+	for f in paths:
+		seen[f.get_file()] = true
+	var more := Array(list_files(OpenMsxHome.linked_dir("software"), true)) if OpenMsxHome.linked_dir("software") != "" else []
+	for f in more + settings.get("outside", []):
+		if FileAccess.file_exists(f) and kind_of(f) != "" and not (seen.has(f.get_file()) and same_as_mine(f, paths)):
+			paths.append(f)
 	var titles := DiskNames.titles(paths)
 	for path in paths:
 		var kind := kind_of(path)
@@ -488,6 +541,13 @@ func scan_library() -> void:
 		var tb: float = b.record.get("played", 0.0)
 		return ta > tb if ta != tb else a.title.naturalnocasecmp_to(b.title) < 0)
 	library_changed.emit()
+
+# is a file from outside also in the user folder (same name and content)?
+func same_as_mine(path: String, mine: Array) -> bool:
+	for f in mine:
+		if f != path and f.get_file() == path.get_file() and FileAccess.get_size(f) == FileAccess.get_size(path) and sha1_of(f) == sha1_of(path):
+			return true
+	return false
 
 # Disks that were games of their own before 0.4.33 (names it did not know)
 # are one game now: it goes on with the record and saves of the one played
@@ -537,11 +597,10 @@ func delete_game(g: Dictionary) -> void:
 func delete_files(paths: Array) -> void:
 	var rels := PackedStringArray()
 	for f in paths:
-		if not FileAccess.file_exists(f):
-			continue
+		if not FileAccess.file_exists(f) or is_outside(f):
+			continue   # what is not ours is only read
 		DirAccess.remove_absolute(f)
-		if f.begins_with(user_dir + "/"):
-			rels.append(f.trim_prefix(user_dir + "/"))
+		rels.append(f.trim_prefix(user_dir + "/"))
 	if android != null and not rels.is_empty():
 		# the mirror would bring the files back otherwise; the folder lock
 		# may be held by a sync, so not on the main thread

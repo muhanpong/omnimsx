@@ -320,7 +320,7 @@ func end_rect(side: int) -> Rect2:
 	return Rect2(x, rect.position.y, END, rect.size.y)
 
 func _input(event: InputEvent) -> void:
-	if not is_visible_in_tree() or not gv.running or gv.paused:
+	if not is_visible_in_tree() or not gv.running or gv.paused or rect.size == Vector2.ZERO:
 		return
 	if event is InputEventScreenTouch:
 		if event.pressed:
@@ -412,7 +412,7 @@ func release() -> void:
 	elif not busy():
 		moving = true   # step() makes a preview exact and goes on from there
 
-func jump(side: int) -> void:
+func jump(side: int, seconds := JUMP) -> void:
 	if finger != -1:
 		return
 	if not busy() and not grab():
@@ -420,12 +420,13 @@ func jump(side: int) -> void:
 		refused = ""
 		return
 	x = side * reach() * JOG   # the handle shows it, and springs back
-	roll(side * JUMP)
+	roll(side * seconds)
 
 # --- picture ----------------------------------------------------------------
 
 func _draw() -> void:
-	if rect.size == Vector2.ZERO:
+	if rect.size == Vector2.ZERO:   # no strip (a computer): the keys use it
+		draw_status()
 		return
 	var w := track()
 	draw_style_box(UI.screen_box(12, 0), w)

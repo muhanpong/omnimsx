@@ -48,6 +48,7 @@ godot --path godot/app
 # 4. 데스크톱 패키지 (export 템플릿 필요): 실행 파일 옆에 코어가 함께 놓임
 godot --headless --path godot/app --export-release Linux ../build/linux/omnimsx.x86_64
 godot --headless --path godot/app --export-release Windows ../build/windows/OmniMSX.exe
+godot/scripts/build-appimage.sh   # build/linux를 파일 하나로: build/OmniMSX-<버전>-x86_64.AppImage (squashfs-tools 필요)
 # 5. Android APK: 플러그인 AAR과 Gradle 빌드 템플릿 준비 후 내보내기
 godot/scripts/prepare-android-build.sh (공용 디버그 키: GODOT_ANDROID_KEYSTORE_RELEASE_PATH/_USER/_PASSWORD)
 godot --headless --path godot/app --export-release Android ../build/omnimsx-godot.apk
@@ -55,7 +56,7 @@ godot --headless --path godot/app --export-release Android ../build/omnimsx-godo
 
 APK 패키지 이름은 `io.github.muhanpong.omnimsx.godot`라서 지금 Tauri 앱 옆에 따로 설치됩니다.
 
-CI: `.github/workflows/godot.yml`이 세 코어(Linux, Windows, Android)를 빌드하고, Linux에서 부팅, 키 입력, 명령 통로, 상태 저장을 확인한 뒤 스크린샷을 남기고, Linux·Windows 묶음과 APK를 만듭니다. 저장소 secret `OMNIMSX_DEBUG_KEYSTORE_B64`(공용 디버그 키의 base64)가 있으면 그 키로 서명하고, 없으면 일회용 키로 서명합니다.
+CI: `.github/workflows/godot.yml`이 세 코어(Linux, Windows, Android)를 빌드하고, Linux에서 부팅, 키 입력, 명령 통로, 상태 저장을 확인한 뒤 스크린샷을 남기고, Linux AppImage, Linux·Windows 묶음과 APK를 만듭니다. 저장소 secret `OMNIMSX_DEBUG_KEYSTORE_B64`(공용 디버그 키의 base64)가 있으면 그 키로 서명하고, 없으면 일회용 키로 서명합니다.
 
 ## 폴더
 
@@ -83,6 +84,19 @@ Tauri 앱과 같은 나눔입니다.
 - 가로 화면 (메뉴 › 화면, 터치 화면에서만): "액자 안에"(기본) 또는 "세로에 꽉 차게". 꽉 차게는 그림이 화면 높이를 모두 쓰고, 패드와 버튼은 양옆으로 붙고, 조그는 왼쪽 위의 작은 띠가 됩니다 (양 끝 5초 버튼 없음). 화면이 2:1보다 짧으면 반투명한 버튼이 그림 가장자리에 겹칩니다. `settings.json`의 `landscape`: frame, fit.
 - 시험: `OMNIMSX_SHOT=<폴더>`를 주고 실행하면 `scripts/tour.gd`가 화면을 돌며 스크린샷을 남기고 끝납니다 (`OMNIMSX_TOUR_DROP`, `OMNIMSX_TOUR_MACHINE`, `OMNIMSX_TYPE`). `OMNIMSX_TOUR=media`는 `scripts/media_tour.gd`로 디스크·테이프·하드디스크 저장과 읽기를 확인합니다 (시스템 ROM 필요, CI에서는 안 돎). `OMNIMSX_TOUR=advanced`는 `scripts/advanced_tour.gd`로 고급 설정을 확인합니다. `OMNIMSX_TOUR=state`는 `scripts/state_tour.gd`로 저장 상태와 함께 돌아와야 하는 선택(VDP 출력, 소리 칩 설정)을 확인합니다. `OMNIMSX_TOUR=picture`는 `scripts/picture_tour.gd`로 화면 크기를 여러 해상도에서 재고, 화면을 코어 그림과 점마다 비교합니다. `data/machines.json`의 단자 정보와 `content/blank.json`은 `scripts/mk_media_data.py`가 만듭니다.
 
+
+## 데스크톱
+
+0.4.34부터 데스크톱도 이 앱입니다 (예전 Tauri 앱은 openMSX를 다른 창으로 띄웠습니다). 데스크톱에만 있는 것은 `Desktop.on()`일 때만 켜집니다.
+
+- 창 (`scripts/desktop.gd`): 크기와 자리를 기억하고, 게임 중에는 제목줄을 숨깁니다 (Alt+끌기로 옮기고, 가장자리로 크기를 바꿈). 메뉴 › 화면에서 1.5~4배와 전체 화면을 고릅니다. 가만히 두면 포인터와 메뉴 버튼이 사라집니다. `settings.json`의 `window`, `titlebar`, `ui_size`.
+- 키 (목록은 `Desktop.KEYS`, 앱에서는 정보와 게임 메뉴의 "단축키"): openMSX의 기본 키를 따릅니다. Pause 일시정지, F9 빨리감기(4배), PageUp·PageDown 1초씩 되감기·앞으로, F12 음소거, PrtSc 스크린샷, F11·Alt+Enter 전체 화면, Alt+F8·Alt+F7 저장·불러오기. 앱이 더한 것은 F6·Shift+F6 저장·불러오기, Shift+F9 일시정지, Shift+F12 스크린샷, F10 메뉴(openMSX는 콘솔), Esc 메뉴 안에서 뒤로. 모두 MSX가 쓰지 않는 키입니다.
+- 저장: 2분마다 자동 저장, 메뉴의 "저장 목록"(`scripts/saved_states.gd`)에 여러 개 (`<게임>_1`, `_2`, …). 불러오기 직전 상태는 `_undo`.
+- MSX 마우스: 메뉴 › 조작에서 포트 1에 꽂습니다. 게임 화면을 누르면 포인터가 MSX로 들어가고 F10으로 나옵니다. 코어에 한 단계를 주면 MSX에서는 두 점을 움직입니다 (`MOUSE_PER_DOT`).
+- 기존 openMSX 폴더 (`scripts/openmsx_home.gd`, 정보 › 기존 openMSX 폴더): 시스템 ROM과 게임을 있는 자리에서 읽거나 복사합니다. 그 폴더에는 쓰지 않습니다.
+- 디스크의 사본: 사용자 폴더 밖의 디스크는 `persistent/disks/`의 사본으로 켭니다. 예전 앱이 사용자 폴더의 디스크를 사본으로 돌리며 저장한 것도 그대로 이어 씁니다 (`Media.live`, `Media.origin`).
+- 예전 앱의 기록: 처음 켤 때 한 번, 게임별 확장·롬 종류·기종과 openMSX 폴더 연결을 읽어 옵니다. 이미 있는 값은 바꾸지 않습니다.
+- 시험: `OMNIMSX_TOUR=desktop` (`scripts/desktop_tour.gd`). 창 관리자(openbox 등)가 있는 화면에서 돌립니다.
 
 ## Android
 

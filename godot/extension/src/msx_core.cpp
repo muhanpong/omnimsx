@@ -412,6 +412,11 @@ void MsxCore::do_stop() {
 	if (loaded) { Busy busy("retro_unload_game"); api.unload_game(); api.deinit(); loaded = false; }
 	keyboard_cb = nullptr;
 	pad_state = 0;
+	mouse_buttons = 0;
+	{
+		std::lock_guard<std::mutex> lock(mouse_mutex);
+		mouse_dx = mouse_dy = 0.0;
+	}
 	turbos.clear();
 	turbo_pads = 0;
 	// The core stays loaded for the life of the process: openMSX's Tcl
@@ -622,6 +627,17 @@ void MsxCore::set_pad(int button, bool pressed) {
 	if (pressed) pad_state |= (1u << button); else pad_state &= ~(1u << button);
 }
 
+void MsxCore::move_mouse(double dx, double dy) {
+	std::lock_guard<std::mutex> lock(mouse_mutex);
+	mouse_dx += dx;
+	mouse_dy += dy;
+}
+
+void MsxCore::set_mouse_button(int button, bool pressed) {
+	if (button < 0 || button > 1) return;
+	if (pressed) mouse_buttons |= (1u << button); else mouse_buttons &= ~(1u << button);
+}
+
 void MsxCore::set_turbo(int code, bool is_key, int half_frames) {
 	if (!loaded) return;
 	int id = code;
@@ -776,7 +792,24 @@ size_t MsxCore::on_audio(const int16_t* data, size_t frames) {
 }
 
 int16_t MsxCore::on_input(unsigned port, unsigned device, unsigned, unsigned id) {
-	if (port != 0 || device != RETRO_DEVICE_JOYPAD) return 0;
+	if (port != 0) return 0;
+	if (device == RETRO_DEVICE_MOUSE) {
+		switch (id) {
+		case RETRO_DEVICE_ID_MOUSE_X:
+		case RETRO_DEVICE_ID_MOUSE_Y: {
+			// whole dots; the rest waits for the next frame
+			std::lock_guard<std::mutex> lock(mouse_mutex);
+			double& d = (id == RETRO_DEVICE_ID_MOUSE_X) ? mouse_dx : mouse_dy;
+			const int whole = std::clamp(int(d), -32767, 32767);
+			d -= whole;
+			return (int16_t)whole;
+		}
+		case RETRO_DEVICE_ID_MOUSE_LEFT: return mouse_buttons & 1;
+		case RETRO_DEVICE_ID_MOUSE_RIGHT: return (mouse_buttons >> 1) & 1;
+		}
+		return 0;
+	}
+	if (device != RETRO_DEVICE_JOYPAD) return 0;
 	const uint32_t held = pad_state | turbo_pads;
 	if (id == RETRO_DEVICE_ID_JOYPAD_MASK) return (int16_t)held;
 	return (held >> id) & 1;
@@ -812,6 +845,8 @@ void MsxCore::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_pad", "button", "pressed"), &MsxCore::set_pad);
 	ClassDB::bind_method(D_METHOD("set_turbo", "code", "is_key", "half_frames"), &MsxCore::set_turbo);
 	ClassDB::bind_method(D_METHOD("set_port_device", "port", "device"), &MsxCore::set_port_device);
+	ClassDB::bind_method(D_METHOD("move_mouse", "dx", "dy"), &MsxCore::move_mouse);
+	ClassDB::bind_method(D_METHOD("set_mouse_button", "button", "pressed"), &MsxCore::set_mouse_button);
 	ClassDB::bind_method(D_METHOD("save_state"), &MsxCore::save_state);
 	ClassDB::bind_method(D_METHOD("load_state", "data"), &MsxCore::load_state);
 	ClassDB::bind_method(D_METHOD("get_frame_size"), &MsxCore::get_frame_size);

@@ -33,7 +33,7 @@ func has_slot(id: String) -> bool:
 # "diska:", the file, flags such as "empty", "readonly", the tape's "play")
 func path_in(id: String) -> String:
 	var r := gv.cmd("lindex [%s] 1" % id)
-	return "" if not r.ok or r.result == "empty" else r.result
+	return "" if not r.ok or r.result == "empty" else Media.origin(r.result)
 
 func flags(id: String) -> PackedStringArray:
 	var r := gv.cmd("lindex [%s] 2" % id)
@@ -79,6 +79,9 @@ func start() -> String:
 # the bare command; autorun: a tape types its own loading command in BASIC
 func put(id: String, path: String, autorun := true) -> Dictionary:
 	var kind: String = Media.slot(id)[2]
+	path = Media.live(path)
+	if path == "":
+		return {"ok": false, "result": "디스크 사본을 만들지 못했습니다. 저장 공간을 확인해 주세요"}
 	match kind:
 		"hdd":
 			var hot := "hotswappable" in flags(id)
@@ -149,7 +152,7 @@ func free_disks() -> void:
 		if not has_slot(id):
 			continue
 		var path := path_in(id)
-		if path != "" and "readonly" in flags(id) and gv.cmd("file writable " + Media.tcl(path)).result == "1":
+		if path != "" and "readonly" in flags(id) and gv.cmd("file writable " + Media.tcl(Media.live(path))).result == "1":
 			gv.cmd(id + " eject")
 			put(id, path)
 

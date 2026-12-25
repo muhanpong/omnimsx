@@ -84,7 +84,7 @@ jobs:
       - name: Tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb libgl1 libegl1 libopengl0 fonts-noto-cjk
+          sudo apt-get install -y --no-install-recommends xvfb openbox squashfs-tools libgl1 libegl1 libopengl0 fonts-noto-cjk
           pip install scons
       - name: MinGW-w64
         if: matrix.target == 'windows'
@@ -193,6 +193,13 @@ jobs:
           timeout 300 xvfb-run -a -s '-screen 0 1900x1900x24' ~/godot/godot --path godot/app --rendering-driver opengl3 --audio-driver Dummy --resolution 824x1830 | tee run-disks.log
           grep -q "disks done" run-disks.log
           ! grep "disks FAIL" run-disks.log
+          # a computer's own: window, keys, mouse, openMSX folder, the earlier app's records
+          unset OMNIMSX_TOUCH OMNIMSX_UI_SCALE
+          export OMNIMSX_HOME=$PWD/desktop/home OMNIMSX_SHOT=$PWD/shots/desktop OMNIMSX_TOUR=desktop
+          mkdir -p shots/desktop desktop/home
+          timeout 300 xvfb-run -a -s '-screen 0 1920x1080x24' sh -c 'openbox & sleep 2; exec ~/godot/godot --path godot/app --rendering-driver opengl3 --audio-driver Dummy' | tee run-desktop.log
+          grep -q "desktop done" run-desktop.log
+          ! grep "desktop FAIL" run-desktop.log
       - uses: actions/upload-artifact@v4
         if: matrix.target == 'linux'
         with:
@@ -211,6 +218,10 @@ jobs:
           ls -l "$dir"
           test -s "$dir/$out"
           ls "$dir" | grep -q openmsx_libretro
+          if [ ${{ matrix.target }} = linux ]; then
+            godot/scripts/build-appimage.sh
+            mv godot/build/OmniMSX-*.AppImage "$dir/"
+          fi
       - uses: actions/upload-artifact@v4
         if: matrix.target != 'android'
         with:

@@ -98,6 +98,64 @@ static func to_record(path: String) -> String:
 static func from_record(rel: String) -> String:
 	return rel if rel.is_absolute_path() else Omni.user_dir + "/" + rel
 
+# --- the file a disk really runs from -----------------------------------------
+# On a computer that is not always the library's own file:
+# - a file outside the user folder (linked from an openMSX folder, or used
+#   in place) is never written: it runs from a copy under persistent/disks
+# - the earlier app (Tauri) ran every disk from a copy there, so what games
+#   saved on a disk is in it. The copy goes on as long as it is the newer one
+# Everything in the app names a disk by its library file; only what goes to
+# openMSX and comes back from it passes through live() and origin().
+
+static var origins := {}   # copy -> library file
+
+static func copies_dir() -> String:
+	return Omni.user_dir + "/persistent/disks/"
+
+# as the earlier app named them; two disks of one name shared a copy there
+static func old_copy(path: String) -> String:
+	return copies_dir() + Omni.game_key(path.get_file().get_basename()) + "/" + path.get_file()
+
+static func own_copy(path: String) -> String:
+	return copies_dir() + Omni.game_key(path.get_file().get_basename()) + "-" + path.md5_text().left(6) + "/" + path.get_file()
+
+static func named_alike(path: String) -> bool:
+	for g in Omni.library + Omni.hidden_games:
+		for f in g.files:
+			if f != path and f.get_file() == path.get_file():
+				return true
+	return false
+
+static func live(path: String) -> String:
+	if Omni.android != null or not Omni.kind_of(path) in ["disk", "hdd"]:
+		return path
+	var old := old_copy(path)
+	var known := FileAccess.file_exists(old) and FileAccess.get_size(old) == FileAccess.get_size(path) and not named_alike(path)
+	var out := path
+	if Omni.is_outside(path):
+		out = own_copy(path)
+		if not FileAccess.file_exists(out):
+			DirAccess.make_dir_recursive_absolute(out.get_base_dir())
+			if DirAccess.copy_absolute(old if known else path, out) != OK:
+				DirAccess.remove_absolute(out)
+				return ""
+	elif known and FileAccess.get_modified_time(old) >= FileAccess.get_modified_time(path):
+		out = old
+	if out != path:
+		origins[out] = path
+	return out
+
+static func origin(path: String) -> String:
+	if origins.has(path) or not path.begins_with(copies_dir()):
+		return origins.get(path, path)
+	# from a saved state of another day
+	origins[path] = path
+	for g in Omni.library + Omni.hidden_games:
+		for f in g.files:
+			if path in [old_copy(f), own_copy(f)]:
+				origins[path] = f
+	return origins[path]
+
 # what the user put into the game's other slots: {slot: path}, files that
 # are gone left out
 static func remembered(rec: Dictionary) -> Dictionary:
