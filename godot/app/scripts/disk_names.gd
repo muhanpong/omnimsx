@@ -71,6 +71,54 @@ static func titles(paths: Array) -> Dictionary:
 				out[row[n]] = (stem as String).split("|", true, 2)[2].left(-1).rstrip(" _#-")
 	return out
 
+# The library's items, [{title, kind, files}]: a cartridge or a hard disk is
+# always one of its own, however alike the names; only disks (or tapes) that
+# titles() finds to be of one game share an item. Files of "apart" stay alone
+# (the player took them out); theirs has "joint", the title they left.
+static func games(paths: Array, apart: Array = []) -> Array:
+	var out := []
+	var sets := {}
+	var all := titles(paths)
+	for path in paths:
+		var kind := Omni.kind_of(path)
+		if path in apart:
+			out.append({"title": base_name(path), "kind": kind, "files": [path], "joint": all[path]})
+		elif kind in ["disk", "tape"]:
+			var id: String = kind + "|" + all[path]
+			if not sets.has(id):
+				sets[id] = {"title": all[path], "kind": kind, "files": []}
+				out.append(sets[id])
+			sets[id].files.append(path)
+		else:
+			out.append({"title": all[path], "kind": kind, "files": [path]})
+	# the same disk twice is no set: other copies, told apart by their folder
+	# ("Ys.dsk" in two of them), then by their type ("Ys.dsk", "Ys.dmk")
+	for by in [func(f): return f.get_base_dir(), func(f): return f.get_extension().to_lower()]:
+		var next := []
+		for g in out:
+			next.append_array(parts(g, by) if twice(g.files) else [g])
+		out = next
+	return out
+
+static func twice(files: Array) -> bool:
+	var seen := {}
+	for f in files:
+		var label: String = parse(f).disk
+		if label == "":
+			label = base_name(f)
+			if f.get_extension().to_lower() in ["di1", "di2"]:
+				label += f.get_extension().to_lower()
+		if seen.has(label):
+			return true
+		seen[label] = true
+	return false
+
+static func parts(g: Dictionary, by: Callable) -> Array:
+	var out := {}
+	for f in g.files:
+		(out.get_or_add(by.call(f), []) as Array).append(f)
+	return out.values().map(func(files): return {"title": g.title, "kind": g.kind, "files": files})
+
 # the title before 0.4.33, to find what a file's records were kept under
 static func old_title(path: String) -> String:
 	return RegEx.create_from_string("(?i)[ _-]*[\\(\\[]?(disk|disc|side)[ _-]*[0-9a-z]+( of [0-9]+)?[\\)\\]]?$").sub(base_name(path), "").strip_edges()
