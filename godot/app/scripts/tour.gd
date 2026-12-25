@@ -163,7 +163,17 @@ func touch_stick_test(gv: GameView) -> void:
 		if i == 7:
 			await shot("06k-round")
 		thumb(gv, dir * t.pad_radius * 0.7, "up")
-	print("round pad: 8 directions %s, held %d" % [not false in parts, t.held.size()])
+	# the pillar in the middle: nothing on landing, a push off it counts, and
+	# sliding back onto it lets go
+	thumb(gv, Vector2(t.pad_radius * 0.27, 0), "down")
+	var on_pillar := t.pad_dir.is_empty()
+	thumb(gv, Vector2(t.pad_radius * 0.33, 0), "drag")
+	var off_pillar := t.pad_dir == [TouchPad.RIGHT]
+	thumb(gv, Vector2(t.pad_radius * 0.25, 0), "drag")
+	var back_on := t.pad_dir.is_empty()
+	await shot("06m-round-neutral")
+	thumb(gv, Vector2.ZERO, "up")
+	print("round pad: 8 directions %s, pillar neutral %s, off it %s, back on it %s, held %d" % [not false in parts, on_pillar, off_pillar, back_on, t.held.size()])
 	t.draw.disconnect(count)
 	Omni.settings.pad = "float"
 	gv.set_paused(true)

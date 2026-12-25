@@ -161,7 +161,7 @@ jobs:
           grep -q "touch stick: lands from 0.0, redrawn true, border changes 0, 8 directions true, let go from 1.0 to 0.0, held 0" run-touch.log
           grep -q "dead zone: starts at \[15, 40\]" run-touch.log
           grep -q "floating stick: quiet true, left true, right true, back true, home true, held 0, clear of B true, dead zone 50 true" run-touch.log
-          grep -q "round pad: 8 directions true, held 0" run-touch.log
+          grep -q "round pad: 8 directions true, pillar neutral true, off it true, back on it true, held 0" run-touch.log
           # 고급 설정: openMSX's own settings
           export OMNIMSX_HOME=$PWD/home-advanced OMNIMSX_SHOT=$PWD/shots/advanced OMNIMSX_TOUR=advanced
           mkdir -p shots/advanced home-advanced
