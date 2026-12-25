@@ -118,6 +118,12 @@ jobs:
             timeout 60 xvfb-run -a out/openmsx/openmsx -machine C-BIOS_MSX2+ -command 'after realtime 5 exit' 2>&1 | tail -20
           echo "::notice title=openMSX ${{ matrix.target }}::starts and boots C-BIOS"
 
+      # As the app starts it: -control stdio, then omnimsx-start.tcl. There
+      # must be a game window (openMSX alone would run without one).
+      - name: Check the game window opens under -control
+        if: matrix.target == 'linux'
+        run: scripts/check-desktop-start.sh out/openmsx
+
       # The desktop app keeps openMSX's settings apart (OPENMSX_USER_DATA) and
       # points its search list (__filepool in settings.xml, as desktop.rs
       # writes it) at the user folder: openMSX must take that list.
