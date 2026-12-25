@@ -180,6 +180,21 @@ func mapper_test() -> void:
 	gv.set_mapper("carta", "")
 	check("automatic again", gv.chosen_mapper(second) == "" and gv.cart_in("cartb").mapper == "KonamiSCC", gv.cart_in("carta"))
 	await leave()
+	# an item of two ROMs: the second is a cartridge of its own too
+	g = g.duplicate(true)
+	g.files = [g.files[0], second]
+	Omni.save_game_record(g.key, {"exts": []})
+	await start(g)
+	await pause(0.5)
+	was = gv.cart_in("carta").mapper
+	gv.media.insert("cartb", second)
+	gv.set_mapper("cartb", "ASCII16")
+	check("two ROMs of one item: only B's", gv.chosen_mapper(g.files[0]) == "" and gv.chosen_mapper(second) == "ASCII16")
+	await leave()
+	await start(g)
+	await pause(0.5)
+	check("and at the next start", gv.cart_in("carta").get("mapper") == was and gv.cart_in("cartb").get("mapper") == "ASCII16", "%s %s" % [gv.cart_in("carta"), gv.cart_in("cartb")])
+	await leave()
 
 func disk_test() -> void:
 	const MACHINE := "Philips_NMS_8255"
