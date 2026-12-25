@@ -215,6 +215,13 @@ jobs:
           timeout 300 xvfb-run -a -s '-screen 0 1920x1080x24' sh -c 'openbox & sleep 2; exec ~/godot/godot --path godot/app --rendering-driver opengl3 --audio-driver Dummy' | tee run-swap.log
           grep -q "swap done" run-swap.log
           ! grep "swap FAIL" run-swap.log
+          # again at a phone's size and density, by touch
+          export OMNIMSX_HOME=$PWD/home-swap-phone OMNIMSX_SHOT=$PWD/shots/swap-phone XDG_DATA_HOME=$PWD/data-swap-phone
+          mkdir -p shots/swap-phone home-swap-phone data-swap-phone
+          OMNIMSX_TOUCH=1 OMNIMSX_UI_SCALE=2.625 timeout 300 xvfb-run -a -s '-screen 0 2400x2400x24' ~/godot/godot --path godot/app --rendering-driver opengl3 --audio-driver Dummy --resolution 1080x2340 | tee run-swap-phone.log
+          grep -q "swap done" run-swap-phone.log
+          ! grep "swap FAIL" run-swap-phone.log
+          unset XDG_DATA_HOME
           # what a saved state brings back: the other slot's ROM, the disks' contents
           export OMNIMSX_HOME=$PWD/home-saves OMNIMSX_SHOT=$PWD/shots/saves OMNIMSX_TOUR=saves
           mkdir -p shots/saves home-saves

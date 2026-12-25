@@ -18,6 +18,7 @@ var swap: Callable      # (from slot, to slot)
 var grip: Control
 var armed := false
 var on_dots := false
+var lifting := false
 var from := Vector2.ZERO
 var layer: CanvasLayer  # the row in the air
 var ghost: Control
@@ -52,7 +53,7 @@ func _input(event: InputEvent) -> void:
 	if ghost == null:
 		watch(event)
 		return
-	if event is InputEventMouse and event.position.x < -5000:
+	if lifting:
 		return   # lift() letting go of the row's press
 	if event is InputEventMouseMotion:
 		move(event.position)
@@ -115,12 +116,14 @@ func lift() -> void:
 	away.position = Vector2(-10000, -10000)
 	away.global_position = away.position
 	away.button_mask = MOUSE_BUTTON_MASK_LEFT
+	lifting = true
 	get_viewport().push_input(away)
 	var up := InputEventMouseButton.new()
 	up.button_index = MOUSE_BUTTON_LEFT
 	up.position = away.position
 	up.global_position = away.position
 	get_viewport().push_input(up)
+	lifting = false
 
 func move(at: Vector2) -> void:
 	# above the finger, inside the screen
