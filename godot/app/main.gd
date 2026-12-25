@@ -5,6 +5,7 @@ extends Control
 
 var launcher: Launcher
 var game_view: GameView
+var pad_nav: PadNav
 
 func _ready() -> void:
 	setup_ui_scale()
@@ -12,6 +13,8 @@ func _ready() -> void:
 	launcher = Launcher.new()
 	add_child(launcher)
 	launcher.play.connect(start_game)
+	pad_nav = PadNav.new(self)
+	add_child(pad_nav)
 	get_window().files_dropped.connect(on_drop)
 	Omni.files_received.connect(func(r): launcher.show_notice(Omni.describe_received(r)))
 	var shot_dir := OS.get_environment("OMNIMSX_SHOT")

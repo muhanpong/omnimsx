@@ -17,6 +17,8 @@ var core: MsxCore
 var touches := {}        # finger index -> "pad" | A | B
 var pad_dir := []        # buttons the pad holds now
 var held := {}           # button -> true
+var mirror := {}       # button -> true: what a real gamepad holds, shown like a press
+var mirror_knob := Vector2.ZERO  # its direction, -1..1
 var pad_center := Vector2.ZERO
 var pad_radius := 90.0
 var a_center := Vector2.ZERO
@@ -99,12 +101,15 @@ func set_pad(p: Vector2) -> void:
 	if d.length() < pad_radius * 0.25:
 		set_pad_dirs([])
 		return
-	# 8 directions, 45 degrees each
+	set_pad_dirs(directions(d))
+
+# 8 directions, 45 degrees each
+static func directions(d: Vector2) -> Array:
 	var sector := int(round(d.angle() / (PI / 4.0))) % 8
 	if sector < 0:
 		sector += 8
 	var dirs := [[RIGHT], [RIGHT, DOWN], [DOWN], [DOWN, LEFT], [LEFT], [LEFT, UP], [UP], [UP, RIGHT]]
-	set_pad_dirs(dirs[sector])
+	return dirs[sector]
 
 func set_pad_dirs(dirs: Array) -> void:
 	for b in pad_dir:
@@ -120,17 +125,31 @@ func press(button: int, down: bool) -> void:
 		held[button] = true
 	else:
 		held.erase(button)
-	core.set_pad(button, down)
+	# a button a real gamepad also holds stays down
+	if down or not mirror.has(button):
+		core.set_pad(button, down)
 	queue_redraw()
 
 func release_all() -> void:
 	for b in held.keys():
-		core.set_pad(b, false)
+		if not mirror.has(b):
+			core.set_pad(b, false)
 	held.clear()
 	pad_dir = []
 	knob = Vector2.ZERO
 	touches.clear()
 	queue_redraw()
+
+# A real gamepad's input, made visible on the pad
+func show_gamepad(buttons: Dictionary, dir: Vector2) -> void:
+	if buttons == mirror and dir.is_equal_approx(mirror_knob):
+		return
+	mirror = buttons
+	mirror_knob = dir
+	queue_redraw()
+
+func is_down(button: int) -> bool:
+	return held.has(button) or mirror.has(button)
 
 func _draw() -> void:
 	# Handheld-console controls: a raised cross D-pad and round face keys,
@@ -144,7 +163,7 @@ func _draw() -> void:
 	var font := get_theme_default_font()
 	for item in [[a_center, A, "A"], [b_center, B, "B"]]:
 		var c: Vector2 = item[0]
-		var down: bool = held.has(item[1])
+		var down: bool = is_down(item[1])
 		var r := button_radius
 		draw_circle(c + Vector2(0, depth * 1.6), r * 1.02, Color(0, 0, 0, 0.30))
 		draw_circle(c + Vector2(0, depth), r, Color(UI.KEY_LIP, 0.72))
@@ -177,7 +196,7 @@ func draw_dpad(depth: float) -> void:
 	for i in 4:
 		var dir := Vector2.RIGHT.rotated(i * PI / 2.0)
 		var b: int = [RIGHT, DOWN, LEFT, UP][i]
-		var down := held.has(b)
+		var down := is_down(b)
 		if down:
 			# the pressed arm sinks: darken it and tint amber
 			var a0 := pad_center + dir * half
@@ -202,16 +221,20 @@ func rounded(c: Color, r: float) -> StyleBoxFlat:
 func draw_stick(depth: float) -> void:
 	# recessed well with 8 faint notches, and a raised knob that follows
 	# the thumb; the notch it points at lights up
+	var at := knob if knob != Vector2.ZERO else mirror_knob * pad_radius * 0.55
 	draw_circle(pad_center, pad_radius * 0.95, Color(0, 0, 0, 0.35))
 	draw_arc(pad_center, pad_radius * 0.95, PI * 0.15, PI * 0.85, 32, Color(1, 1, 1, 0.08), 2.0, true)
 	for i in 8:
 		var dir := Vector2.RIGHT.rotated(i * PI / 4.0)
-		var lit := knob.length() > pad_radius * 0.14 and absf(wrapf(knob.angle() - dir.angle(), -PI, PI)) < PI / 8.0
+		var lit := at.length() > pad_radius * 0.14 and absf(wrapf(at.angle() - dir.angle(), -PI, PI)) < PI / 8.0
 		draw_circle(pad_center + dir * pad_radius * 0.80, 4.0 if lit else 2.5, Color(UI.ACCENT, 0.9) if lit else Color(1, 1, 1, 0.25))
-	var c := pad_center + knob
+	var c := pad_center + at
 	var r := pad_radius * 0.48
 	draw_circle(c + Vector2(0, depth * 1.6), r * 1.02, Color(0, 0, 0, 0.35))
 	draw_circle(c + Vector2(0, depth), r, Color(UI.KEY_LIP, 0.8))
 	draw_circle(c, r, Color(UI.KEY_TOP, 0.75))
 	draw_circle(c, r * 0.62, Color(0, 0, 0, 0.18))
 	draw_arc(c, r - 1.5, PI * 1.15, PI * 1.85, 32, Color(1, 1, 1, 0.22), 2.0, true)
+	if at.length() > pad_radius * 0.14:
+		# the knob covers the lit notch at full tilt: its rim shows the push
+		draw_arc(c, r * 0.8, at.angle() - PI / 5.0, at.angle() + PI / 5.0, 24, Color(UI.ACCENT, 0.9), 4.0, true)

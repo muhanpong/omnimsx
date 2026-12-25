@@ -69,6 +69,9 @@ func layout_panel() -> void:
 	panel.position = Vector2(m, y)
 	panel.size = Vector2(size.x - m * 2, max(0.0, bottom_y - y - 8))
 
+func covers(p: Vector2) -> bool:
+	return strip.get_global_rect().has_point(p) or (panel.visible and panel.get_global_rect().has_point(p))
+
 func toggle_button(icon_name: String, text: String, which: String) -> Button:
 	var b := Button.new()
 	b.text = text

@@ -134,6 +134,12 @@ jobs:
           timeout 300 xvfb-run -s '-screen 0 1280x800x24' ~/godot/godot --path godot/app --rendering-driver opengl3 --audio-driver Dummy | tee run.log
           grep -q "cmd machine_info config_name -> ok=true" run.log
           grep -q "load ok: true" run.log
+          grep -q "gamepad: U D L R A A B B - R UR -" run.log
+          grep -q "start: menu true, held in menu 0, closed true" run.log
+          grep -q "unplugged: held L -> 0" run.log
+          grep -q "pad list: steps scrolled true, RT on true, LT back true, ring in view true" run.log
+          grep -q "pad launcher: .*(same)" run.log
+          grep -q "pad sheet: .*playing | msx - | msx A" run.log
           grep -q "autosave exists: true" run.log
           grep -q "live ext on: true" run.log
           grep -q "second start: true" run.log
