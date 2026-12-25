@@ -9,6 +9,7 @@ signal play(game: Dictionary, resume: bool)
 var pages: PageStack
 var notice: Label
 var ext_group := "all"
+var desktop: Desktop   # null on a phone
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -55,6 +56,13 @@ func build_library(body: VBoxContainer) -> void:
 		body.add_child(UI.row("지난번 게임이 비정상 종료됐습니다", "기록 보기, 복사, 공유", "", func(): pages.push(crash_page())))
 	if Omni.syncing:
 		body.add_child(UI.caption("Documents/OmniMSX 폴더를 읽는 중입니다…"))
+	if Desktop.on() and OpenMsxHome.link().is_empty() and not Omni.settings.has("openmsx_link_later") and OpenMsxHome.look().found:
+		body.add_child(UI.reason("이 컴퓨터에 쓰던 openMSX 폴더가 있습니다. 시스템 ROM과 게임을 여기서도 쓸까요?", [
+			["살펴보기", func(): pages.push(openmsx_page())],
+			["나중에", func():
+				Omni.settings["openmsx_link_later"] = true   # 정보 keeps the way there
+				Omni.save_settings()
+				pages.refresh()]]))
 	if Omni.library.is_empty():
 		body.add_child(UI.label("아직 게임이 없습니다.", 18))
 		if Omni.android != null:
@@ -233,6 +241,9 @@ func build_game(body: VBoxContainer, g: Dictionary) -> void:
 	body.add_child(UI.section("파일"))
 	for f in g.files:
 		body.add_child(UI.info(f.get_file(), f.get_base_dir().trim_prefix(Omni.user_dir + "/")))
+	var linked: bool = g.files.any(Omni.is_outside)
+	if linked:
+		body.add_child(UI.caption("사용자 폴더 밖에 있는 파일입니다. 읽기만 하고, 디스크는 사본으로 켭니다."))
 	body.add_child(UI.section("편집"))
 	body.add_child(UI.row("이름 바꾸기", "목록에 보이는 이름 (파일 이름은 그대로)", "", func(): pages.push(rename_page(g))))
 	body.add_child(UI.row("목록에서 숨기기", "파일은 그대로 두고 라이브러리에서만 뺍니다", "", func():
@@ -240,6 +251,8 @@ func build_game(body: VBoxContainer, g: Dictionary) -> void:
 		Omni.save_game_record(g.key, rec)
 		Omni.scan_library()
 		pages.reset(library_page())))
+	if linked:
+		return
 	body.add_child(confirm_row("게임 지우기", "파일과 저장 상태를 사용자 폴더에서 지웁니다", func():
 		Omni.delete_game(g)
 		pages.reset(library_page())
@@ -400,6 +413,71 @@ func build_extensions(body: VBoxContainer, g: Dictionary) -> void:
 	if missing > 0:
 		body.add_child(UI.caption("ROM이 없어 못 쓰는 확장 %d개는 숨겼습니다." % missing))
 
+# --- an openMSX folder that is there already ----------------------------------
+
+const LINK_WORDS := {"link": "연결", "copy": "복사", "off": "안 씀"}
+
+func openmsx_now() -> String:
+	var l := OpenMsxHome.link()
+	if l.is_empty():
+		return "연결 안 됨"
+	if not DirAccess.dir_exists_absolute(l.path):
+		return "폴더를 찾을 수 없음 · " + l.path
+	return "시스템 ROM %s · 게임 %s · %s" % [LINK_WORDS.get(l.get("systemroms"), "안 씀"), LINK_WORDS.get(l.get("software"), "안 씀"), l.path]
+
+func openmsx_page() -> Dictionary:
+	var l := OpenMsxHome.link()
+	var pick := {"path": "", "systemroms": l.get("systemroms", "link"), "software": l.get("software", "link"), "saves": "copy" if l.is_empty() else "off"}
+	return {"title": "기존 openMSX 폴더", "build": func(body): build_openmsx(body, pick), "related": []}
+
+func build_openmsx(body: VBoxContainer, pick: Dictionary) -> void:
+	var now := OpenMsxHome.look()
+	if pick.path != "":
+		now = {"path": pick.path, "found": true, "missing": false}
+	body.add_child(UI.caption("이미 쓰던 openMSX의 시스템 ROM과 게임을 여기서도 씁니다. openMSX 폴더에는 아무것도 쓰지 않습니다."))
+	if now.missing:
+		body.add_child(UI.reason("연결한 폴더가 없습니다: " + now.path, [["연결 끊기", func():
+			OpenMsxHome.unlink()
+			pages.refresh()]]))
+	var other := func():
+		DisplayServer.file_dialog_show("openMSX 폴더 고르기", OS.get_environment("HOME"), "", true, DisplayServer.FILE_DIALOG_MODE_OPEN_DIR, PackedStringArray(),
+			func(ok: bool, paths: PackedStringArray, _filter: int):
+				if not ok or paths.is_empty():
+					return
+				if OpenMsxHome.is_home(paths[0]):
+					pick.path = paths[0]
+					pages.refresh()
+				else:
+					pages.result("openMSX 폴더가 아닙니다 (share나 savestates 폴더가 없음)"))
+	var can_pick := DisplayServer.has_feature(DisplayServer.FEATURE_NATIVE_DIALOG_FILE)
+	if not now.found:
+		body.add_child(UI.label("openMSX 폴더를 찾지 못했습니다.", 18))
+		body.add_child(UI.caption("찾아본 곳: " + now.path))
+		if can_pick:
+			body.add_child(UI.row("폴더 고르기", "openMSX의 사용자 폴더", "", other))
+		return
+	if now.missing:
+		return
+	body.add_child(UI.info(now.path, "시스템 ROM %d개 · 게임 파일 %d개 · 저장 상태 %d개" % [now.systemroms, now.software, now.saves] if now.has("saves") else "고른 폴더"))
+	for part in [["systemroms", "시스템 ROM", ["link", "copy", "off"]], ["software", "게임", ["link", "copy", "off"]], ["saves", "저장 상태", ["copy", "off"]]]:
+		body.add_child(UI.section(part[1]))
+		body.add_child(UI.chips(part[2].map(func(v): return UI.chip(LINK_WORDS[v], pick[part[0]] == v, func():
+			pick[part[0]] = v
+			pages.refresh()))))
+	body.add_child(UI.caption("연결: 있던 자리에서 읽습니다. 디스크는 사본으로 켜서 원본이 바뀌지 않습니다. 복사: 사용자 폴더로 가져옵니다."))
+	body.add_child(UI.primary("이대로 쓰기", func():
+		var said := OpenMsxHome.apply(now.path, pick.systemroms, pick.software, pick.saves)
+		pick.saves = "off"   # copied once
+		pages.refresh()
+		pages.result(said, [["라이브러리", func(): pages.reset(library_page())]])))
+	if not OpenMsxHome.link().is_empty():
+		body.add_child(UI.row("연결 끊기", "복사한 파일은 남습니다", "", func():
+			OpenMsxHome.unlink()
+			pages.refresh()
+			pages.result("연결을 끊었습니다")))
+	if can_pick:
+		body.add_child(UI.row("다른 폴더 고르기", "", "", other))
+
 # --- system ROMs, about ----------------------------------------------------
 
 # Android, first start: one folder grant (Documents/OmniMSX), kept after.
@@ -467,6 +545,8 @@ func build_about(body: VBoxContainer) -> void:
 		body.add_child(UI.row("사용자 폴더", Omni.folder_label(), "", func(): Omni.request_folder()))
 	else:
 		body.add_child(UI.row("사용자 폴더", Omni.user_dir, "", func(): OS.shell_open(Omni.user_dir)))
+	if Desktop.on():
+		body.add_child(UI.row("기존 openMSX 폴더", openmsx_now(), "", func(): pages.push(openmsx_page())))
 	body.add_child(UI.row("앱 데이터", Omni.data_dir, "", func(): OS.shell_open(Omni.data_dir)))
 	body.add_child(UI.caption("openMSX (GPL-2.0) libretro 코어를 씁니다. Godot Engine (MIT)."))
 
@@ -503,6 +583,8 @@ func defaults_page() -> Dictionary:
 				Omni.scan_library()
 				pages.refresh()))
 		Omni.build_orientation(body, pages.refresh)
+		if desktop != null:
+			desktop.build_ui_size(body, pages.refresh)
 		body.add_child(UI.section("openMSX"))
 		body.add_child(UI.row("고급 설정", "화면, 소리, 속도, 입력, 장치 · 모든 게임에 적용", "", func(): pages.push(Advanced.new(pages).page()))),
 		"related": [["시스템 ROM", func(): pages.push(sysrom_page())]]}

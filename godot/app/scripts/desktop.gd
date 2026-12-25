@@ -1,0 +1,274 @@
+class_name Desktop
+extends Node
+# What only a computer has: a window of its own. Its size and place are kept,
+# F11 or Alt+Enter fills the screen, 화면 › 게임 창 sets it to a multiple of
+# the MSX picture (halves too), and the system's title bar goes away while a
+# game is on (Alt+drag moves the window then, its edges size it). The mouse
+# pointer and the menu button hide while the mouse rests.
+#
+# Nothing of this on a phone, nor when one is tried out on a computer
+# (OMNIMSX_TOUCH, OMNIMSX_UI_SCALE).
+
+const LINES := Vector2i(320, 240)   # the window at 1배
+const LEAST := Vector2i(480, 360)
+const EDGE := 6.0                   # of a window without a title bar, pixels
+const REST := 2.5                   # seconds until the pointer hides
+const UI_SIZES := [[0, "자동"], [100, "100%"], [125, "125%"], [150, "150%"], [200, "200%"]]
+
+var app: Control            # main.gd
+var remember := true        # not in the test runs: they set their own size
+var still := 0.0            # seconds since the mouse moved
+var dirty := 0.0            # the window changed: seconds until it is written
+var windowed := Rect2i()    # its place while neither maximized nor full screen
+var before_full := Window.MODE_WINDOWED
+
+static func on() -> bool:
+	return not OS.has_feature("mobile") and OS.get_environment("OMNIMSX_TOUCH") == "" and OS.get_environment("OMNIMSX_UI_SCALE") == ""
+
+func _init(main: Control) -> void:
+	app = main
+	process_mode = Node.PROCESS_MODE_ALWAYS
+
+func _ready() -> void:
+	remember = OS.get_environment("OMNIMSX_SHOT") == "" and OS.get_environment("OMNIMSX_NO_WINDOW") == ""
+	var win := get_window()
+	win.min_size = LEAST
+	if remember:
+		restore()
+	windowed = Rect2i(win.position, win.size)
+	win.size_changed.connect(func(): dirty = 1.0)
+
+# --- place and size ----------------------------------------------------------
+
+func restore() -> void:
+	var win := get_window()
+	var kept: Variant = Omni.settings.get("window")
+	var area := DisplayServer.screen_get_usable_rect()
+	if not kept is Dictionary:
+		# the first start: a smaller screen than the window was made for
+		if area.has_area() and (win.size.x > area.size.x or win.size.y > area.size.y):
+			set_window_size(area.size * 9 / 10)
+		return
+	var size := Vector2i(int(kept.get("w", 1280)), int(kept.get("h", 800))).max(LEAST)
+	var at := Vector2i(int(kept.get("x", 0)), int(kept.get("y", 0)))
+	# a monitor that is gone: into the one that is there
+	var seen := false
+	for i in DisplayServer.get_screen_count():
+		if DisplayServer.screen_get_usable_rect(i).grow(-40).intersects(Rect2i(at, size)):
+			seen = true
+	win.size = size
+	if seen:
+		win.position = at
+	else:
+		win.move_to_center()
+	match kept.get("mode", ""):
+		"full": win.mode = Window.MODE_FULLSCREEN
+		"max": win.mode = Window.MODE_MAXIMIZED
+
+func keep() -> void:
+	dirty = 0.0
+	if not remember:
+		return
+	var mode := get_window().mode
+	Omni.settings["window"] = {"x": windowed.position.x, "y": windowed.position.y, "w": windowed.size.x, "h": windowed.size.y,
+		"mode": "full" if is_full() else ("max" if mode == Window.MODE_MAXIMIZED else "")}
+	Omni.save_settings()
+
+func _process(delta: float) -> void:
+	var win := get_window()
+	if win.mode == Window.MODE_WINDOWED and Rect2i(win.position, win.size) != windowed:
+		windowed = Rect2i(win.position, win.size)
+		dirty = 1.0
+	if dirty > 0.0:
+		dirty -= delta
+		if dirty <= 0.0:
+			keep()
+	rest(delta)
+
+func _exit_tree() -> void:
+	if dirty > 0.0:
+		keep()
+
+# around its middle, and inside the screen
+func set_window_size(size: Vector2i) -> void:
+	var win := get_window()
+	if win.mode != Window.MODE_WINDOWED:
+		win.mode = Window.MODE_WINDOWED
+	var area := DisplayServer.screen_get_usable_rect(win.current_screen)
+	var middle := win.position + win.size / 2
+	win.size = size.max(LEAST)
+	var at := middle - win.size / 2
+	win.position = at.clamp(area.position, (area.end - win.size).max(area.position))
+
+func is_full() -> bool:
+	return get_window().mode in [Window.MODE_FULLSCREEN, Window.MODE_EXCLUSIVE_FULLSCREEN]
+
+func toggle_full() -> void:
+	var win := get_window()
+	if is_full():
+		win.mode = before_full
+	else:
+		before_full = win.mode
+		win.mode = Window.MODE_FULLSCREEN
+	dirty = 1.0
+
+# --- the title bar -------------------------------------------------------------
+
+static func hides_title() -> bool:
+	return Omni.settings.get("titlebar", "hide") == "hide"
+
+func apply_title() -> void:
+	var win := get_window()
+	var bare := Omni.game_open and hides_title()
+	if win.borderless != bare:
+		win.borderless = bare
+	if not bare:
+		Input.set_default_cursor_shape(Input.CURSOR_ARROW)
+
+# which edge of the bare window the mouse is on, or -1
+func edge_at(p: Vector2) -> int:
+	var win := get_window()
+	if not win.borderless or win.mode != Window.MODE_WINDOWED:
+		return -1
+	var l := p.x < EDGE
+	var r := p.x >= win.size.x - EDGE
+	if p.y < EDGE:
+		return DisplayServer.WINDOW_EDGE_TOP_LEFT if l else (DisplayServer.WINDOW_EDGE_TOP_RIGHT if r else DisplayServer.WINDOW_EDGE_TOP)
+	if p.y >= win.size.y - EDGE:
+		return DisplayServer.WINDOW_EDGE_BOTTOM_LEFT if l else (DisplayServer.WINDOW_EDGE_BOTTOM_RIGHT if r else DisplayServer.WINDOW_EDGE_BOTTOM)
+	return DisplayServer.WINDOW_EDGE_LEFT if l else (DisplayServer.WINDOW_EDGE_RIGHT if r else -1)
+
+static func edge_cursor(edge: int) -> Input.CursorShape:
+	match edge:
+		DisplayServer.WINDOW_EDGE_LEFT, DisplayServer.WINDOW_EDGE_RIGHT: return Input.CURSOR_HSIZE
+		DisplayServer.WINDOW_EDGE_TOP, DisplayServer.WINDOW_EDGE_BOTTOM: return Input.CURSOR_VSIZE
+		DisplayServer.WINDOW_EDGE_TOP_LEFT, DisplayServer.WINDOW_EDGE_BOTTOM_RIGHT: return Input.CURSOR_FDIAGSIZE
+		DisplayServer.WINDOW_EDGE_TOP_RIGHT, DisplayServer.WINDOW_EDGE_BOTTOM_LEFT: return Input.CURSOR_BDIAGSIZE
+	return Input.CURSOR_ARROW
+
+# --- keys and mouse ------------------------------------------------------------
+
+func _input(event: InputEvent) -> void:
+	if event is InputEventKey:
+		var enter: bool = event.keycode in [KEY_ENTER, KEY_KP_ENTER] and event.alt_pressed
+		if event.pressed and not event.echo and (event.keycode == KEY_F11 or enter):
+			if app.game_view != null:
+				app.game_view.release_input()   # Alt was GRAPH until now
+			toggle_full()
+			get_viewport().set_input_as_handled()
+		return
+	if not event is InputEventMouse or Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		return
+	if event is InputEventMouseMotion and event.relative != Vector2.ZERO:
+		still = 0.0
+	# window pixels: the event is in the app's units
+	var p := get_viewport().get_final_transform() * (event as InputEventMouse).position
+	var edge := edge_at(p)
+	if get_window().borderless and event is InputEventMouseMotion:
+		Input.set_default_cursor_shape(edge_cursor(edge))
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed and get_window().borderless:
+		if edge != -1:
+			DisplayServer.window_start_resize(edge)
+		elif event.alt_pressed and not is_full():
+			if app.game_view != null:
+				app.game_view.release_input()
+			DisplayServer.window_start_drag()
+		else:
+			return
+		get_viewport().set_input_as_handled()
+
+# Esc goes back a page, as the arrow at the top does; in a game it is the
+# MSX's key until the menu is open
+func _unhandled_key_input(event: InputEvent) -> void:
+	if not event.pressed or event.echo or event.keycode != KEY_ESCAPE:
+		return
+	if app.game_view != null:
+		if not app.game_view.paused:
+			return
+		app.game_view.go_back()
+	elif app.launcher.pages.depth() > 1:
+		app.launcher.pages.back()
+	else:
+		return
+	get_viewport().set_input_as_handled()
+
+# the pointer and the menu button go away while the game is played
+func rest(delta: float) -> void:
+	still += delta
+	var gv: GameView = app.game_view
+	if gv != null and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		gv.menu_button.modulate.a = 0.0
+		return
+	var hide := gv != null and gv.running and not gv.paused and not gv.diag_shown and still > REST
+	if gv != null:
+		gv.menu_button.modulate.a = move_toward(gv.menu_button.modulate.a, 0.0 if hide else 1.0, delta * 5.0)
+	var mode := Input.MOUSE_MODE_HIDDEN if hide else Input.MOUSE_MODE_VISIBLE
+	if Input.mouse_mode != mode:
+		Input.mouse_mode = mode
+
+# --- pages -----------------------------------------------------------------------
+
+# multiples of 320x240 that fit the screen: halves up to 4, then whole ones
+func times() -> Array:
+	var area := DisplayServer.screen_get_usable_rect(get_window().current_screen).size
+	var out := []
+	var t := 1.5
+	while LINES.x * t <= area.x and LINES.y * t <= area.y:
+		out.append(t)
+		t += 0.5 if t < 4.0 else 1.0
+	return out
+
+static func times_text(t: float) -> String:
+	return ("%d배" % int(t)) if t == floorf(t) else "%.1f배" % t
+
+# 게임 창, for the in-game screen page
+func build_window(body: VBoxContainer, changed: Callable) -> void:
+	var win := get_window()
+	# the window manager answers a moment later
+	var later := func():
+		await get_tree().create_timer(0.25).timeout
+		changed.call()
+	body.add_child(UI.section("게임 창"))
+	var list := []
+	for t in times():
+		var size := Vector2i(Vector2(LINES) * t)
+		list.append(UI.chip(times_text(t), win.mode == Window.MODE_WINDOWED and win.size == size, func():
+			set_window_size(size)
+			later.call()))
+	list.append(UI.chip("전체 화면", is_full(), func():
+		toggle_full()
+		later.call()))
+	body.add_child(UI.chips(list))
+	body.add_child(UI.caption("창 가장자리를 끌면 아무 크기로나 바뀌고, 그림도 그만큼 커집니다. 전체 화면은 F11이나 Alt+Enter로도 켜고 끕니다."))
+	body.add_child(UI.section("게임 중 창 제목줄"))
+	var set_title := func(value: String):
+		Omni.settings["titlebar"] = value
+		Omni.save_settings()
+		apply_title()
+		later.call()
+	body.add_child(UI.chips([
+		UI.chip("숨기기", hides_title(), func(): set_title.call("hide")),
+		UI.chip("보이기", not hides_title(), func(): set_title.call("show"))]))
+	if hides_title():
+		body.add_child(UI.caption("Alt를 누른 채 끌면 창이 움직이고, 가장자리를 끌면 크기가 바뀝니다."))
+
+# 글자와 버튼 크기, for the launcher's defaults
+func build_ui_size(body: VBoxContainer, changed: Callable) -> void:
+	body.add_child(UI.section("글자와 버튼 크기"))
+	var now := int(Omni.settings.get("ui_size", 0))
+	body.add_child(UI.chips(UI_SIZES.map(func(s): return UI.chip(s[1], now == s[0], func():
+		Omni.settings["ui_size"] = s[0]
+		Omni.save_settings()
+		app.setup_ui_scale()
+		changed.call()))))
+
+# How large the app's units are: as chosen, else by the screen, like
+# Godot's own editor does it (X11 has no scale to ask for)
+static func ui_scale() -> float:
+	var chosen := int(Omni.settings.get("ui_size", 0))
+	if chosen > 0:
+		return chosen / 100.0
+	var least := mini(DisplayServer.screen_get_size().x, DisplayServer.screen_get_size().y)
+	if DisplayServer.screen_get_dpi() >= 192 and least >= 1400:
+		return 2.0
+	return 1.5 if least >= 1700 else 1.0

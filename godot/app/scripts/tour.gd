@@ -382,7 +382,7 @@ func note(what: String, ok: bool, detail := "") -> void:
 
 # back, forward, the recording playing again, taking over, ahead of now
 func jog_test(gv: GameView) -> void:
-	if gv.jog == null:
+	if gv.jog == null or gv.touch == null:
 		return
 	var jog := gv.jog
 	gv.set_process(false)

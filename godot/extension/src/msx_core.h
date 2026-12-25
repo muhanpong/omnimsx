@@ -71,6 +71,10 @@ public:
 	void set_turbo(int code, bool is_key, int half_frames);
 	// what is in an MSX joystick port (retro_set_controller_port_device)
 	void set_port_device(int port, int device);
+	// the MSX mouse, when that is in port 1: motion in MSX dots since the
+	// last call, and its two buttons (0 left, 1 right)
+	void move_mouse(double dx, double dy);
+	void set_mouse_button(int button, bool pressed);
 	PackedStringArray get_log() const;
 	void set_crash_file(const String& path);
 	void note(const String& text);  // log + crash record, before start()       // the core's last log lines
@@ -132,6 +136,9 @@ private:
 	std::atomic<int> audio_peak{0};
 
 	std::atomic<uint32_t> pad_state{0};
+	std::atomic<uint32_t> mouse_buttons{0};
+	std::mutex mouse_mutex;
+	double mouse_dx = 0.0, mouse_dy = 0.0;  // not fetched by the core yet
 	// on the core's thread: pad buttons, and keys from TURBO_KEY + RETROK_*
 	static constexpr int TURBO_KEY = 0x1000;
 	struct Turbo { int half = 0; int count = 0; bool down = false; };
