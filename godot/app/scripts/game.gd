@@ -1218,13 +1218,19 @@ func cart_in(slot: String) -> Dictionary:
 		return {}
 	return {"slot": slot, "path": media.path_in(slot), "mapper": str(r.result).get_slice(" ", 0)}
 
+# The file the game starts with, when that is a cartridge. Only this one is
+# the game's own: any other ROM is one beside it, even of the same item.
+func own_cart() -> String:
+	return game.files[0] if game.kind == "rom" and not game.files.is_empty() else ""
+
 # The game's own cartridge, wherever it is plugged in
 func game_cart() -> Dictionary:
-	if game.kind != "rom" or game.files.is_empty():
+	var own := own_cart()
+	if own == "":
 		return {}
 	for slot in Media.CARTS:
 		var c := cart_in(slot)
-		if not c.is_empty() and c.path == game.files[0]:
+		if not c.is_empty() and c.path == own:
 			return c
 	return {}
 
@@ -1233,13 +1239,13 @@ func game_cart() -> Dictionary:
 # ROMs plugged in beside it are in "romtypes", by file.
 func chosen_mapper(path: String) -> String:
 	var rec := Omni.game_record(game.key)
-	if path in game.files:
+	if path == own_cart():
 		return rec.get("romtype", "")
 	return rec.get("romtypes", {}).get(Media.to_record(path), "")
 
 func keep_mapper(path: String, id: String) -> void:
 	var rec := Omni.game_record(game.key)
-	if path in game.files:
+	if path == own_cart():
 		rec["romtype"] = id
 	else:
 		var others: Dictionary = rec.get("romtypes", {})

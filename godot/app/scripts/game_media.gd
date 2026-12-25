@@ -249,7 +249,7 @@ func trade(a: String, b: String) -> Dictionary:
 # the extensions are: {name: slot}
 func places() -> Dictionary:
 	var out := {}
-	var own: String = gv.game.files[0] if gv.game.kind == "rom" and not gv.game.files.is_empty() else ""
+	var own := gv.own_cart()
 	for s in slots():
 		if s[2] != "rom":
 			continue
@@ -266,7 +266,7 @@ func places() -> Dictionary:
 # the game's own cartridge out it is another game that is played: not kept.
 func keep_carts() -> void:
 	var where := places()
-	if gv.game.kind == "rom" and not gv.game.files.is_empty() and not where.has("game"):
+	if gv.own_cart() != "" and not where.has("game"):
 		return
 	keep_places(where)
 
@@ -408,7 +408,7 @@ func build(body: VBoxContainer) -> void:
 				if c.is_empty():
 					sub = "확장"
 				else:
-					sub = ("이 게임 · " if c.path in gv.game.files else "") + "매퍼 " + c.mapper
+					sub = ("이 게임 · " if c.path == gv.own_cart() else "") + "매퍼 " + c.mapper
 		elif s[2] == "tape" and name != EMPTY:
 			sub = tape_text()
 		var row := UI.row(s[1] + ": " + name, sub, "", func(): open_slot(s[0]))
