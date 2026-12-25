@@ -177,3 +177,14 @@ svg.chevi { width:18px; height:18px; vertical-align:-4px; margin-left:2px; color
 .seg.scrollseg { flex-wrap:nowrap; overflow-x:auto; scrollbar-width:none; }
 .seg.scrollseg::-webkit-scrollbar { display:none; }
 .seg.scrollseg button { flex:none; min-width:0; padding:0 14px; white-space:nowrap; }
+
+/* Desktop: a file dragged over the window. Only the edge lights up; the
+   words sit at the bottom, nothing covers the library. */
+body.dropping::after { content:""; position:fixed; inset:6px; border:2px dashed var(--accent); border-radius:var(--r-card); pointer-events:none; z-index:50; }
+body.dropping::before { content:"놓으면 종류별로 정리해 넣습니다"; position:fixed; left:50%; top:14px; transform:translateX(-50%); white-space:nowrap;
+  padding:8px 14px; border-radius:var(--r-pill); background:var(--accent-tint); border:1px solid var(--accent-line); color:var(--accent); font-size:var(--t-small); pointer-events:none; z-index:51; }
+/* A quiet one-line suggestion above the library (openMSX folder found). */
+.quietrow { margin:12px 20px 0; display:flex; align-items:center; gap:8px; border:1px solid var(--line); border-radius:var(--r-card); padding:0 4px 0 14px; }
+.quietrow .rowbtn { width:auto; flex:1; border:0; min-height:var(--hit); display:flex; flex-direction:column; align-items:flex-start; justify-content:center; gap:2px; }
+.quietrow .title { font-size:var(--t-small); }
+.textbtn { border:0; background:transparent; color:var(--mute); font-size:var(--t-small); min-height:var(--hit); padding:0 12px; }

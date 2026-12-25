@@ -23,3 +23,9 @@ serde = { version = "1.0", features = ["derive"] }
 log = "0.4"
 tauri = { version = "2.13.0", features = [] }
 tauri-plugin-log = "2"
+
+# Desktop file intake (drag and drop, openMSX folder): sha1 and zip.
+# MIT-licensed choices, as on GPL-2.0-only openMSX (no Apache-2.0-only crates).
+[target.'cfg(not(target_os = "android"))'.dependencies]
+sha1_smol = "1"
+zip = { version = "2", default-features = false, features = ["deflate"] }
