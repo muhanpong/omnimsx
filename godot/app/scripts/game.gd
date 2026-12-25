@@ -77,10 +77,10 @@ func _ready() -> void:
 	# hold the menu button: the common moves without opening the menu
 	Hold.attach(menu_button, func(): return [
 		["빠른 저장", func():
-			var r := cmd("savestate " + quick_name())
+			var r := save_quick()
 			show_toast("저장했습니다" if r.ok else "저장 실패")],
 		["빠른 불러오기", func():
-			if not FileAccess.file_exists(Omni.user_dir + "/savestates/" + quick_name() + ".oms"):
+			if not has_state(quick_name()):
 				show_toast("저장된 상태가 없습니다")
 				return
 			cmd("savestate " + game.key + "_undo")
@@ -156,6 +156,7 @@ func _notification(what: int) -> void:
 		if not paused:
 			set_paused(true)
 		cmd("savestate " + Omni.autosave_name(game.key))
+		cmd("store_machine_status -wait")   # on disk before the copy
 		core.note("*** backgrounded")
 		Omni.sync_up()
 	elif what == NOTIFICATION_APPLICATION_RESUMED:
@@ -192,6 +193,7 @@ func start_core() -> void:
 		return
 	running = true
 	Omni.game_running = true
+	apply_sound_thread()
 	if Omni.game_record(game.key).get("romtype", "") != "":
 		set_mapper(Omni.game_record(game.key).romtype, true)
 	var media_failed: String = media.start()
@@ -325,8 +327,35 @@ func perf_page() -> Dictionary:
 		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		body.add_child(l)
 		body.add_child(UI.caption("코어가 MSX 한 프레임을 만드는 데 걸린 시간입니다. 100%를 넘으면 게임이 느려지거나 소리가 끊깁니다. 터치와 메뉴는 따로 돌아서 그대로입니다."))
-		body.add_child(UI.chips([UI.chip("게임하며 10초 재기", false, perf_run)])),
+		body.add_child(UI.chips([UI.chip("게임하며 10초 재기", false, perf_run)]))
+		body.add_child(UI.section("소리 계산 (시험)"))
+		body.add_child(UI.chips([
+			UI.chip("화면과 함께", not sound_thread(), func(): set_sound_thread(false)),
+			UI.chip("따로 (스레드)", sound_thread(), func(): set_sound_thread(true))]))
+		body.add_child(UI.caption("따로 계산하면 한 프레임이 빨리 끝나지만 배터리를 더 쓸 수 있습니다. 소리는 같습니다. 바꿔 가며 같은 장면을 재 보세요."))
+		for on in [false, true]:
+			if perf_by_sound.has(on):
+				var m := UI.label("%s: %s" % ["따로" if on else "화면과 함께", perf_by_sound[on]], 14, UI.FG2)
+				m.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				body.add_child(m),
 		"related": [["소리", func(): pages.push(audio_page())], ["진단 기록", func(): show_diagnostics("진단 기록")]]}
+
+# last measurement of each way to calculate the sound, to compare them
+var perf_by_sound := {}
+
+func sound_thread() -> bool:
+	return Omni.settings.get("sound_thread", false)
+
+func apply_sound_thread() -> void:
+	var r := cmd("set sound_thread " + ("on" if sound_thread() else "off"))
+	core.note("sound thread: " + str(r.result))
+
+func set_sound_thread(on: bool) -> void:
+	Omni.settings["sound_thread"] = on
+	Omni.save_settings()
+	apply_sound_thread()
+	core.reset_perf()   # don't mix both in one number
+	pages.refresh()
 
 func perf_run() -> void:
 	set_paused(false)
@@ -336,6 +365,8 @@ func perf_run() -> void:
 		if not running:
 			return
 		set_paused(true)
+		perf_by_sound[sound_thread()] = perf_summary()
+		core.note("perf, sound thread %s: %s" % ["on" if sound_thread() else "off", perf_summary()])
 		pages.push(perf_page())
 		pages.result("10초 측정 끝", []))
 
@@ -351,6 +382,7 @@ func diagnostics_text() -> String:
 	lines.append("machine: " + Omni.machine_for(game))
 	lines.append("audio: " + audio_summary())
 	lines.append("perf: " + perf_summary())
+	lines.append("sound thread: %s %s" % [sound_thread(), str(perf_by_sound)])
 	if jog != null:
 		lines.append("jog shuttle: " + jog.summary())
 	lines.append("user folder: " + Omni.folder_label() + (" (mirror " + Omni.user_dir + ")" if Omni.android != null else ""))
@@ -707,6 +739,30 @@ func quick_name() -> String:
 
 var reset_pending := false
 
+# The core copies a state in a moment and writes it to disk behind the game,
+# so a failing disk shows up only later.
+func save_quick() -> Dictionary:
+	var r := cmd("savestate " + quick_name())
+	if r.ok:
+		watch_save(quick_name())
+	return r
+
+func watch_save(state: String) -> void:
+	while true:
+		await get_tree().create_timer(0.5).timeout
+		if not running:
+			return
+		var r := cmd("savestate_status " + state)
+		if not r.ok:
+			core.note("save failed: " + str(r.result))
+			show_toast("저장하지 못했습니다. 저장 공간을 확인해 주세요", 6.0)
+		if r.result != "writing":
+			return
+
+func has_state(state: String) -> bool:
+	cmd("savestate_status " + state + " -wait")
+	return FileAccess.file_exists(Omni.user_dir + "/savestates/" + state + ".oms")
+
 func do_reset() -> void:
 	if jog != null:
 		jog.take_over()
@@ -715,13 +771,13 @@ func do_reset() -> void:
 	set_paused(false)
 
 func do_save() -> void:
-	var r := cmd("savestate " + quick_name())
+	var r := save_quick()
 	pages.result("저장했습니다" if r.ok else "저장 실패", [["불러오기", do_load]] if r.ok else [])
 
 # Loading replaces the running machine: what was on screen goes to
 # <game>_undo first, and the result line offers to go back to it.
 func do_load() -> void:
-	if not FileAccess.file_exists(Omni.user_dir + "/savestates/" + quick_name() + ".oms"):
+	if not has_state(quick_name()):
 		pages.result("저장된 상태가 없습니다", [["지금 저장", do_save]])
 		return
 	cmd("savestate " + game.key + "_undo")

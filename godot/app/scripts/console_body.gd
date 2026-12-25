@@ -158,10 +158,10 @@ func quick_menu() -> Control:
 	grid.add_theme_constant_override("v_separation", 8)
 	var items := [
 		["save", "상태 저장", func():
-			var r: Dictionary = gv.cmd("savestate " + gv.quick_name())
+			var r: Dictionary = gv.save_quick()
 			gv.show_toast("저장했습니다" if r.ok else "저장 실패")],
 		["load", "불러오기", func():
-			if not FileAccess.file_exists(Omni.user_dir + "/savestates/" + gv.quick_name() + ".oms"):
+			if not gv.has_state(gv.quick_name()):
 				gv.show_toast("저장된 상태가 없습니다")
 				return
 			gv.cmd("savestate " + gv.game.key + "_undo")

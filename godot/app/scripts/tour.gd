@@ -694,7 +694,7 @@ func run(r: Node, d: String) -> void:
 	Omni.settings.screen = "sharp"
 	gv.apply_screen_mode()
 	var loaded: Dictionary = gv.cmd("loadstate " + gv.quick_name())
-	print("load ok: ", loaded.ok)
+	print("load ok: ", loaded.ok, ", state on disk: ", gv.has_state(gv.quick_name()))
 	# extensions live: plug one in and out from the menu
 	gv.set_paused(true)
 	gv.pages.push(gv.machine_page())
@@ -711,6 +711,18 @@ func run(r: Node, d: String) -> void:
 	await shot("14-audio")
 	gv.pages.push(gv.perf_page())
 	print("perf: ", gv.perf_summary())
+	# the sound on its own thread, stays on for the rest of the tour
+	for on in [false, true]:
+		gv.set_sound_thread(on)
+		gv.set_paused(false)
+		gv.set_process(true)
+		await root.get_tree().create_timer(1.0).timeout
+		gv.set_process(false)
+		gv.set_paused(true)
+		gv.perf_by_sound[on] = gv.perf_summary()
+		print("sound thread: ", gv.cmd("set sound_thread").result, " ", gv.perf_by_sound[on])
+	gv.pages.reset(gv.root_page())
+	gv.pages.push(gv.perf_page())
 	await shot("18-perf")
 	# a second video chip: VDP output switch (V99x8 / V9990)
 	gv.set_extension("gfx9000", true)

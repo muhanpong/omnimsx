@@ -15,13 +15,13 @@ on:
     inputs:
       openmsx_ref:
         description: openMSX fork branch or commit
-        default: claude/project-thread-xh0axb
+        default: claude/project-thread-uudi86
 
 env:
   OPENMSX_REPO: muhanpong/openMSX-maxiwamoto
   # Back to topic/libretro once openMSX-maxiwamoto#2 (reverse goto -preview,
   # which the jog shuttle needs) and #3 (Y8960 v0.9.22) are merged there.
-  OPENMSX_REF: ${{ inputs.openmsx_ref || 'claude/project-thread-xh0axb' }}
+  OPENMSX_REF: ${{ inputs.openmsx_ref || 'claude/project-thread-uudi86' }}
   GODOT_VERSION: 4.5-stable
   NDK_VERSION: 27.2.12479018
 
@@ -135,7 +135,8 @@ jobs:
           export OMNIMSX_CORE=$PWD/godot/app/bin/linux/openmsx_libretro.so OMNIMSX_HOME=$PWD/home OMNIMSX_SHOT=$PWD/shots OMNIMSX_TYPE="ci ok"
           timeout 300 xvfb-run -s '-screen 0 1280x800x24' ~/godot/godot --path godot/app --rendering-driver opengl3 --audio-driver Dummy | tee run.log
           grep -q "cmd machine_info config_name -> ok=true" run.log
-          grep -q "load ok: true" run.log
+          grep -q "load ok: true, state on disk: true" run.log
+          grep -q "sound thread: true .* 넘친 프레임 " run.log
           grep -q "gamepad: U D L R A A B B - R UR -" run.log
           grep -q "start: menu true, held in menu 0, closed true" run.log
           grep -q "unplugged: held L -> 0" run.log
