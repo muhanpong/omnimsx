@@ -362,6 +362,12 @@ pub fn args_for(root: &Path, sys: Option<&Path>, ui: Option<&Path>, args: &Launc
     out
 }
 
+/// The entries of a search path list that are not in dir; None if none is.
+fn outside_dir(paths: &std::ffi::OsStr, dir: &Path) -> Option<std::ffi::OsString> {
+    let keep: Vec<PathBuf> = std::env::split_paths(paths).filter(|p| !p.as_os_str().is_empty() && !p.starts_with(dir)).collect();
+    if keep.is_empty() { None } else { std::env::join_paths(keep).ok() }
+}
+
 pub fn launch(app: &tauri::AppHandle, root: PathBuf, args: LaunchArgs) -> Result<(), String> {
     if RUNNING.swap(true, Ordering::SeqCst) {
         return Err("게임이 이미 실행 중입니다".into());
@@ -393,6 +399,15 @@ pub fn launch(app: &tauri::AppHandle, root: PathBuf, args: LaunchArgs) -> Result
         cmd.env("OPENMSX_USER_DATA", &user_data);
         if let Some(s) = &sys {
             cmd.env("OPENMSX_SYSTEM_DATA", s);
+        }
+        // The AppImage points LD_LIBRARY_PATH at the libraries it carries for
+        // the launcher. openMSX has its own linked in and uses the system's
+        // OpenGL driver, which must get the system's libraries.
+        if let (Some(dir), Some(paths)) = (std::env::var_os("APPDIR"), std::env::var_os("LD_LIBRARY_PATH")) {
+            match outside_dir(&paths, Path::new(&dir)) {
+                Some(p) => cmd.env("LD_LIBRARY_PATH", p),
+                None => cmd.env_remove("LD_LIBRARY_PATH"),
+            };
         }
         // openMSX's output: ui/openmsx-log.txt (as on Android), for 진단 정보
         // and for the error shown when it stops at once. stderr goes there
@@ -522,6 +537,14 @@ mod tests {
         assert!(v.contains(&"catch {set scanline {20}}".to_string()));
         assert!(!v.iter().any(|a| a.contains("bad key")));
         assert!(v.last().unwrap().contains("loadstate {a_auto}"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn openmsx_gets_no_appimage_libraries() {
+        let dir = Path::new("/tmp/.mount_Omni");
+        assert_eq!(outside_dir("/tmp/.mount_Omni/usr/lib/:/tmp/.mount_Omni/lib64/:".as_ref(), dir), None);
+        assert_eq!(outside_dir("/tmp/.mount_Omni/usr/lib/:/opt/x/lib".as_ref(), dir), Some("/opt/x/lib".into()));
     }
 
     #[test]

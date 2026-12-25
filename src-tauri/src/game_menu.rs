@@ -363,14 +363,21 @@ pub fn read_output(app: tauri::AppHandle, s: Arc<Session>, mut from: impl Read, 
     s.end();
 }
 
+/// The commands every start sends (omnimsx-start.tcl).
+fn start_commands() -> impl Iterator<Item = &'static str> {
+    include_str!("omnimsx-start.tcl").lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#'))
+}
+
 /// After start: follow setting changes, then what openMSX does by itself
 /// when no controller is attached (renderer, power).
 pub fn start(s: Arc<Session>) {
     std::thread::spawn(move || {
-        s.cmd("openmsx_update enable setting");
-        s.cmd("catch {openmsx_update enable status}");
-        s.cmd("if {$renderer eq \"none\"} {set renderer [lindex [openmsx_info setting renderer] 1]}");
-        s.cmd("set power on");
+        for c in start_commands() {
+            let (ok, r) = s.cmd(c);
+            if !ok {
+                eprintln!("openMSX start: {c}: {r}");
+            }
+        }
         // Auto save every 2 minutes while playing (Android: autoTick).
         loop {
             std::thread::sleep(AUTO_EVERY);
