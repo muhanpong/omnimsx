@@ -114,7 +114,63 @@ func touch_stick_test(gv: GameView) -> void:
 		await root.get_tree().process_frame
 	print("touch stick: lands from %.1f, redrawn %s, border changes %d, 8 directions %s, let go from %.1f to %.1f, held %d" % [
 		landed, followed >= 18, changes, not false in around, left, (t.knob + t.slip).length() / r, held])
+	# the smallest push that counts, and the dead zone setting
+	var starts := []
+	for dead in [0.15, 0.4]:
+		Omni.settings.stick_dead = dead
+		thumb(gv, Vector2.ZERO, "down")
+		for i in 100:
+			thumb(gv, Vector2(t.pad_radius * (i + 0.5) / 100.0, 0), "drag")
+			if not t.pad_dir.is_empty():
+				starts.append(i)
+				break
+		thumb(gv, Vector2.ZERO, "up")
+	Omni.settings.erase("stick_dead")
+	print("dead zone: starts at %s" % [starts])
+	# floating: no direction on landing, off-centre landing does not matter,
+	# and after a far push a short way back already turns round
+	Omni.settings.pad = "float"
+	var zone := t.float_zone()
+	var land := zone.get_center() - t.pad_center + Vector2(-20, 25)
+	thumb(gv, land, "down")
+	var quiet := t.pad_dir.is_empty()
+	thumb(gv, land + Vector2(-t.pad_radius * 0.17, 0), "drag")
+	var first := t.pad_dir.duplicate()
+	thumb(gv, land + Vector2(t.pad_radius * 1.5, 0), "drag")
+	var far := t.pad_dir.duplicate()
+	thumb(gv, land + Vector2(t.pad_radius * 0.9, 0), "drag")
+	var back := t.pad_dir.duplicate()
+	await shot("06j-float")
+	thumb(gv, land, "up")
+	Omni.settings.stick_dead = 0.5
+	thumb(gv, land, "down")
+	thumb(gv, land + Vector2(t.pad_radius * 0.65, 0), "drag")
+	var wide := t.pad_dir == [TouchPad.RIGHT]
+	thumb(gv, land, "up")
+	Omni.settings.erase("stick_dead")
+	for i in 60:
+		await root.get_tree().process_frame
+	print("floating stick: quiet %s, left %s, right %s, back %s, home %s, held %d, clear of B %s, dead zone 50 %s" % [
+		quiet, first == [TouchPad.LEFT], far == [TouchPad.RIGHT], back == [TouchPad.LEFT],
+		t.center == t.pad_center and t.base_slip == Vector2.ZERO, t.held.size(),
+		t.hit(t.a_center) == TouchPad.A and t.hit(t.b_center) == TouchPad.B and not zone.has_point(t.b_center), wide])
+	Omni.settings.pad = "round"
+	var parts := []
+	for i in 8:
+		var dir := Vector2.RIGHT.rotated(i * PI / 4.0)
+		thumb(gv, dir * t.pad_radius * 0.7, "down")
+		parts.append(t.pad_dir == TouchPad.directions(dir))
+		if i == 7:
+			await shot("06k-round")
+		thumb(gv, dir * t.pad_radius * 0.7, "up")
+	print("round pad: 8 directions %s, held %d" % [not false in parts, t.held.size()])
 	t.draw.disconnect(count)
+	Omni.settings.pad = "float"
+	gv.set_paused(true)
+	gv.pages.push(gv.controls_page())
+	await shot("06l-controls")
+	gv.pages.back()
+	gv.set_paused(false)
 	Omni.settings.pad = "dpad"
 
 # PSG register 14, bits 0-5 (0 = pressed): up, down, left, right, A, B
@@ -146,7 +202,7 @@ func gamepad_test(gv: GameView) -> void:
 		# default: lit up in portrait, out of the way sideways
 		print("touch pad with gamepad: portrait %s, shown %s" % [gv.is_portrait(), gv.touch.visible])
 		await shot("06h-gamepad")
-		for style in ["dpad", "stick"]:
+		for style in ["dpad", "round", "stick", "float"]:
 			Omni.settings.pad = style
 			gv.set_gamepad_view("show")
 			stick(0.7, -0.7)

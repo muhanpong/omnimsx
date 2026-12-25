@@ -12,7 +12,7 @@ signal pressing        # just before a button goes down in the game
 signal used            # a button or the stick moved
 signal menu_pressed    # Start
 
-const DEADZONE := 0.5
+const DEAD_ZONE := 0.5  # Omni.settings.gamepad_dead
 const BUTTONS := {
 	JOY_BUTTON_DPAD_UP: TouchPad.UP, JOY_BUTTON_DPAD_DOWN: TouchPad.DOWN,
 	JOY_BUTTON_DPAD_LEFT: TouchPad.LEFT, JOY_BUTTON_DPAD_RIGHT: TouchPad.RIGHT,
@@ -24,6 +24,7 @@ var core: MsxCore
 var touch: TouchPad  # shows this pad's input, and may hold the same buttons; or null
 var devices := {}   # device id -> name
 var muted := {}     # [device, button] pressed in a menu: not the game's until let go
+var tilted := {}    # device id -> true: its stick is past the dead zone
 var held := {}      # RetroPad button -> true, as last told to the core
 
 func _init(c: MsxCore) -> void:
@@ -35,6 +36,9 @@ func _ready() -> void:
 	mute()
 	Input.joy_connection_changed.connect(on_connection)
 
+static func dead_zone() -> float:
+	return clampf(float(Omni.settings.get("gamepad_dead", DEAD_ZONE)), 0.1, 0.8)
+
 # some pads give no name
 static func name_of(id: int) -> String:
 	var n := Input.get_joy_name(id).strip_edges()
@@ -45,6 +49,7 @@ func on_connection(id: int, on: bool) -> void:
 		devices[id] = name_of(id)
 		connected.emit(devices[id])
 	elif devices.erase(id):
+		tilted.erase(id)
 		poll()
 		if devices.is_empty():
 			disconnected.emit()
@@ -53,7 +58,7 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventJoypadButton and event.pressed:
 		if event.button_index == JOY_BUTTON_START:
 			menu_pressed.emit()
-	elif not (event is InputEventJoypadMotion and absf(event.axis_value) > DEADZONE):
+	elif not (event is InputEventJoypadMotion and absf(event.axis_value) > maxf(dead_zone(), 0.3)):
 		return
 	if not devices.has(event.device):
 		devices[event.device] = name_of(event.device)
@@ -70,7 +75,10 @@ func poll() -> void:
 			elif not muted.has([id, b]):
 				now[BUTTONS[b]] = true
 		var stick := Vector2(Input.get_joy_axis(id, JOY_AXIS_LEFT_X), Input.get_joy_axis(id, JOY_AXIS_LEFT_Y))
-		if stick.length() > DEADZONE:
+		if stick.length() <= dead_zone() * (0.85 if tilted.has(id) else 1.0):
+			tilted.erase(id)
+		else:
+			tilted[id] = true
 			dir = stick.limit_length(1.0)
 			for b in TouchPad.directions(stick):
 				now[b] = true

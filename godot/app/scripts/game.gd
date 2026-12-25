@@ -617,10 +617,26 @@ func preview() -> void:
 		core.run_frames(2)
 
 const HDD_LOCKED := "하드디스크 내용이 저장 뒤에 바뀌어 읽기만 됩니다 (미디어 › 하드디스크)"
-const PAD_STYLES := {"dpad": "십자키", "stick": "아날로그 스틱"}
+const PAD_STYLES := {"dpad": "십자키", "round": "원형 8방향", "stick": "아날로그 스틱", "float": "플로팅 스틱"}
+const PAD_NOTES := {
+	"dpad": "십자 모양 방향키입니다. 두 방향 사이를 누르면 대각선입니다.",
+	"round": "여덟 방향이 같은 크기로 나뉜 둥근 방향키입니다. 대각선도 바로 누를 수 있습니다.",
+	"stick": "스틱이 제자리에 있고 손잡이가 엄지를 따라 움직입니다.",
+	"float": "왼쪽 아래 빈 곳 어디든 엄지를 대면 거기가 스틱의 가운데가 됩니다. 멀리 밀면 스틱이 따라와서 방향을 되돌릴 때 바로 반응합니다."}
 
-# Touch controls: the left pad as a D-pad or an analog-style stick (both
-# give the MSX joystick its 8 directions)
+# a dead zone in percent, taken over while the thumb moves the slider
+func dead_zone_slider(body: VBoxContainer, title: String, key: String, now: float, lo: int, hi: int) -> void:
+	body.add_child(UI.section("%s · %d%%" % [title, roundi(now * 100)]))
+	var head: Label = body.get_child(-1)
+	var bar := UI.slider(lo, hi, 1, roundi(now * 100))
+	bar.value_changed.connect(func(v):
+		Omni.settings[key] = v / 100.0
+		head.text = "%s · %d%%" % [title, int(v)])
+	bar.drag_ended.connect(func(_changed): Omni.save_settings())
+	body.add_child(bar)
+
+# Touch controls: the left pad as a D-pad (cross or round) or a stick (fixed
+# or floating); all give the MSX joystick its 8 directions
 func controls_page() -> Dictionary:
 	return {"title": "조작", "build": func(body: VBoxContainer):
 		body.add_child(UI.section("왼쪽 패드"))
@@ -630,10 +646,14 @@ func controls_page() -> Dictionary:
 				Omni.settings.pad = id
 				Omni.save_settings()
 				if touch != null:
-					touch.queue_redraw()
+					touch.release_all()
 				pages.refresh()))
 		body.add_child(UI.chips(items))
-		body.add_child(UI.caption("어느 쪽이든 MSX 조이스틱의 8방향으로 들어갑니다. 스틱은 엄지를 따라 움직입니다."))
+		var pad: String = Omni.settings.get("pad", "dpad")
+		body.add_child(UI.caption(PAD_NOTES.get(pad, "") + " 어느 것이든 MSX 조이스틱의 8방향으로 들어갑니다."))
+		if pad in ["stick", "float"]:
+			dead_zone_slider(body, "스틱 데드존", "stick_dead", TouchPad.dead_zone(), 5, 50)
+			body.add_child(UI.caption("가운데에서 이만큼 밀어야 방향이 들어갑니다. 작으면 살짝만 밀어도 반응하고, 크면 엄지를 얹어 둬도 움직이지 않습니다. 처음 값은 15%입니다."))
 		if touch == null:
 			body.add_child(UI.caption("터치 화면에서만 보입니다."))
 		if jog != null:
@@ -647,6 +667,8 @@ func controls_page() -> Dictionary:
 		body.add_child(UI.caption(("연결됨: " + pads) if pads != "" else "연결된 게임패드가 없습니다. 휴대폰이나 PC의 블루투스 설정에서 먼저 연결해 주세요."))
 		body.add_child(UI.caption("방향키나 왼쪽 스틱 = 방향, A·X = 트리거 A, B·Y = 트리거 B, START = 메뉴. MSX 조이스틱 1번으로 들어갑니다."))
 		body.add_child(UI.caption("메뉴에서: " + PadNav.HINT))
+		dead_zone_slider(body, "게임패드 스틱 데드존", "gamepad_dead", Gamepad.dead_zone(), 10, 80)
+		body.add_child(UI.caption("손을 뗐는데도 저절로 움직이면 크게, 더 빨리 반응하게 하려면 작게 해 주세요. 처음 값은 50%입니다."))
 		if touch != null:
 			var view: String = Omni.settings.get("gamepad_view", "auto")
 			body.add_child(UI.section("게임패드를 쓸 때 화면 패드"))
@@ -1258,6 +1280,7 @@ func handheld() -> void:
 	if full:
 		screen.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		return
+	touch.side_width = 0.0 if portrait else 1.0
 	if not portrait:
 		# landscape (theme 4, wide): picture in a bezel in the middle,
 		# the pad on the left and A/B on the right side of the body
@@ -1269,6 +1292,7 @@ func handheld() -> void:
 		bezel.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
 		bezel.position = Vector2((size.x - lw) / 2.0, m / 2.0)
 		bezel.size = Vector2(lw, lh)
+		touch.side_width = maxf(1.0, bezel.position.x)
 		screen.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
 		screen.position = bezel.position + Vector2(frame, top)
 		screen.size = Vector2(lw - frame * 2, ph)
