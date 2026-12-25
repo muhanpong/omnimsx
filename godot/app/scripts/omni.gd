@@ -892,7 +892,5 @@ func build_mapper_body(body: VBoxContainer, current: String, chosen: String, pic
 	body.add_child(UI.chips(common))
 	body.add_child(UI.caption("게임이 깨지거나 멈추면 다른 매퍼를 골라 보세요. 고른 매퍼는 이 게임에 기억됩니다."))
 	body.add_child(UI.section("모든 매퍼 (%d개)" % romtypes.size()))
-	for t in romtypes:
-		if t.id in COMMON_MAPPERS:
-			continue
-		body.add_child(UI.row(t.id, t.name, "지금" if t.id == chosen else "", func(): pick.call(t.id)))
+	AzIndex.fill(body, romtypes.filter(func(t): return not t.id in COMMON_MAPPERS), func(t): return t.id, func(t):
+		return UI.row(t.id, t.name, "지금" if t.id == chosen else "", func(): pick.call(t.id)))
