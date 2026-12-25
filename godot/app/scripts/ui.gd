@@ -191,6 +191,23 @@ static func button(text: String, cb: Callable) -> Button:
 	b.pressed.connect(cb)
 	return b
 
+# text to read in full, not to press: like a row that does nothing, but it
+# wraps instead of being cut
+static func info(main: String, sub: String) -> Control:
+	var p := PanelContainer.new()
+	var b := box(Color(SURFACE, 0.5), 12, LINE, 16)
+	b.content_margin_top = 10
+	b.content_margin_bottom = 10
+	p.add_theme_stylebox_override("panel", b)
+	p.mouse_filter = Control.MOUSE_FILTER_PASS
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 2)
+	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	v.add_child(label(main, 16, FG))
+	v.add_child(label(sub, 13, MUTE))
+	p.add_child(v)
+	return p
+
 # a full-width row: title, optional sub line, optional value on the right,
 # and what the row does: goes on (chevron) or something else (tail: a toggle)
 static func row(main: String, sub := "", value := "", cb := Callable(), tail: Control = null) -> Button:
