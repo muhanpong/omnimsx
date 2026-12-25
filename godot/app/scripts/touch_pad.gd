@@ -1,12 +1,15 @@
 class_name TouchPad
 extends Control
 # On-screen MSX joystick for touch screens: a direction pad on the left
-# (8 directions from where the thumb is) and triggers A and B on the right.
-# Feeds the core's RetroPad port 1, which the core gives the MSX as
-# joystick port 1 (A = trigger A, B = trigger B). Quiet: thin outlines,
-# filled only while pressed. Multi-touch: each finger is tracked by index.
+# (8 directions from where the thumb is) and triggers A and B on the right,
+# or the buttons of a Mega Drive pad (JoyMega). What a button presses in the
+# MSX is up to Controls. Quiet: thin outlines, filled only while pressed.
+# Multi-touch: each finger is tracked by index. Dragging a button up or down
+# or sideways assigns it or sets its turbo (Flick).
 
 signal pressing   # just before a button goes down
+signal flicking(src: String, flick: Flick, at: Vector2, p: Vector2)  # a drag on a button, still held
+signal flicked(src: String, what: String, steps: int, at: Vector2)   # and let go ("" = taken back)
 
 const UP := 4
 const DOWN := 5
@@ -15,16 +18,16 @@ const RIGHT := 7
 const A := 8
 const B := 0
 
-var core: MsxCore
-var touches := {}        # finger index -> "pad" | A | B
+var controls: Controls
+var touches := {}        # finger index -> "pad" | button
+var flicks := {}         # finger index -> Flick, for the buttons
 var pad_dir := []        # buttons the pad holds now
 var held := {}           # button -> true
 var mirror := {}       # button -> true: what a real gamepad holds, shown like a press
 var mirror_knob := Vector2.ZERO  # its direction, -1..1
 var pad_center := Vector2.ZERO
 var pad_radius := 90.0
-var a_center := Vector2.ZERO
-var b_center := Vector2.ZERO
+var buttons := []        # {id, at, r, name}: the right side; id = RetroPad number
 var button_radius := 46.0
 var knob := Vector2.ZERO  # where the thumb holds the stick, from pad_center
 var slip := Vector2.ZERO  # how far the drawn knob still is from there (it glides when the thumb lands or lets go)
@@ -59,7 +62,7 @@ static func dead_zone() -> float:
 # where a thumb may land for the floating stick: the free room on the left,
 # clear of the console body, the picture and B
 func float_zone() -> Rect2:
-	var right := minf(size.x * 0.5, b_center.x - button_radius * 1.2)
+	var right := minf(size.x * 0.5, buttons_left())
 	var top := top_y()
 	if side_width > 0.0:
 		right = minf(right, maxf(side_width, pad_center.x + pad_radius))
@@ -68,10 +71,22 @@ func float_zone() -> Rect2:
 
 # the top of the controls, so the portrait console body ends above them
 func top_y() -> float:
-	return min(pad_center.y - pad_radius, a_center.y - button_radius) - 16.0
+	return buttons.reduce(func(y, b): return minf(y, b.at.y - b.r), pad_center.y - pad_radius) - 16.0
 
-func _init(c: MsxCore) -> void:
-	core = c
+# where the buttons' touch areas begin
+func buttons_left() -> float:
+	return buttons.reduce(func(x, b): return minf(x, b.at.x - b.r * 1.2), size.x)
+
+func center_of(id: int) -> Vector2:
+	for b in buttons:
+		if b.id == id:
+			return b.at
+	return Vector2.ZERO
+
+func _init(c: Controls) -> void:
+	controls = c
+	controls.changed.connect(func():
+		layout())
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 func _ready() -> void:
@@ -86,20 +101,47 @@ func layout() -> void:
 	button_radius = unit * 0.75
 	var margin := unit * 0.5
 	pad_center = Vector2(margin + pad_radius, s.y - margin - pad_radius)
-	a_center = Vector2(s.x - margin - button_radius, s.y - margin - pad_radius - button_radius * 0.2)
-	b_center = a_center + Vector2(-button_radius * 2.4, button_radius * 0.9)
-	# leave room above A for the menu button (bottom right corner)
-	a_center.y -= unit * 0.9
-	b_center.y -= unit * 0.9
-	if tight:
-		# close to the edges, B more under A than beside it
+	if tight:   # close to the edges
 		pad_center.x = clampf(side_width - pad_radius - 4.0, pad_radius, pad_center.x)
-		a_center.x = s.x - 6.0 - button_radius
-		b_center = a_center + Vector2(-minf(button_radius * 2.4, maxf(button_radius * 1.6, side_width - 12.0 - button_radius * 2.0)), button_radius * 1.6)
+	if controls.mega():
+		mega_buttons(unit, 0.0 if tight else margin)
+	else:
+		# room under A for the menu button (bottom right corner)
+		var a := Vector2(s.x - margin - button_radius, s.y - margin - pad_radius - button_radius * 0.2 - unit * 0.9)
+		var to_b := Vector2(-button_radius * 2.4, button_radius * 0.9)
+		if tight:
+			# B more under A than beside it
+			a.x = s.x - 6.0 - button_radius
+			to_b = Vector2(-minf(button_radius * 2.4, maxf(button_radius * 1.6, side_width - 12.0 - button_radius * 2.0)), button_radius * 1.6)
+		buttons = [{"id": A, "at": a, "r": button_radius, "name": "A"}, {"id": B, "at": a + to_b, "r": button_radius, "name": "B"}]
 	if not "pad" in touches.values():
 		center = pad_center
 		base_slip = Vector2.ZERO
 	queue_redraw()
+
+# A B C in a row rising to the right, X Y Z above them, START (and MODE)
+# on top, in the room right of the pad or of the picture
+func mega_buttons(unit: float, margin: float) -> void:
+	var six := controls.type == Controls.MEGA6
+	var room := side_width if side_width > 1.0 else size.x - pad_center.x - pad_radius * 1.25
+	var r: float = clampf((room - margin * 0.6) / 6.6, 24.0, unit * (0.62 if six else 0.7))
+	button_radius = r
+	var step := r * 2.2
+	var c := Vector2(size.x - margin * 0.5 - r - 2.0, size.y - unit * 0.5 - pad_radius - unit * 0.9)
+	if six:
+		c.y += r * 0.9
+	var low := [1, 0, 8]
+	var high := [10, 9, 11]
+	buttons = []
+	for i in 3:
+		var at := c + Vector2(-(2 - i) * step, (2 - i) * r * 0.3)
+		buttons.append({"id": low[i], "at": at, "r": r, "name": Controls.MEGA_NAMES[low[i]]})
+		if six:
+			buttons.append({"id": high[i], "at": at - Vector2(0, step), "r": r * 0.9, "name": Controls.MEGA_NAMES[high[i]]})
+	var top := c.y - (step if six else 0.0) - r * 2.0
+	buttons.append({"id": 3, "at": Vector2(c.x - step * 0.2, top), "r": r * 0.72, "name": "START"})
+	if six:
+		buttons.append({"id": 2, "at": Vector2(c.x - step * 1.3, top), "r": r * 0.72, "name": "MODE"})
 
 func _input(event: InputEvent) -> void:
 	if not is_visible_in_tree():
@@ -118,6 +160,9 @@ func _input(event: InputEvent) -> void:
 				set_pad(event.position)
 				slip = from - knob
 			else:
+				var f := Flick.new()
+				f.begin(what, event.position, not pad_dir.is_empty())
+				flicks[event.index] = f
 				press(what, true)
 			get_viewport().set_input_as_handled()
 		elif touches.has(event.index):
@@ -132,10 +177,25 @@ func _input(event: InputEvent) -> void:
 				queue_redraw()
 			else:
 				press(what, false)
+				var f: Flick = flicks.get(event.index)
+				flicks.erase(event.index)
+				if f != null:
+					var dragged := f.way != ""
+					var steps := f.steps
+					var got := f.end(what, event.position)
+					if dragged:
+						flicked.emit("t:%d" % what, got, steps, center_of(what))
 			get_viewport().set_input_as_handled()
 	elif event is InputEventScreenDrag and touches.has(event.index):
 		if touches[event.index] is String:
 			set_pad(event.position)
+		elif flicks.has(event.index):
+			var what: int = touches[event.index]
+			var f: Flick = flicks[event.index]
+			if f.move(event.position, controls.turbo_of("t:%d" % what) > 0):
+				press(what, false)   # no longer a press of the game's
+			if f.way != "":
+				flicking.emit("t:%d" % what, f, center_of(what), event.position)
 		get_viewport().set_input_as_handled()
 
 func hit(p: Vector2) -> Variant:
@@ -145,11 +205,14 @@ func hit(p: Vector2) -> Variant:
 			return "pad"
 	elif p.distance_to(pad_center) <= pad_radius * 1.25:
 		return "pad"
-	if p.distance_to(a_center) <= button_radius * 1.2:
-		return A
-	if p.distance_to(b_center) <= button_radius * 1.2:
-		return B
-	return null
+	var best: Variant = null
+	var near := 1.2
+	for b in buttons:
+		var d: float = p.distance_to(b.at) / b.r
+		if d <= near:
+			near = d
+			best = b.id
+	return best
 
 func set_pad(p: Vector2) -> void:
 	var d := p - center
@@ -217,16 +280,14 @@ func press(button: int, down: bool) -> void:
 		held[button] = true
 	else:
 		held.erase(button)
-	# a button a real gamepad also holds stays down
-	if down or not mirror.has(button):
-		core.set_pad(button, down)
+	controls.hold("t:%d" % button, down)
 	queue_redraw()
 
 func release_all() -> void:
-	for b in held.keys():
-		if not mirror.has(b):
-			core.set_pad(b, false)
+	for b in held:
+		controls.hold("t:%d" % b, false)
 	held.clear()
+	flicks.clear()
 	pad_dir = []
 	knob = Vector2.ZERO
 	slip = Vector2.ZERO
@@ -257,21 +318,40 @@ func _draw() -> void:
 		draw_round(depth)
 	else:
 		draw_dpad(depth)
+	for b in buttons:
+		draw_button(b, depth)
+
+func draw_button(b: Dictionary, depth: float) -> void:
+	var src := "t:%d" % b.id
+	var c: Vector2 = b.at
+	var r: float = b.r
+	var down := is_down(b.id)
+	draw_circle(c + Vector2(0, depth * 1.6), r * 1.02, Color(0, 0, 0, 0.30))
+	draw_circle(c + Vector2(0, depth), r, Color(UI.KEY_LIP, 0.72))
+	var face := c + (Vector2(0, depth * 0.8) if down else Vector2.ZERO)
+	draw_circle(face, r, Color(UI.ACCENT, 0.70) if down else Color(UI.KEY_TOP, 0.62))
+	draw_arc(face, r - 1.5, PI * 1.15, PI * 1.85, 32, Color(1, 1, 1, 0.22), 2.0, true)
+	draw_arc(face, r, 0, TAU, 48, Color(1, 1, 1, 0.10), 1.0, true)
+	# what it presses, if that is something else than its name says
+	var text: String = controls.target_name(controls.target(src)) if controls.assigned(src) else b.name
+	var ink := UI.ON_ACCENT if down else Color(1, 1, 1, 0.70)
+	var turbo := controls.turbo_of(src)
+	write(text, face - Vector2(0, r * 0.12 if turbo > 0 else 0.0), r * 0.6, r * 1.5, ink)
+	if turbo > 0:
+		# turbo: a broken ring, and the presses per second under the name
+		for i in 8:
+			draw_arc(face, r - 4.0, (i + 0.15) * TAU / 8.0, (i + 0.85) * TAU / 8.0, 8, ink if down else Color(UI.ACCENT, 0.85), 2.5, true)
+		write(Controls.RATE_NAMES[turbo], face + Vector2(0, r * 0.46), r * 0.34, r * 1.2, ink if down else Color(UI.ACCENT, 0.95))
+
+# centred, smaller if it is wider than that
+func write(text: String, at: Vector2, font_size: float, width: float, ink: Color) -> void:
 	var font := get_theme_default_font()
-	for item in [[a_center, A, "A"], [b_center, B, "B"]]:
-		var c: Vector2 = item[0]
-		var down: bool = is_down(item[1])
-		var r := button_radius
-		draw_circle(c + Vector2(0, depth * 1.6), r * 1.02, Color(0, 0, 0, 0.30))
-		draw_circle(c + Vector2(0, depth), r, Color(UI.KEY_LIP, 0.72))
-		var face := c + (Vector2(0, depth * 0.8) if down else Vector2.ZERO)
-		draw_circle(face, r, Color(UI.ACCENT, 0.70) if down else Color(UI.KEY_TOP, 0.62))
-		draw_arc(face, r - 1.5, PI * 1.15, PI * 1.85, 32, Color(1, 1, 1, 0.22), 2.0, true)
-		draw_arc(face, r, 0, TAU, 48, Color(1, 1, 1, 0.10), 1.0, true)
-		var fs := int(r * 0.6)
-		var w := font.get_string_size(item[2], HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
-		var ink := UI.ON_ACCENT if down else Color(1, 1, 1, 0.70)
-		draw_string(font, face + Vector2(-w / 2.0, fs * 0.35), item[2], HORIZONTAL_ALIGNMENT_LEFT, -1, fs, ink)
+	var fs := int(font_size)
+	var w := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+	if w > width:
+		fs = maxi(8, int(fs * width / w))
+		w = font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+	draw_string(font, at + Vector2(-w / 2.0, fs * 0.35), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, ink)
 
 func dpad_rects(offset: Vector2) -> Array:
 	var arm := pad_radius * 0.92

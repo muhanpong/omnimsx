@@ -23,6 +23,15 @@ openMSX 코어는 포크 [`topic/libretro`](https://github.com/muhanpong/openMSX
 - `command`, 상태 저장처럼 답이 필요한 호출은 지금 프레임이 끝나기를 기다립니다. 키와 패드 입력은 기다리지 않습니다. 조그 셔틀의 이동은 `start_job`/`take_job`으로 기다리지 않고 합니다.
 - openMSX는 늘 같은 스레드에서 불러야 하므로 이 스레드는 앱이 끝날 때까지 삽니다. 화면·소리·기록 콜백도 여기서 옵니다.
 
+### 버튼 배정과 터보
+
+누르는 것(화면 버튼 `t:`, 화면 키 `s:`, 게임패드 `p:`, 키보드 `k:`)은 모두 `scripts/controls.gd`를 거쳐 MSX 조이스틱 버튼(`j:`)이나 MSX 키(`k:`)가 됩니다. 코어에 직접 `set_pad`나 `key_event`를 부르지 않습니다.
+
+- 배정은 `settings.json`의 `buttons`, 게임이 따로 쓰면 게임 기록의 `buttons`. 터보(`turbo`)와 포트 1에 꽂은 것(`joyport`)은 늘 게임 기록에 있습니다.
+- 터보는 확장(`MsxCore.set_turbo`)이 MSX 프레임을 세어 누르고 뗍니다. 화면이 끊겨도 주기가 같습니다.
+- 버튼을 끄는 동작과 오인식 기준은 `scripts/flick.gd`에 있습니다: 위 = 배정, 아래 = 터보 켜기·끄기, 좌우 = 터보 주기.
+- 메가드라이브 패드는 코어의 포트 장치 0x201(JoyMega)입니다.
+
 ## 빌드
 
 ```
