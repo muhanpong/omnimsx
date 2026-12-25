@@ -1,0 +1,730 @@
+{
+	"groups": [
+		[
+			"picture",
+			"화면",
+			"감마, 밝기, 모니터 색, 스프라이트"
+		],
+		[
+			"sound",
+			"소리",
+			"전체 음량, 음소거, PSG 떨림"
+		],
+		[
+			"chips",
+			"소리 칩",
+			"칩마다 음량, 좌우, 채널 끄기"
+		],
+		[
+			"speed",
+			"속도",
+			"게임 속도, CPU 클럭"
+		],
+		[
+			"input",
+			"입력",
+			"입력 지연, 키보드 방식, 연사"
+		],
+		[
+			"media",
+			"디스크 · 테이프 · 기록",
+			"테이프 자동 실행, 리플레이 저장"
+		],
+		[
+			"machine",
+			"기계 호환성",
+			"VDP 타이밍, 시계, 내장 펌웨어"
+		],
+		[
+			"dev",
+			"개발자용",
+			"이상 동작을 알리는 Tcl 콜백"
+		],
+		[
+			"other",
+			"그 밖",
+			"이름을 아직 옮기지 않은 설정"
+		]
+	],
+	"chips": {
+		"PSG": "PSG",
+		"keyclick": "키 누르는 소리",
+		"cassetteplayer": "카세트 소리"
+	},
+	"managed": {
+		"blur": "앱이 화면을 직접 그려서 효과가 없습니다 (화면 메뉴의 화면 효과를 쓰세요)",
+		"scanline": "앱이 화면을 직접 그려서 효과가 없습니다 (화면 메뉴의 화면 효과를 쓰세요)",
+		"glow": "앱이 화면을 직접 그려서 효과가 없습니다 (화면 메뉴의 화면 효과를 쓰세요)",
+		"noise": "앱이 화면을 직접 그려서 효과가 없습니다 (화면 메뉴의 화면 효과를 쓰세요)",
+		"scale_algorithm": "앱이 화면을 직접 그려서 효과가 없습니다 (화면 메뉴의 화면 효과를 쓰세요)",
+		"scale_factor": "앱이 화면을 직접 그려서 효과가 없습니다 (화면 메뉴의 화면 효과를 쓰세요)",
+		"display_deform": "앱이 화면을 직접 그려서 효과가 없습니다 (화면 메뉴의 화면 효과를 쓰세요)",
+		"full_stretch": "앱이 화면을 직접 그려서 효과가 없습니다 (화면 메뉴의 화면 효과를 쓰세요)",
+		"interleave_black_frame": "앱이 화면을 직접 그려서 효과가 없습니다 (화면 메뉴의 화면 효과를 쓰세요)",
+		"fullscreen": "앱이 화면을 직접 그려서 효과가 없습니다 (화면 메뉴의 화면 효과를 쓰세요)",
+		"vsync": "앱이 화면을 직접 그려서 효과가 없습니다 (화면 메뉴의 화면 효과를 쓰세요)",
+		"renderer": "앱이 화면을 직접 그려서 효과가 없습니다 (화면 메뉴의 화면 효과를 쓰세요)",
+		"pointer_hide_delay": "앱이 화면을 직접 그려서 효과가 없습니다 (화면 메뉴의 화면 효과를 쓰세요)",
+		"throttle": "앱이 게임의 박자를 맞춰서 효과가 없습니다 (속도는 게임 속도로 바꾸세요)",
+		"fastforward": "앱이 게임의 박자를 맞춰서 효과가 없습니다 (속도는 게임 속도로 바꾸세요)",
+		"fastforwardspeed": "앱이 게임의 박자를 맞춰서 효과가 없습니다 (속도는 게임 속도로 바꾸세요)",
+		"fullspeedwhenloading": "앱이 게임의 박자를 맞춰서 효과가 없습니다 (속도는 게임 속도로 바꾸세요)",
+		"maxframeskip": "앱이 게임의 박자를 맞춰서 효과가 없습니다 (속도는 게임 속도로 바꾸세요)",
+		"minframeskip": "앱이 게임의 박자를 맞춰서 효과가 없습니다 (속도는 게임 속도로 바꾸세요)",
+		"pause": "앱이 게임의 박자를 맞춰서 효과가 없습니다 (속도는 게임 속도로 바꾸세요)",
+		"pause_on_lost_focus": "앱이 게임의 박자를 맞춰서 효과가 없습니다 (속도는 게임 속도로 바꾸세요)",
+		"power": "앱이 게임의 박자를 맞춰서 효과가 없습니다 (속도는 게임 속도로 바꾸세요)",
+		"sound_driver": "앱이 소리를 내보내서 효과가 없습니다",
+		"frequency": "앱이 소리를 내보내서 효과가 없습니다",
+		"samples": "앱이 소리를 내보내서 효과가 없습니다",
+		"videosource": "다른 메뉴에서 바꿉니다 (화면, 성능, 조작, 기본 설정)",
+		"sound_thread": "다른 메뉴에서 바꿉니다 (화면, 성능, 조작, 기본 설정)",
+		"auto_enable_reverse": "다른 메뉴에서 바꿉니다 (화면, 성능, 조작, 기본 설정)",
+		"default_machine": "다른 메뉴에서 바꿉니다 (화면, 성능, 조작, 기본 설정)",
+		"default_setup": "다른 메뉴에서 바꿉니다 (화면, 성능, 조작, 기본 설정)",
+		"color_matrix": "모니터 색 설정이 함께 바꿉니다",
+		"__filepool": "앱이 저장과 시스템 ROM 폴더를 맡습니다",
+		"save_settings_on_exit": "앱이 저장과 시스템 ROM 폴더를 맡습니다",
+		"enable_session_management": "앱이 저장과 시스템 ROM 폴더를 맡습니다",
+		"save_setup_at_exit_depth": "앱이 저장과 시스템 ROM 폴더를 맡습니다",
+		"save_setup_at_exit_name": "앱이 저장과 시스템 ROM 폴더를 맡습니다",
+		"msxjoystick1_config": "조이스틱과 마우스는 앱이 연결합니다",
+		"msxjoystick2_config": "조이스틱과 마우스는 앱이 연결합니다",
+		"joymega1_config": "조이스틱과 마우스는 앱이 연결합니다",
+		"joymega2_config": "조이스틱과 마우스는 앱이 연결합니다",
+		"joyhandle1_config": "조이스틱과 마우스는 앱이 연결합니다",
+		"joyhandle2_config": "조이스틱과 마우스는 앱이 연결합니다",
+		"auto_mouse_capture": "조이스틱과 마우스는 앱이 연결합니다",
+		"touchpad_transform_matrix": "조이스틱과 마우스는 앱이 연결합니다",
+		"kbd_code_kana_host_key": "앱이 아직 이 키들을 게임에 보내지 않습니다",
+		"kbd_auto_toggle_code_kana_lock": "앱이 아직 이 키들을 게임에 보내지 않습니다",
+		"kbd_deadkey1_host_key": "앱이 아직 이 키들을 게임에 보내지 않습니다",
+		"kbd_deadkey2_host_key": "앱이 아직 이 키들을 게임에 보내지 않습니다",
+		"kbd_deadkey3_host_key": "앱이 아직 이 키들을 게임에 보내지 않습니다",
+		"kbd_numkeypad_always_enabled": "앱이 아직 이 키들을 게임에 보내지 않습니다",
+		"kbd_numkeypad_enter_key": "앱이 아직 이 키들을 게임에 보내지 않습니다",
+		"printerlogfilename": "프린터, RS232, MIDI를 연결하는 메뉴가 아직 없습니다",
+		"print-resolution": "프린터, RS232, MIDI를 연결하는 메뉴가 아직 없습니다",
+		"plotter-charset": "프린터, RS232, MIDI를 연결하는 메뉴가 아직 없습니다",
+		"plotter-dipswitch4": "프린터, RS232, MIDI를 연결하는 메뉴가 아직 없습니다",
+		"plotter-pen-thickness": "프린터, RS232, MIDI를 연결하는 메뉴가 아직 없습니다",
+		"midi-in-readfilename": "프린터, RS232, MIDI를 연결하는 메뉴가 아직 없습니다",
+		"midi-out-logfilename": "프린터, RS232, MIDI를 연결하는 메뉴가 아직 없습니다",
+		"rs232-inputfilename": "프린터, RS232, MIDI를 연결하는 메뉴가 아직 없습니다",
+		"rs232-outputfilename": "프린터, RS232, MIDI를 연결하는 메뉴가 아직 없습니다",
+		"rs232-net-address": "프린터, RS232, MIDI를 연결하는 메뉴가 아직 없습니다",
+		"rs232-net-ip232": "프린터, RS232, MIDI를 연결하는 메뉴가 아직 없습니다",
+		"rs232-raw-port": "프린터, RS232, MIDI를 연결하는 메뉴가 아직 없습니다",
+		"audio-inputfilename": "프린터, RS232, MIDI를 연결하는 메뉴가 아직 없습니다",
+		"DirAsDSKmode": "폴더를 디스크로 넣는 기능이 아직 없습니다",
+		"bootsector": "폴더를 디스크로 넣는 기능이 아직 없습니다",
+		"console": "openMSX의 콘솔과 창에서만 씁니다",
+		"mode": "openMSX의 콘솔과 창에서만 씁니다",
+		"default_type_proc": "openMSX의 콘솔과 창에서만 씁니다",
+		"current_replay_slot": "openMSX의 콘솔과 창에서만 씁니다",
+		"suppressmessages": "openMSX의 콘솔과 창에서만 씁니다",
+		"cputrace": "openMSX의 콘솔과 창에서만 씁니다",
+		"vdpcmdtrace": "openMSX의 콘솔과 창에서만 씁니다",
+		"v9990cmdtrace": "openMSX의 콘솔과 창에서만 씁니다",
+		"kbd_trace_key_presses": "openMSX의 콘솔과 창에서만 씁니다",
+		"gui_font_default_filename": "openMSX의 콘솔과 창에서만 씁니다",
+		"gui_font_default_index": "openMSX의 콘솔과 창에서만 씁니다",
+		"gui_font_default_size": "openMSX의 콘솔과 창에서만 씁니다",
+		"gui_font_mono_filename": "openMSX의 콘솔과 창에서만 씁니다",
+		"gui_font_mono_index": "openMSX의 콘솔과 창에서만 씁니다",
+		"gui_font_mono_size": "openMSX의 콘솔과 창에서만 씁니다"
+	},
+	"settings": {
+		"gamma": {
+			"group": "picture",
+			"title": "감마",
+			"note": "낮으면 어둡고 높으면 밝습니다. 어두운 곳이 안 보일 때 올려 보세요.",
+			"type": "float",
+			"default": "1.1",
+			"min": 0.1,
+			"max": 5.0,
+			"help": "amount of gamma correction: low is dark, high is bright"
+		},
+		"brightness": {
+			"group": "picture",
+			"title": "밝기",
+			"note": "0이 원래 밝기입니다.",
+			"type": "float",
+			"default": "0.0",
+			"min": -100.0,
+			"max": 100.0,
+			"help": "brightness video setting: 0 is normal, lower is darker, higher is brighter"
+		},
+		"contrast": {
+			"group": "picture",
+			"title": "대비",
+			"note": "0이 원래 대비입니다.",
+			"type": "float",
+			"default": "0.0",
+			"min": -100.0,
+			"max": 100.0,
+			"help": "contrast video setting: 0 is normal, lower is less contrast, higher is more contrast"
+		},
+		"monitor_type": {
+			"group": "picture",
+			"title": "모니터 색",
+			"note": "컬러 대신 녹색·호박색·흑백 모니터처럼 보여 줍니다.",
+			"labels": {
+				"normal": "컬러",
+				"red": "빨강만",
+				"green": "초록만",
+				"blue": "파랑만",
+				"monochrome_amber": "호박색",
+				"monochrome_amber_bright": "호박색 (밝게)",
+				"monochrome_green": "녹색",
+				"monochrome_green_bright": "녹색 (밝게)",
+				"monochrome_white": "흑백",
+				"monochrome_white_bright": "흑백 (밝게)"
+			},
+			"type": "enumeration",
+			"default": "normal",
+			"values": [
+				"blue",
+				"green",
+				"monochrome_amber",
+				"monochrome_amber_bright",
+				"monochrome_green",
+				"monochrome_green_bright",
+				"monochrome_white",
+				"monochrome_white_bright",
+				"normal",
+				"red"
+			],
+			"help": "Selects the monitor color profile"
+		},
+		"horizontal_stretch": {
+			"group": "picture",
+			"title": "가로 폭",
+			"note": "화면에 담는 가로 점 수입니다. 320은 테두리까지 모두, 272는 실제 TV와 비슷하게, 256은 테두리 없이. 작을수록 그림이 넓어집니다.",
+			"app_default": "320.0",
+			"presets": [
+				[
+					"320",
+					"테두리 모두"
+				],
+				[
+					"284",
+					"284"
+				],
+				[
+					"272",
+					"TV처럼"
+				],
+				[
+					"256",
+					"테두리 없이"
+				]
+			],
+			"type": "float",
+			"default": "280.0",
+			"min": 256.0,
+			"max": 320.0,
+			"help": "Amount of horizontal stretch: this many MSX pixels will be stretched over the complete width of the output screen.\n  320 = no stretch (large borders)\n  288 = a bit more than all border pixels\n  284 = all border pixels\n  280 = a bit less than all border pixels\n  272 = realistic\n  256 = max stretch (no border visible at all)\n  good values are 272 or 280\n"
+		},
+		"limitsprites": {
+			"group": "picture",
+			"title": "스프라이트 줄 제한",
+			"note": "실제 기기처럼 한 줄에 나오는 스프라이트 수를 제한합니다. 끄면 깜박임이 줄지만, 일부러 가린 스프라이트가 보일 수 있습니다.",
+			"type": "boolean",
+			"default": "true",
+			"help": "limit number of sprites per line (on for realism, off to reduce sprite flashing)"
+		},
+		"disablesprites": {
+			"group": "picture",
+			"title": "스프라이트 숨기기",
+			"note": "배경만 봅니다. 충돌 판정은 그대로입니다.",
+			"type": "boolean",
+			"default": "false",
+			"help": "disable sprite rendering"
+		},
+		"deinterlace": {
+			"group": "picture",
+			"title": "인터레이스 합치기",
+			"note": "두 장으로 나뉜 고해상도 화면을 한 장으로 합쳐 떨림을 없앱니다.",
+			"type": "boolean",
+			"default": "true",
+			"help": "deinterlacing on/off"
+		},
+		"deflicker": {
+			"group": "picture",
+			"title": "깜박임 줄이기",
+			"note": "매 프레임 번갈아 나오는 그림을 섞어 깜박임을 줄입니다.",
+			"type": "boolean",
+			"default": "false",
+			"help": "deflicker on/off"
+		},
+		"accuracy": {
+			"group": "picture",
+			"title": "그리기 정확도",
+			"note": "점 단위가 정확합니다. 줄이나 화면 단위는 가볍지만 화면 효과가 깨지는 게임이 있습니다.",
+			"labels": {
+				"pixel": "점 단위",
+				"line": "줄 단위",
+				"screen": "화면 단위"
+			},
+			"type": "enumeration",
+			"default": "pixel",
+			"values": [
+				"line",
+				"pixel",
+				"screen"
+			],
+			"help": "rendering accuracy"
+		},
+		"v9990_palette_snow": {
+			"group": "picture",
+			"title": "V9990 팔레트 노이즈",
+			"note": "V9990 팔레트를 바꿀 때 실제 기기처럼 화면에 점이 튀게 합니다."
+		},
+		"master_volume": {
+			"group": "sound",
+			"title": "전체 음량",
+			"note": "모든 소리의 크기입니다.",
+			"unit": "%",
+			"type": "integer",
+			"default": "75",
+			"min": 0.0,
+			"max": 100.0,
+			"help": "master volume"
+		},
+		"mute": {
+			"group": "sound",
+			"title": "음소거",
+			"note": "소리를 모두 끕니다.",
+			"type": "boolean",
+			"default": "false",
+			"help": "(un)mute the emulation sound"
+		},
+		"resampler": {
+			"group": "sound",
+			"title": "소리 변환 방식",
+			"note": "hq는 음질이 좋고, blip은 계산이 가볍습니다.",
+			"labels": {
+				"hq": "고음질 (hq)",
+				"blip": "가볍게 (blip)"
+			},
+			"type": "enumeration",
+			"default": "hq",
+			"values": [
+				"blip",
+				"hq"
+			],
+			"help": "Resample algorithm"
+		},
+		"PSG_vibrato_percent": {
+			"group": "sound",
+			"title": "PSG 비브라토 세기",
+			"note": "PSG 소리를 떨리게 합니다. 0이면 원래 소리입니다.",
+			"unit": "%",
+			"type": "float",
+			"default": "0.0",
+			"min": 0.0,
+			"max": 10.0,
+			"help": "controls strength of vibrato effect"
+		},
+		"PSG_vibrato_frequency": {
+			"group": "sound",
+			"title": "PSG 비브라토 빠르기",
+			"note": "비브라토 세기가 0보다 클 때 들립니다.",
+			"unit": " Hz",
+			"type": "float",
+			"default": "5.0",
+			"min": 1.0,
+			"max": 10.0,
+			"help": "frequency of vibrato effect in Hertz"
+		},
+		"PSG_detune_percent": {
+			"group": "sound",
+			"title": "PSG 디튠 세기",
+			"note": "PSG 음정을 조금씩 어긋나게 해 두껍게 들리게 합니다. 0이면 원래 소리입니다.",
+			"unit": "%",
+			"type": "float",
+			"default": "0.0",
+			"min": 0.0,
+			"max": 10.0,
+			"help": "controls strength of detune effect"
+		},
+		"PSG_detune_frequency": {
+			"group": "sound",
+			"title": "PSG 디튠 빠르기",
+			"note": "디튠 세기가 0보다 클 때 들립니다.",
+			"unit": " Hz",
+			"type": "float",
+			"default": "5.0",
+			"min": 1.0,
+			"max": 100.0,
+			"help": "frequency of detune effect in Hertz"
+		},
+		"speed": {
+			"group": "speed",
+			"title": "게임 속도",
+			"note": "100%가 원래 속도입니다. 소리 높이는 그대로입니다. 휴대폰이 느리면 고른 만큼 빨라지지 않을 수 있습니다.",
+			"unit": "%",
+			"app_min": 10,
+			"app_max": 400,
+			"presets": [
+				[
+					"50",
+					"50%"
+				],
+				[
+					"75",
+					"75%"
+				],
+				[
+					"100",
+					"100%"
+				],
+				[
+					"150",
+					"150%"
+				],
+				[
+					"200",
+					"200%"
+				],
+				[
+					"300",
+					"300%"
+				]
+			],
+			"type": "float",
+			"default": "100.0",
+			"min": 0.01,
+			"max": 10000.0,
+			"help": "controls the emulation speed: higher is faster, 100 is normal"
+		},
+		"z80_freq_locked": {
+			"group": "speed",
+			"title": "Z80 원래 속도로",
+			"note": "끄면 아래 Z80 클럭 값으로 돌립니다. 게임 속도는 그대로이고, 느려지는 장면이 부드러워집니다.",
+			"type": "boolean",
+			"default": "true",
+			"help": "real (locked) or custom (unlocked) CPU frequency"
+		},
+		"z80_freq": {
+			"group": "speed",
+			"title": "Z80 클럭",
+			"note": "원래는 3.58MHz입니다. 너무 올리면 오작동하는 게임이 있습니다.",
+			"unit": " Hz",
+			"app_max": 57272720,
+			"presets": [
+				[
+					"3579545",
+					"3.58MHz"
+				],
+				[
+					"5369318",
+					"5.37MHz"
+				],
+				[
+					"7159090",
+					"7.16MHz"
+				],
+				[
+					"10738635",
+					"10.7MHz"
+				],
+				[
+					"14318180",
+					"14.3MHz"
+				]
+			],
+			"needs": [
+				"z80_freq_locked",
+				"off",
+				"지금은 원래 속도로 고정되어 있어 이 값을 쓰지 않습니다.",
+				"고정 풀기"
+			],
+			"type": "integer",
+			"default": "3579545",
+			"min": 1000000.0,
+			"max": 1000000000.0,
+			"help": "custom CPU frequency (only valid when unlocked)"
+		},
+		"r800_freq_locked": {
+			"group": "speed",
+			"title": "R800 원래 속도로",
+			"note": "turbo R의 CPU입니다. 끄면 아래 R800 클럭 값으로 돌립니다."
+		},
+		"r800_freq": {
+			"group": "speed",
+			"title": "R800 클럭",
+			"note": "원래는 7.16MHz입니다.",
+			"unit": " Hz",
+			"app_max": 57272720,
+			"presets": [
+				[
+					"7159090",
+					"7.16MHz"
+				],
+				[
+					"14318180",
+					"14.3MHz"
+				],
+				[
+					"28636360",
+					"28.6MHz"
+				]
+			],
+			"needs": [
+				"r800_freq_locked",
+				"off",
+				"지금은 원래 속도로 고정되어 있어 이 값을 쓰지 않습니다.",
+				"고정 풀기"
+			]
+		},
+		"inputdelay": {
+			"group": "input",
+			"title": "입력 지연",
+			"note": "키가 너무 짧게 눌려 게임이 놓칠 때만 조금 올리세요 (0.03 정도). 올린 만큼 반응이 늦어집니다.",
+			"unit": "초",
+			"app_max": 1,
+			"type": "float",
+			"default": "0.0",
+			"min": 0.0,
+			"max": 10.0,
+			"help": "delay input to avoid key-skips"
+		},
+		"kbd_mapping_mode": {
+			"group": "input",
+			"title": "키보드 방식",
+			"note": "연결한 키보드의 키를 MSX에 넣는 방법입니다. 게임에는 위치대로가 편할 때가 많습니다.",
+			"labels": {
+				"CHARACTER": "글자대로",
+				"KEY": "키 이름대로",
+				"POSITIONAL": "위치대로"
+			},
+			"type": "enumeration",
+			"default": "CHARACTER",
+			"values": [
+				"CHARACTER",
+				"KEY",
+				"POSITIONAL"
+			],
+			"help": "Keyboard mapping mode"
+		},
+		"renshaturbo": {
+			"group": "input",
+			"title": "연사 (기종 내장)",
+			"note": "기종에 붙어 있는 연사 스위치입니다. 0이면 끕니다."
+		},
+		"autoruncassettes": {
+			"group": "media",
+			"title": "테이프 자동 실행",
+			"note": "테이프를 넣고 켜면 읽기 명령을 스스로 입력합니다.",
+			"type": "boolean",
+			"default": "true",
+			"help": "automatically try to run cassettes"
+		},
+		"fast_cas_load_hack_enabled": {
+			"group": "media",
+			"title": "CAS 빨리 읽기",
+			"note": "CAS 테이프를 순식간에 읽습니다. 녹음과 되감기, 위치 표시는 되지 않으니 필요할 때만 켜세요.",
+			"type": "boolean",
+			"default": "false",
+			"help": "Whether you want to enable a hack that enables you to quickly load CAS files\nwith the cassetteplayer, without converting them to WAV first. This is not\nrecommended and several cassetteplayer functions will not work anymore (motor\ncontrol, position indication, size indication). Also note that this hack only\nworks when inserting cassettes when the MSX is already started up, not when\ninserting them via the openMSX command line."
+		},
+		"auto_save_replay": {
+			"group": "media",
+			"title": "플레이 자동 기록",
+			"note": "플레이를 replays 폴더에 openMSX 리플레이(.omr)로 계속 저장합니다. 조그 셔틀을 켜 둔 동안에만 됩니다.",
+			"type": "boolean",
+			"default": "false",
+			"help": "Enables automatically saving the current replay to filename specified  in the setting \"auto_save_replay_filename\" with the interval specified  in the setting \"auto_save_replay_interval\".\nThe file will keep being overwritten until you disable the auto save again. "
+		},
+		"auto_save_replay_filename": {
+			"group": "media",
+			"title": "기록 파일 이름",
+			"note": "같은 이름에 덮어씁니다.",
+			"type": "string",
+			"default": "auto_save",
+			"help": "Filename of the replay file that will be saved to when auto_save_replay is  enabled.\n"
+		},
+		"auto_save_replay_interval": {
+			"group": "media",
+			"title": "기록 간격",
+			"note": "이 시간마다 저장합니다. 짧으면 배터리를 더 씁니다.",
+			"unit": "초",
+			"app_min": 5,
+			"app_max": 600,
+			"presets": [
+				[
+					"10",
+					"10초"
+				],
+				[
+					"30",
+					"30초"
+				],
+				[
+					"60",
+					"1분"
+				],
+				[
+					"300",
+					"5분"
+				]
+			],
+			"type": "float",
+			"default": "30.0",
+			"min": 0.01,
+			"max": 100000.0,
+			"help": "If enabled, auto save the current replay every number of seconds that is  specified with this setting.\n"
+		},
+		"autorunlaserdisc": {
+			"group": "media",
+			"title": "레이저디스크 자동 실행",
+			"note": "Palcom 레이저디스크를 넣으면 스스로 실행합니다."
+		},
+		"cmdtiming": {
+			"group": "machine",
+			"title": "VDP 명령 속도",
+			"note": "순식간에는 그림 그리기를 바로 끝냅니다. 빨라지지만 깨지는 게임이 있습니다.",
+			"labels": {
+				"real": "실제처럼",
+				"broken": "순식간에"
+			},
+			"type": "enumeration",
+			"default": "real",
+			"values": [
+				"broken",
+				"real"
+			],
+			"help": "VDP command timing"
+		},
+		"force_hs": {
+			"group": "machine",
+			"title": "VDP 고속 명령 (V9968)",
+			"note": "V9968의 고속 모드를 항상 켭니다.",
+			"type": "boolean",
+			"default": "false",
+			"help": "VDP commands always run in high-speed mode."
+		},
+		"too_fast_vram_access": {
+			"group": "machine",
+			"title": "너무 빠른 VRAM 접근",
+			"note": "실제 기기에서는 너무 빨리 쓴 데이터가 사라집니다. 화면이 깨지는 자작 게임은 무시로 바꿔 보세요.",
+			"labels": {
+				"real": "실제처럼 (사라짐)",
+				"ignore": "무시 (모두 씀)"
+			},
+			"type": "enumeration",
+			"default": "real",
+			"values": [
+				"ignore",
+				"real"
+			],
+			"help": "Should too fast VDP VRAM access be correctly emulated.\nPossible values are:\n real -> too fast accesses are dropped\n ignore -> access speed is ignored, all accesses are executed"
+		},
+		"rtcmode": {
+			"group": "machine",
+			"title": "MSX 시계",
+			"note": "게임 시간은 빨리 감거나 멈추면 함께 달라집니다.",
+			"labels": {
+				"EmuTime": "게임 시간으로",
+				"RealTime": "실제 시간으로"
+			},
+			"type": "enumeration",
+			"default": "EmuTime",
+			"values": [
+				"EmuTime",
+				"RealTime"
+			],
+			"help": "Real Time Clock mode"
+		},
+		"firmwareswitch": {
+			"group": "machine",
+			"title": "내장 소프트웨어 스위치",
+			"note": "기종에 든 소프트웨어를 켜고 끄는 뒷면 스위치입니다.",
+			"reset": true
+		},
+		"turborpause": {
+			"group": "machine",
+			"title": "turbo R 일시정지",
+			"note": "turbo R의 PAUSE 키 상태입니다."
+		},
+		"copy_button_pressed": {
+			"group": "machine",
+			"title": "COPY 버튼 누름",
+			"note": "Toshiba 기종의 COPY 버튼입니다."
+		},
+		"umr_callback": {
+			"group": "dev",
+			"title": "초기화 안 된 메모리 읽기",
+			"note": "불릴 Tcl 프로시저 이름",
+			"type": "string",
+			"default": "",
+			"help": "Tcl proc to call when an UMR is detected"
+		},
+		"di_halt_callback": {
+			"group": "dev",
+			"title": "DI 상태의 HALT",
+			"note": "불릴 Tcl 프로시저 이름",
+			"type": "string",
+			"default": "default_di_halt_callback",
+			"help": "Tcl proc called when the CPU executed a DI/HALT sequence"
+		},
+		"invalid_ppi_mode_callback": {
+			"group": "dev",
+			"title": "잘못된 PPI 모드",
+			"note": "불릴 Tcl 프로시저 이름",
+			"type": "string",
+			"default": "default_invalid_ppi_mode_callback",
+			"help": "Tcl proc called when the MSX program has set an invalid PPI mode"
+		},
+		"invalid_psg_directions_callback": {
+			"group": "dev",
+			"title": "잘못된 PSG 포트 방향",
+			"note": "불릴 Tcl 프로시저 이름",
+			"type": "string",
+			"default": "default_invalid_psg_directions_callback",
+			"help": "Tcl proc called when the MSX program has set invalid PSG port directions"
+		},
+		"too_fast_opll_access_callback": {
+			"group": "dev",
+			"title": "너무 빠른 OPLL 쓰기",
+			"note": "불릴 Tcl 프로시저 이름",
+			"type": "string",
+			"default": "",
+			"help": "Tcl proc called when the MSX program writes to the YM2413 (OPLL) faster than the chip allows"
+		},
+		"vdpcmdinprogress_callback": {
+			"group": "dev",
+			"title": "VDP 명령 겹침",
+			"note": "불릴 Tcl 프로시저 이름",
+			"type": "string",
+			"default": "",
+			"help": "Tcl proc to call when a write to the VDP command engine is detected while the previous command is still in progress."
+		},
+		"VDP.too_fast_vram_access_callback": {
+			"group": "dev",
+			"title": "너무 빠른 VRAM 접근 알림",
+			"note": "불릴 Tcl 프로시저 이름",
+			"type": "string",
+			"default": "",
+			"help": "Tcl proc called when the VRAM is read or written too fast"
+		},
+		"VDP.dot_clock_direction_callback": {
+			"group": "dev",
+			"title": "VDP 클럭 방향",
+			"note": "불릴 Tcl 프로시저 이름",
+			"type": "string",
+			"default": "default_dot_clock_direction_callback",
+			"help": "Tcl proc called when DLCLK is set as input"
+		},
+		"message_callback": {
+			"group": "dev",
+			"title": "openMSX 메시지",
+			"note": "불릴 Tcl 프로시저 이름",
+			"type": "string",
+			"default": "",
+			"help": "Tcl proc called when a new message is available"
+		}
+	}
+}

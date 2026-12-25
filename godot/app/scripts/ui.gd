@@ -191,8 +191,9 @@ static func button(text: String, cb: Callable) -> Button:
 	b.pressed.connect(cb)
 	return b
 
-# a full-width row: title, optional sub line, optional value on the right
-static func row(main: String, sub := "", value := "", cb := Callable()) -> Button:
+# a full-width row: title, optional sub line, optional value on the right,
+# and what the row does: goes on (chevron) or something else (tail: a toggle)
+static func row(main: String, sub := "", value := "", cb := Callable(), tail: Control = null) -> Button:
 	var b := Button.new()
 	b.focus_mode = Control.FOCUS_NONE
 	b.custom_minimum_size = Vector2(0, 64 if sub != "" else 52)
@@ -234,8 +235,7 @@ static func row(main: String, sub := "", value := "", cb := Callable()) -> Butto
 		r.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		h.add_child(r)
 	if cb.is_valid():
-		var arrow := icon("chev", 20, MUTE)
-		h.add_child(arrow)
+		h.add_child(tail if tail != null else icon("chev", 20, MUTE))
 		b.pressed.connect(cb)
 	else:
 		b.disabled = true
@@ -327,6 +327,61 @@ static func reason(text: String, fixes: Array) -> Control:
 		list.append(chip(f[0], false, f[1]))
 	v.add_child(chips(list))
 	return panel
+
+# on/off at the end of a row: the row is what is pressed, this shows it
+static func toggle(on: bool) -> Control:
+	var track := Panel.new()
+	track.custom_minimum_size = Vector2(48, 28)
+	track.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	track.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	track.add_theme_stylebox_override("panel", key(FG, 999, MUTE, 0, 2, true) if on else screen_box(999, 0))
+	var knob := Panel.new()
+	knob.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	knob.add_theme_stylebox_override("panel", box(BG if on else MUTE, 999, Color.TRANSPARENT, 0))
+	knob.position = Vector2(24 if on else 4, 4)
+	knob.size = Vector2(20, 20)
+	track.add_child(knob)
+	return track
+
+# a slider with a knob a thumb can hold (PageStack leaves its touches alone)
+static func slider(lo: float, hi: float, step: float, value: float) -> HSlider:
+	var s := HSlider.new()
+	s.min_value = lo
+	s.max_value = hi
+	s.step = step
+	s.set_value_no_signal(value)
+	s.focus_mode = Control.FOCUS_NONE
+	s.scrollable = false
+	s.custom_minimum_size = Vector2(0, 56)
+	var groove := screen_box(6, 0)
+	groove.content_margin_top = 6
+	groove.content_margin_bottom = 6
+	s.add_theme_stylebox_override("slider", groove)
+	var done := box(FG2, 6, Color.TRANSPARENT, 0)
+	done.content_margin_top = 6
+	done.content_margin_bottom = 6
+	s.add_theme_stylebox_override("grabber_area", done)
+	s.add_theme_stylebox_override("grabber_area_highlight", done)
+	for k in ["grabber", "grabber_highlight", "grabber_disabled"]:
+		s.add_theme_icon_override(k, knob_texture())
+	return s
+
+static var _knob: ImageTexture
+
+static func knob_texture() -> ImageTexture:
+	if _knob == null:
+		# drawn at 3x: sharp on a phone's pixels
+		var n := 108
+		var img := Image.create_empty(n, n, false, Image.FORMAT_RGBA8)
+		for y in n:
+			for x in n:
+				var r := Vector2(x + 0.5 - n / 2.0, y + 0.5 - n / 2.0).length()
+				var c := FG if r < 40.0 else CHIP_LIP
+				c.a = clampf(n / 2.0 - r, 0.0, 1.0)
+				img.set_pixel(x, y, c)
+		_knob = ImageTexture.create_from_image(img)
+		_knob.set_size_override(Vector2i(36, 36))
+	return _knob
 
 static func section(text: String) -> Label:
 	var l := label(text, 13, MUTE)

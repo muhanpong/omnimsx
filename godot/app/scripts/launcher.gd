@@ -493,7 +493,9 @@ func defaults_page() -> Dictionary:
 				Omni.save_game_record(d.key, {})
 				Omni.scan_library()
 				pages.refresh()))
-		Omni.build_orientation(body, pages.refresh),
+		Omni.build_orientation(body, pages.refresh)
+		body.add_child(UI.section("openMSX"))
+		body.add_child(UI.row("고급 설정", "화면, 소리, 속도, 입력, 장치 · 모든 게임에 적용", "", func(): pages.push(Advanced.new(pages).page()))),
 		"related": [["시스템 ROM", func(): pages.push(sysrom_page())]]}
 
 # --- media -----------------------------------------------------------------
