@@ -72,6 +72,8 @@ func start_game(g: Dictionary, resume: bool) -> void:
 	var gg := g.duplicate()
 	gg["resume"] = resume
 	launcher.visible = false
+	Omni.game_open = true
+	Omni.apply_orientation(Omni.orientation())
 	game_view = GameView.new(gg)
 	game_view.exited.connect(end_game)
 	game_view.restart_requested.connect(func():
@@ -85,6 +87,8 @@ func end_game() -> void:
 	game_view.queue_free()
 	game_view = null
 	launcher.visible = true
+	Omni.game_open = false
+	Omni.apply_orientation("auto")   # the launcher follows the phone
 	Omni.sync_up()   # Android: savestates, SRAM back to Documents/OmniMSX
 	Omni.scan_library()
 	launcher.pages.reset(launcher.library_page())
