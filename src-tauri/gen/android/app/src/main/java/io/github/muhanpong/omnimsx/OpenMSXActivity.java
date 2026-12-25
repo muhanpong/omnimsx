@@ -310,18 +310,75 @@ public class OpenMSXActivity extends SDLActivity {
         super.onNewIntent(i); // keep getIntent(): it names this run's game
         String incoming = i.getStringExtra("incoming");
         if (incoming == null || menuView == null) return;
-        // Links to outside files: open them here, so openMSX gets a path.
-        try {
-            org.json.JSONArray a = new org.json.JSONArray(incoming);
-            for (int n = 0; n < a.length(); n++) {
-                org.json.JSONObject o = a.getJSONObject(n);
-                if (Received.isRef(o.optString("path"))) { String r = Received.openForGame(this, o.optString("path")); if (r != null) o.put("path", r); }
-            }
-            incoming = a.toString();
-        } catch (Exception e) { Log.w(TAG, "incoming", e); }
+        try { incoming = openRefs(new org.json.JSONArray(incoming)).toString(); } catch (Exception e) { Log.w(TAG, "incoming", e); }
         if (!menuOpen) setMenuOpen(true);
         final String js = "window.onIncoming && onIncoming(" + org.json.JSONObject.quote(incoming) + ")";
         pauseIo.execute(() -> runOnUiThread(() -> menuView.evaluateJavascript(js, null)));
+    }
+
+    /** Links to outside files: open them here, so openMSX gets a path. */
+    private org.json.JSONArray openRefs(org.json.JSONArray a) {
+        for (int n = 0; n < a.length(); n++) {
+            org.json.JSONObject o = a.optJSONObject(n);
+            if (o == null || !Received.isRef(o.optString("path"))) continue;
+            String r = Received.openForGame(this, o.optString("path"));
+            if (r != null) { try { o.put("path", r); } catch (Exception ignored) { } }
+        }
+        return a;
+    }
+
+    // ---------- 휴대폰에서 고르기: the game menu's file picker ----------
+    private static final int PICK_FILES = 0x4f4d;
+    /** The picker is up: leaving for it is not leaving the game (no auto save). */
+    private boolean picking;
+    /** The media slot the menu asked for (diska, carta, ...), or "" for any. */
+    private String pickSlot = "";
+
+    /** Opens the system file picker (system UI, like the share sheet). */
+    void pickFiles(String slot, boolean multiple) {
+        android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(android.content.Intent.CATEGORY_OPENABLE).setType("*/*")
+                .putExtra(android.content.Intent.EXTRA_ALLOW_MULTIPLE, multiple);
+        pickSlot = slot == null ? "" : slot;
+        try {
+            picking = true;
+            startActivityForResult(i, PICK_FILES);
+        } catch (Exception e) {
+            picking = false;
+            Log.w(TAG, "pick files", e);
+            menuView.evaluateJavascript("window.onPicked && onPicked('{\"error\":true}', '')", null);
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, android.content.Intent data) {
+        if (requestCode != PICK_FILES) { super.onActivityResult(requestCode, resultCode, data); return; }
+        picking = false;
+        if (resultCode != RESULT_OK || data == null || menuView == null) return;
+        final java.util.List<android.net.Uri> uris = new java.util.ArrayList<>();
+        if (data.getClipData() != null) {
+            for (int n = 0; n < data.getClipData().getItemCount(); n++) uris.add(data.getClipData().getItemAt(n).getUri());
+        } else if (data.getData() != null) uris.add(data.getData());
+        if (uris.isEmpty()) return;
+        final String slot = pickSlot;
+        menuView.evaluateJavascript("window.onPicking && onPicking(" + uris.size() + ")", null);
+        // Same rules as a file another app sent (Intake): library or link,
+        // BIOS to share/systemroms, zips unpacked.
+        new Thread(() -> {
+            Intake in = new Intake(this);
+            int failed = 0;
+            for (android.net.Uri u : uris) if (!in.add(u)) failed++;
+            in.finish();
+            org.json.JSONObject r = new org.json.JSONObject();
+            try {
+                r.put("files", openRefs(in.toJson()));
+                r.put("bios", java.util.Collections.frequency(in.kinds, "BIOS"));
+                r.put("failed", failed);
+                r.put("count", uris.size());
+            } catch (Exception ignored) { }
+            final String js = "window.onPicked && onPicked(" + org.json.JSONObject.quote(r.toString()) + ", " + org.json.JSONObject.quote(slot) + ")";
+            runOnUiThread(() -> { if (menuView != null) menuView.evaluateJavascript(js, null); });
+        }, "omnimsx-pick").start();
     }
 
     /** Leave this game for another one: save, then the library starts it. */
@@ -570,6 +627,9 @@ public class OpenMSXActivity extends SDLActivity {
             } catch (Exception e) { Log.w(TAG, "keep received", e); }
             return out.toString();
         }
+        /** 휴대폰에서 고르기: system file picker; the result comes back as window.onPicked(json, slot). */
+        @JavascriptInterface
+        public void pickFiles(String slot, boolean multiple) { runOnUiThread(() -> OpenMSXActivity.this.pickFiles(slot, multiple)); }
         /** Absolute path of a path relative to the user folder (mirror). */
         @JavascriptInterface
         public String homePath(String rel) { return new File(new File(getFilesDir(), "home"), rel).getAbsolutePath(); }
@@ -885,7 +945,7 @@ public class OpenMSXActivity extends SDLActivity {
         if (perf != null) perf.setActive(false);
         // Save before SDL pauses openMSX's main loop (it then stops serving
         // the control socket). Wait a little, never long.
-        if (autoSave && !isFinishing()) {
+        if (autoSave && !isFinishing() && !picking) {
             Thread t = new Thread(() -> control.command(autoSaveTcl()),
                     "omnimsx-autosave");
             t.start();
