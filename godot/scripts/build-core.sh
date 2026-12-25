@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the openMSX libretro core (fork branch topic/libretro) and copy it
+# Build the openMSX libretro core (fork branch master) and copy it
 # into godot/app/bin/<target>/.
 #   godot/scripts/build-core.sh <linux|windows|android> <openMSX fork checkout>
 # windows is cross-compiled with MinGW-w64 on Linux (posix threads).

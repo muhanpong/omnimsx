@@ -12,7 +12,7 @@ OmniMSX를 Godot 4.5로 옮기는 작업 폴더입니다. 계획: [OmniMSX Godot
 | `android/plugin/` | Godot Android 플러그인 (Java): Documents/OmniMSX 폴더 연결(SAF), 앱 내부 사본과 동기화, "열기"/공유로 받은 파일. `OmniStorage.java`는 Tauri 앱 것을 그대로 가져옴 |
 | `docs/` | 2026-12-14 스파이크 기록과 스크린샷 |
 
-openMSX 코어는 포크 [`topic/libretro`](https://github.com/muhanpong/openMSX-maxiwamoto/tree/topic/libretro) 브랜치입니다. 포크 master에 [WizzardSK/openmsx-libretro](https://github.com/WizzardSK/openmsx-libretro)의 `libretro` 브랜치를 합치고, `retro_omnimsx_command(command, ok)`를 더했습니다. 이 함수는 openMSX 안에서 Tcl 명령을 실행합니다 (Tauri 앱의 제어 소켓이 하던 일). GDScript에서는 `core.command("machine_info config_name")`이 `{ok, result}`를 돌려줍니다.
+openMSX 코어는 포크 [`master`](https://github.com/muhanpong/openMSX-maxiwamoto/tree/master) 브랜치입니다. openMSX에 [WizzardSK/openmsx-libretro](https://github.com/WizzardSK/openmsx-libretro)의 `libretro` 브랜치를 합치고, `retro_omnimsx_command(command, ok)`를 더했습니다. 이 함수는 openMSX 안에서 Tcl 명령을 실행합니다 (Tauri 앱의 제어 소켓이 하던 일). GDScript에서는 `core.command("machine_info config_name")`이 `{ok, result}`를 돌려줍니다.
 
 ### 스레드
 
@@ -35,7 +35,7 @@ openMSX 코어는 포크 [`topic/libretro`](https://github.com/muhanpong/openMSX
 ## 빌드
 
 ```
-# 1. 코어 (포크 topic/libretro 체크아웃 경로를 넘김; android는 ANDROID_NDK_ROOT 필요)
+# 1. 코어 (포크 master 체크아웃 경로를 넘김; android는 ANDROID_NDK_ROOT 필요)
 godot/scripts/build-core.sh linux ../openMSX-maxiwamoto
 godot/scripts/build-core.sh windows ../openMSX-maxiwamoto   # Linux에서 MinGW-w64(posix)로 교차 빌드
 godot/scripts/build-core.sh android ../openMSX-maxiwamoto
