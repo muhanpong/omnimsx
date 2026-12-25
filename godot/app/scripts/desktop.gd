@@ -32,7 +32,7 @@ func _init(main: Control) -> void:
 func _ready() -> void:
 	remember = OS.get_environment("OMNIMSX_SHOT") == "" and OS.get_environment("OMNIMSX_NO_WINDOW") == ""
 	var win := get_window()
-	win.min_size = LEAST
+	win.min_size = least()
 	if remember:
 		restore()
 	windowed = Rect2i(win.position, win.size)
@@ -50,6 +50,9 @@ func restore() -> void:
 			set_window_size(area.size * 9 / 10)
 		return
 	var size := Vector2i(int(kept.get("w", 1280)), int(kept.get("h", 800))).max(LEAST)
+	# kept without the row under the picture, or with it: as large a picture
+	size.y += strip_px() - int(kept.get("strip", 0))
+	size = size.max(least())
 	var at := Vector2i(int(kept.get("x", 0)), int(kept.get("y", 0)))
 	# a monitor that is gone: into the one that is there
 	var seen := false
@@ -70,7 +73,7 @@ func keep() -> void:
 	if not remember:
 		return
 	var mode := get_window().mode
-	Omni.settings["window"] = {"x": windowed.position.x, "y": windowed.position.y, "w": windowed.size.x, "h": windowed.size.y,
+	Omni.settings["window"] = {"x": windowed.position.x, "y": windowed.position.y, "w": windowed.size.x, "h": windowed.size.y, "strip": strip_px(),
 		"mode": "full" if is_full() else ("max" if mode == Window.MODE_MAXIMIZED else "")}
 	Omni.save_settings()
 
@@ -96,7 +99,7 @@ func set_window_size(size: Vector2i) -> void:
 		win.mode = Window.MODE_WINDOWED
 	var area := DisplayServer.screen_get_usable_rect(win.current_screen)
 	var middle := win.position + win.size / 2
-	win.size = size.max(LEAST)
+	win.size = size.max(least())
 	var at := middle - win.size / 2
 	win.position = at.clamp(area.position, (area.end - win.size).max(area.position))
 
@@ -110,6 +113,27 @@ func toggle_full() -> void:
 	else:
 		before_full = win.mode
 		win.mode = Window.MODE_FULLSCREEN
+	dirty = 1.0
+
+# the row under a game's picture (ControlStrip), in the window's pixels: the
+# window is that much higher than the picture
+func strip_px() -> int:
+	return roundi(ControlStrip.HEIGHT * app.ui_scale) if ControlStrip.enabled() and not DisplayServer.is_touchscreen_available() else 0
+
+func least() -> Vector2i:
+	return LEAST + Vector2i(0, strip_px())
+
+func show_strip(on: bool) -> void:
+	var before := strip_px()
+	Omni.settings["strip"] = "show" if on else "hide"
+	Omni.save_settings()
+	var win := get_window()
+	win.min_size = least()
+	if win.mode == Window.MODE_WINDOWED:
+		set_window_size(win.size + Vector2i(0, strip_px() - before))
+	if app.game_view != null:
+		app.game_view.handheld()
+		app.game_view.disks.update()
 	dirty = 1.0
 
 # --- the title bar -------------------------------------------------------------
@@ -244,13 +268,24 @@ func rest(delta: float) -> void:
 	var gv: GameView = app.game_view
 	if gv != null and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		gv.menu_button.modulate.a = 0.0
+		show_row(gv, 0.0 if gv.strip_floats() else 1.0)
 		return
 	var hide := gv != null and gv.running and not gv.paused and not gv.diag_shown and still > REST
 	if gv != null:
 		gv.menu_button.modulate.a = move_toward(gv.menu_button.modulate.a, 0.0 if hide else 1.0, delta * 5.0)
+		if gv.strip != null:
+			show_row(gv, move_toward(gv.strip.modulate.a, 0.0, delta * 5.0) if hide and gv.strip_floats() else 1.0)
 	var mode := Input.MOUSE_MODE_HIDDEN if hide else Input.MOUSE_MODE_VISIBLE
 	if Input.mouse_mode != mode:
 		Input.mouse_mode = mode
+
+func show_row(gv: GameView, a: float) -> void:
+	if gv.strip == null:
+		return
+	var moved := gv.docked != (gv.strip_on() and not gv.strip_floats())   # into the full screen, or out of it
+	gv.strip.modulate.a = a
+	if moved or gv.strip.visible != (gv.strip_on() and a > 0.0):
+		gv.place_strip()
 
 # --- pages -----------------------------------------------------------------------
 
@@ -259,7 +294,7 @@ func times() -> Array:
 	var area := DisplayServer.screen_get_usable_rect(get_window().current_screen).size
 	var out := []
 	var t := 1.5
-	while LINES.x * t <= area.x and LINES.y * t <= area.y:
+	while LINES.x * t <= area.x and LINES.y * t + strip_px() <= area.y:
 		out.append(t)
 		t += 0.5 if t < 4.0 else 1.0
 	return out
@@ -277,7 +312,7 @@ func build_window(body: VBoxContainer, changed: Callable) -> void:
 	body.add_child(UI.section("게임 창"))
 	var list := []
 	for t in times():
-		var size := Vector2i(Vector2(LINES) * t)
+		var size := Vector2i(Vector2(LINES) * t) + Vector2i(0, strip_px())
 		list.append(UI.chip(times_text(t), win.mode == Window.MODE_WINDOWED and win.size == size, func():
 			set_window_size(size)
 			later.call()))
@@ -286,6 +321,15 @@ func build_window(body: VBoxContainer, changed: Callable) -> void:
 		later.call()))
 	body.add_child(UI.chips(list))
 	body.add_child(UI.caption("창 가장자리를 끌면 아무 크기로나 바뀌고, 그림도 그만큼 커집니다. 전체 화면은 F11이나 Alt+Enter로도 켜고 끕니다."))
+	if not DisplayServer.is_touchscreen_available():
+		var set_strip := func(on: bool):
+			show_strip(on)
+			later.call()
+		body.add_child(UI.section("그림 아래 버튼 줄"))
+		body.add_child(UI.chips([
+			UI.chip("보이기", ControlStrip.enabled(), func(): set_strip.call(true)),
+			UI.chip("숨기기", not ControlStrip.enabled(), func(): set_strip.call(false))]))
+		body.add_child(UI.caption("전체 화면에서는 마우스를 움직일 때만 나옵니다."))
 	body.add_child(UI.section("게임 중 창 제목줄"))
 	var set_title := func(value: String):
 		Omni.settings["titlebar"] = value
@@ -296,7 +340,7 @@ func build_window(body: VBoxContainer, changed: Callable) -> void:
 		UI.chip("숨기기", hides_title(), func(): set_title.call("hide")),
 		UI.chip("보이기", not hides_title(), func(): set_title.call("show"))]))
 	if hides_title():
-		body.add_child(UI.caption("Alt를 누른 채 끌면 창이 움직이고, 가장자리를 끌면 크기가 바뀝니다."))
+		body.add_child(UI.caption("Alt를 누른 채 끌거나 버튼 줄의 빈 곳을 끌면 창이 움직이고, 가장자리를 끌면 크기가 바뀝니다."))
 
 # 글자와 버튼 크기, for the launcher's defaults
 func build_ui_size(body: VBoxContainer, changed: Callable) -> void:

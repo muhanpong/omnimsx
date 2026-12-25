@@ -235,7 +235,7 @@ func update(refill := true) -> void:
 			else:
 				b.remove_theme_color_override(c)
 	if corner != null:
-		corner.visible = there and not gv.paused and not gv.is_portrait()
+		corner.visible = there and not gv.paused and not gv.is_portrait() and not gv.strip_on()   # the row under the picture has its own
 	if gv.console != null:
 		gv.console.show_disk_key(there)
 	if refill:
@@ -246,7 +246,7 @@ func fill() -> void:
 	var on := open_for >= 0.0 and choice() and not gv.paused
 	var upright := gv.is_portrait()
 	if corner_picks != null:
-		put_picks(corner_picks, on and not upright, false)
+		put_picks(corner_picks, on and not upright and not gv.strip_on(), false)
 	if gv.console != null:
 		put_picks(gv.console.picks, on and upright, true)
 		gv.console.toggles.visible = not (on and upright)

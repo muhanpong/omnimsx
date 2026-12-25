@@ -41,6 +41,8 @@ var fast := false         # 빨리감기 (F9), on a computer
 var frozen := false       # 일시정지 (Pause), on a computer: no menu over the picture
 static var muted := false # 음소거 (F12), until the app closes
 var desktop: Desktop      # null on a phone
+var strip: ControlStrip   # under the picture, on a computer
+var docked := false       # and where it is now: below the picture, or over it
 var since_autosave := 0.0
 const FAST := 4.0
 const AUTOSAVE := 120.0
@@ -83,19 +85,7 @@ func _ready() -> void:
 	menu_button.offset_right = -16; menu_button.offset_bottom = -16
 	menu_button.pressed.connect(func(): set_paused(true))
 	# hold the menu button: the common moves without opening the menu
-	Hold.attach(menu_button, func(): return [
-		["빠른 저장", func():
-			var r := save_quick()
-			show_toast("저장했습니다" if r.ok else "저장 실패")],
-		["빠른 불러오기", func():
-			if not has_state(quick_name()):
-				show_toast("저장된 상태가 없습니다")
-				return
-			cmd("savestate " + game.key + "_undo")
-			var r := cmd("loadstate " + quick_name())
-			show_toast(("불러왔습니다 (메뉴에서 되돌리기)" if media.hdd_locked() == "" else HDD_LOCKED) if r.ok else "불러오지 못했습니다")],
-		["리셋", do_reset],
-		["나가기", exit_game]])
+	Hold.attach(menu_button, quick_items)
 	add_child(menu_button)
 	disks.build_corner()
 	if Omni.can_rotate():
@@ -124,12 +114,31 @@ func _ready() -> void:
 	toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	add_child(toast)
 
+	if desktop != null and not DisplayServer.is_touchscreen_available():
+		strip = ControlStrip.new(self)
+		strip.visible = false   # until the game runs
+		add_child(strip)
 	build_sheet()
 	get_window().files_dropped.connect(on_drop)
 	Omni.files_received.connect(on_files_received)
 	# the first start unpacks openMSX's files (seconds on a phone)
 	show_toast("준비 중…", 60.0)
 	start_core()
+
+func quick_items() -> Array:
+	return [
+		["빠른 저장", func():
+			var r := save_quick()
+			show_toast("저장했습니다" if r.ok else "저장 실패")],
+		["빠른 불러오기", func():
+			if not has_state(quick_name()):
+				show_toast("저장된 상태가 없습니다")
+				return
+			cmd("savestate " + game.key + "_undo")
+			var r := cmd("loadstate " + quick_name())
+			show_toast(("불러왔습니다 (메뉴에서 되돌리기)" if media.hdd_locked() == "" else HDD_LOCKED) if r.ok else "불러오지 못했습니다")],
+		["리셋", do_reset],
+		["나가기", exit_game]]
 
 func corner_button(icon_name: String) -> Button:
 	var b := Button.new()
@@ -539,6 +548,32 @@ func desktop_key(event: InputEventKey) -> bool:
 
 const FROZEN := "일시정지 · 같은 키로 계속"
 
+# Said in the row under the picture when that is there, else over the picture
+func say(text: String, seconds := 2.0) -> void:
+	if strip_on() and not strip_floats():
+		strip.say(text, seconds)
+	else:
+		show_toast(text, seconds)
+
+func strip_on() -> bool:
+	return strip != null and touch == null and running and ControlStrip.enabled()
+
+# over the picture's lower edge: the full screen, but for the open menu
+func strip_floats() -> bool:
+	return desktop != null and desktop.is_full() and not paused
+
+func place_strip() -> void:
+	if strip == null:
+		return
+	strip.visible = strip_on() and strip.modulate.a > 0.0
+	menu_button.visible = not paused and not strip_on()
+	docked = strip_on() and not strip_floats()
+	var bottom := -ControlStrip.HEIGHT if docked else 0.0
+	if touch == null:
+		screen.offset_bottom = bottom
+	menu_layer.offset_bottom = bottom
+	strip.queue_redraw()
+
 func set_frozen(on: bool) -> void:
 	if on == frozen:
 		return
@@ -548,9 +583,10 @@ func set_frozen(on: bool) -> void:
 			jog.take_over()
 		core.halt()
 		release_input()
-		show_toast(FROZEN, 3600.0)
+		if not docked:   # else the row says it
+			show_toast(FROZEN, 3600.0)
 	else:
-		show_toast("계속합니다", 1.0)
+		say("계속합니다", 1.0)
 
 # openMSX's own setting, so that 고급 설정 shows the same
 func is_muted() -> bool:
@@ -560,7 +596,7 @@ func set_muted(on: bool) -> void:
 	muted = on
 	cmd("set mute " + ("on" if on else "off"))
 	if not paused:
-		show_toast("음소거 · F12로 소리 켜기" if on else "소리 켬", 2.0)
+		say("음소거 · F12로 소리 켜기" if on else "소리 켬")
 
 # the quick state without the menu
 func save_now() -> void:
@@ -587,7 +623,7 @@ func load_now() -> void:
 func set_fast(on: bool) -> void:
 	set_frozen(false)
 	fast = on
-	show_toast("빨리감기 %d배 · F9로 끄기" % int(FAST) if on else "보통 빠르기", 2.0)
+	say("빨리감기 %d배 · F9로 끄기" % int(FAST) if on else "보통 빠르기")
 
 func jump(seconds: float) -> void:
 	if jog == null or not JogShuttle.enabled():
@@ -1031,6 +1067,7 @@ func set_paused(p: bool) -> void:
 		core.halt()
 	menu_layer.visible = p
 	menu_button.visible = not p
+	place_strip()
 	if rotate_button != null:
 		rotate_button.visible = not p
 	release_input()
@@ -1144,7 +1181,7 @@ func show_toast(text: String, seconds := 3.0) -> void:
 	await get_tree().create_timer(seconds).timeout
 	if is_instance_valid(toast) and mine == toast_serial:   # a newer toast keeps its time
 		toast.visible = false
-		if frozen:
+		if frozen and not docked:
 			show_toast(FROZEN, 3600.0)
 
 # --- media -----------------------------------------------------------------
@@ -1608,6 +1645,7 @@ func handheld() -> void:
 	if full:
 		screen.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		disks.place(true, 0.0, 0.0)
+		place_strip()
 		return
 	touch.side_width = 0.0 if portrait else 1.0
 	touch.tight = false
