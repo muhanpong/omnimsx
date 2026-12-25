@@ -61,6 +61,7 @@ func run(r: Node, d: String) -> void:
 	await window_test()
 	files_test()
 	await game_test()
+	await disk_row_test()
 	print("desktop done")
 	root.get_tree().quit()
 
@@ -153,6 +154,161 @@ func mouse_read() -> Vector2i:
 		return n - 256 if n > 127 else n
 	return Vector2i(signed_byte.call(v[0], v[1]), signed_byte.call(v[2], v[3]))
 
+# the mouse on a key of the row under the picture
+func point(b: Control, press := false) -> void:
+	var at := root.get_viewport().get_final_transform() * b.get_global_rect().get_center()
+	var m := InputEventMouseMotion.new()
+	m.position = at
+	m.global_position = at
+	m.relative = Vector2(1, 0)
+	Input.parse_input_event(m)
+	await root.get_tree().process_frame
+	if not press:
+		return
+	for down in [true, false]:
+		var e := InputEventMouseButton.new()
+		e.button_index = MOUSE_BUTTON_LEFT
+		e.pressed = down
+		e.position = at
+		e.global_position = at
+		Input.parse_input_event(e)
+		await root.get_tree().process_frame
+	await root.get_tree().process_frame
+
+func strip_test() -> void:
+	var w: Desktop = root.desktop
+	var win := root.get_window()
+	var s := gv.strip
+	var row_px := w.strip_px()
+	w.set_window_size(Vector2i(800, 600 + row_px))
+	await pause(0.6)
+	s.since_slots = 9.0
+	await pause(0.1)
+	check("row below the whole picture", s.visible and gv.docked and gv.screen.drawn_px == Rect2i(0, 0, 800, 600) and not gv.menu_button.visible, "%s %s" % [gv.screen.drawn_px, s.get_global_rect()])
+	check("the cartridge is lit", s.carts == [["카트리지 A", "Linked.rom"]] and s.cart.visible, s.carts)
+	await point(s.cart)
+	check("its name in the row", s.hint.visible and s.hint_text.text == "카트리지 A · Linked.rom", s.hint_text.text)
+	await shot("s1-row-cart")
+	await point(s.pause)
+	check("a key's words and shortcut", s.hint_text.text == "일시정지" and s.hint_key.text == "Pause")
+	await point(s.pause, true)
+	check("pause by the mouse", gv.frozen and not gv.paused)
+	await shot("s2-row-paused")
+	await point(s.pause, true)
+	check("and on", not gv.frozen)
+	await point(s.ff, true)
+	check("fast by the mouse", gv.fast)
+	await point(s.mute, true)
+	check("mute by the mouse", gv.is_muted() and gv.muted)
+	await shot("s3-row-on")
+	await point(s.ff, true)
+	await point(s.mute, true)
+	check("both off again", not gv.fast and not gv.is_muted())
+	await pause(1.5)
+	var before := seconds_now()
+	await point(s.rewind, true)
+	await pause(0.1)
+	check("back a second by the mouse", seconds_now() < before - 0.5, "%.2f -> %.2f" % [before, seconds_now()])
+	await key(KEY_SPACE)
+	await point(s.monitor, true)
+	check("the screen page", gv.paused and s.page() == "화면" and gv.sheet.get_global_rect().end.y <= s.get_global_rect().position.y + 0.5)
+	await shot("s4-row-screen")
+	await point(s.cart, true)
+	check("the media page", gv.paused and s.page() == "미디어")
+	await point(s.cart, true)
+	check("once more: the game", not gv.paused)
+	await point(s.menu, true)
+	check("the menu", gv.paused and gv.pages.depth() == 1)
+	await point(s.pause, true)
+	check("play on from the menu", not gv.paused and not gv.frozen)
+	# small
+	w.set_window_size(Vector2i(480, 360 + row_px))
+	await pause(0.6)
+	await point(s.rewind)
+	check("small: no empty slots, words fit", not s.tape.visible and s.cart.visible and s.hint.visible and s.hint.position.x > s.middle.position.x + s.middle.size.x and s.hint.get_rect().end.x <= s.right.position.x,
+		"%s %s %s" % [s.middle.get_rect(), s.hint.get_rect(), s.right.get_rect()])
+	await shot("s5-row-small")
+	# the full screen
+	await key(KEY_F11)
+	await pause(0.7)
+	await point(s.cart)
+	await pause(0.1)
+	check("full screen: over the picture", s.visible and not gv.docked and gv.screen.drawn_px.size.y == win.size.y, gv.screen.drawn_px)
+	await shot("s6-row-full")
+	await pause(3.2)
+	check("and gone with the pointer", not s.visible)
+	await key(KEY_F10)
+	await pause(0.3)
+	check("there while the menu is open", s.visible and gv.sheet.get_global_rect().end.y <= s.get_global_rect().position.y + 0.5)
+	await key(KEY_F10)
+	await key(KEY_F11)
+	await pause(0.7)
+	check("below again", s.visible and gv.docked and win.size == Vector2i(480, 360 + row_px), win.size)
+	# without it
+	w.set_window_size(Vector2i(800, 600 + row_px))
+	await pause(0.5)
+	w.show_strip(false)
+	await pause(0.5)
+	check("hidden: as before", not s.visible and gv.menu_button.visible and win.size == Vector2i(800, 600) and gv.screen.drawn_px == Rect2i(0, 0, 800, 600), "%s %s" % [win.size, gv.screen.drawn_px])
+	w.show_strip(true)
+	await pause(0.5)
+	check("shown again", s.visible and win.size == Vector2i(800, 600 + row_px), win.size)
+
+# the disk key; needs the system ROMs of a machine with a drive (not in CI)
+func disk_row_test() -> void:
+	const MACHINE := "Philips_NMS_8250"
+	if not Omni.machine_ready(Omni.machine_by_id(MACHINE)):
+		print("desktop: no system ROMs, the disk key is not checked")
+		return
+	for i in [1, 2, 3]:
+		file(Omni.user_dir + "/share/software/disks/Quest (Disk %d of 3).dsk" % i, FileAccess.get_file_as_bytes(Media.create_blank("d720", "x")))
+	Omni.scan_library()
+	var g := game("Quest")
+	Omni.save_game_record(g.key, {"machine": MACHINE})
+	await start(g)
+	var win := root.get_window()
+	root.desktop.set_window_size(Vector2i(800, 640))
+	gv.set_fast(true)
+	await pause(1.0)
+	var s := gv.strip
+	var lit := false
+	for i in 60:   # it reads the disk to start from
+		await pause(0.1)
+		if gv.disks.busy and s.disk.get_meta("look")[0] == UI.ACCENT:
+			lit = true
+			break
+	check("disk key: amber while it reads", lit)
+	await shot("s7-row-disk-busy")
+	for i in 80:
+		await pause(0.1)
+		if not gv.disks.busy:
+			break
+	gv.set_fast(false)
+	await point(s.disk)
+	check("disk key: its number and name", s.disk.text == "1" and s.hint_text.text.begins_with("디스크 1 · Quest"), "%s | %s" % [s.disk.text, s.hint_text.text])
+	await point(s.disk, true)
+	check("disk key: one key for each", s.picks.visible and not s.left.visible and s.picks.get_child_count() == 4)
+	await point(s.picks.get_child(1))
+	check("the disk's name", s.hint_text.text == "Quest (Disk 2 of 3).dsk", s.hint_text.text)
+	await shot("s8-row-disk-picks")
+	await point(s.picks.get_child(1), true)
+	await pause(0.2)
+	check("disk 2 in", gv.media.path_in("diska") == g.files[1] and s.disk.text == "2" and s.left.visible, s.disk.text)
+	gv.cmd("proc omni_fdd_busy {} {return 1}")
+	await pause(0.4)
+	await point(s.disk, true)
+	await point(s.picks.get_child(2), true)
+	await pause(0.2)
+	check("drive at work: waits", gv.disks.wanted == g.files[2] and s.disk.text == "→3", s.disk.text)
+	await shot("s9-row-disk-waits")
+	root.desktop.set_window_size(Vector2i(480, 400))
+	await pause(0.5)
+	await point(s.disk, true)   # not after all
+	await point(s.disk, true)
+	check("small: the disks fit", s.picks.visible and s.picks.get_rect().end.x < s.right.position.x and win.size.x == 480, "%s %s" % [s.picks.get_rect(), s.middle.visible])
+	await shot("s10-row-disk-small")
+	await leave()
+
 func game_test() -> void:
 	var win := root.get_window()
 	await start(game("Linked"))
@@ -181,12 +337,13 @@ func game_test() -> void:
 	check("F9 is fast", rate > 2.0, "%.1f times" % rate)
 	await key(KEY_F9)
 	check("F9 again is not", not gv.fast)
+	await strip_test()
 	# standing still, without the menu
 	await key(KEY_PAUSE)
 	var stood := seconds_now()
 	await pause(0.5)
 	await key(KEY_SPACE)
-	check("Pause stands still", gv.frozen and not gv.paused and seconds_now() == stood and gv.toast.visible and gv.controls.held.is_empty())
+	check("Pause stands still", gv.frozen and not gv.paused and seconds_now() == stood and gv.strip.hint_text.text == "일시정지" and gv.controls.held.is_empty())
 	await shot("d3b-pause")
 	await key(KEY_F12)
 	check("F12 mutes", gv.is_muted() and gv.frozen)
