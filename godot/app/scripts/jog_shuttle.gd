@@ -29,6 +29,8 @@ const HANDLE := 60.0      # width of the handle
 const WINDOW := 60.0      # how far back it goes, seconds
 const JUMP := 5.0         # the end keys
 const HEIGHT := 48.0
+const SMALL_MIN := 110.0  # width of the small strip: no end keys, a narrow handle
+const SMALL_MAX := 220.0
 const END := 44.0         # width of an end key
 const MOUSE := -2         # "touch index" of a mouse (DeX, Chromebook, desktop)
 const AHEAD := 48         # most frames the shuttle may owe past now
@@ -36,6 +38,7 @@ const BUDGET := 30000     # microseconds a job may run ahead: on a slow phone
                           # better fewer pictures than less speed
 
 var gv: GameView
+var small := false        # held sideways beside a picture of full height
 var rect := Rect2()       # the whole strip, set by GameView.handheld()
 var finger := -1          # touch index holding the handle
 var refused := ""         # why it moves without effect while held, or ""
@@ -305,18 +308,25 @@ func _process(delta: float) -> void:
 
 # --- touch --------------------------------------------------------------------
 
+func handle() -> float:
+	return 36.0 if small else HANDLE
+
 func track() -> Rect2:
+	if small:
+		return rect
 	return Rect2(rect.position + Vector2(END + 4, 0), rect.size - Vector2((END + 4) * 2, 0))
 
 # how far the handle goes to either side, pixels
 func reach() -> float:
-	return maxf(1.0, (track().size.x - HANDLE) / 2.0 - 4.0)
+	return maxf(1.0, (track().size.x - handle()) / 2.0 - 4.0)
 
 # seconds of the game for a pixel in the jog part
 func per_px() -> float:
 	return SPAN / (reach() * JOG)
 
 func end_rect(side: int) -> Rect2:
+	if small:
+		return Rect2()
 	var x := rect.position.x if side < 0 else rect.end.x - END
 	return Rect2(x, rect.position.y, END, rect.size.y)
 
@@ -440,14 +450,14 @@ func _draw() -> void:
 	var zone := StyleBoxFlat.new()
 	zone.bg_color = UI.PRESS if on and gear == 0 else UI.KEY_TOP
 	zone.set_corner_radius_all(8)
-	var edge_x := reach() * JOG + HANDLE / 2.0
+	var edge_x := reach() * JOG + handle() / 2.0
 	draw_style_box(zone, Rect2(mid.x - edge_x, inner.position.y, edge_x * 2, inner.size.y))
 	# from the middle to the handle: how far it is pushed
 	if absf(x) > 1.0:
 		draw_line(mid, mid + Vector2(x, 0), Color(ink, 0.8), 4.0)
 	draw_line(mid - Vector2(0, 8), mid + Vector2(0, 8), UI.MUTE, 2.0)
 	# the speeds, at the edge the handle reaches there; not under or behind it
-	for g in GEARS:
+	for g in (GEARS if not small else []):
 		for side in [-1, 1]:
 			var off: float = reach() * (g[0] + 0.08) + HANDLE / 2.0
 			if x * side > 0 and off < absf(x) + HANDLE / 2.0 + 8:
@@ -455,10 +465,10 @@ func _draw() -> void:
 			draw_string(font, Vector2(mid.x + side * off - 10, mid.y + 4), str(g[1]), HORIZONTAL_ALIGNMENT_CENTER, 20, 12, UI.MUTE)
 	# the handle
 	var knob := UI.key(UI.PRESS if on else UI.KEY_HOVER, 10)
-	var at := Rect2(mid.x + x - HANDLE / 2.0, inner.position.y + 1, HANDLE, inner.size.y - 4)
+	var at := Rect2(mid.x + x - handle() / 2.0, inner.position.y + 1, handle(), inner.size.y - 4)
 	draw_style_box(knob, at)
-	for i in range(-2, 3):
-		var rx := at.get_center().x + i * 8.0
+	for i in (range(-1, 2) if small else range(-2, 3)):
+		var rx: float = at.get_center().x + i * 8.0
 		if i == 0:
 			draw_line(Vector2(rx, at.position.y + 6), Vector2(rx, at.end.y - 6), ink, 4.0 if on else 3.0)
 		else:
@@ -471,7 +481,7 @@ func _draw() -> void:
 		edge.set_border_width_all(2)
 		edge.border_color = UI.ACCENT if works else UI.MUTE
 		draw_style_box(edge, w)
-	for side in [-1, 1]:
+	for side in ([-1, 1] if not small else []):
 		var c := end_rect(side).get_center()
 		var lit: bool = key_down == side or (busy() and direction == side)
 		draw_texture_rect(icons[side], Rect2(c - Vector2(11, 11), Vector2(22, 22)), false, UI.ACCENT if lit else UI.MUTE)

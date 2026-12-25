@@ -31,6 +31,7 @@ var slip := Vector2.ZERO  # how far the drawn knob still is from there (it glide
 
 var center := Vector2.ZERO  # of the pad now: pad_center, or where the thumb landed (floating stick)
 var base_slip := Vector2.ZERO  # the same glide for the floating stick's base
+var tight := false  # the picture takes the full height: keep to the sides
 var side_width := 0.0  # held sideways: how much room there is left of the picture
 
 const GLIDE := 45.0  # per second: the knob arrives in about 0.06 s
@@ -90,6 +91,11 @@ func layout() -> void:
 	# leave room above A for the menu button (bottom right corner)
 	a_center.y -= unit * 0.9
 	b_center.y -= unit * 0.9
+	if tight:
+		# close to the edges, B more under A than beside it
+		pad_center.x = clampf(side_width - pad_radius - 4.0, pad_radius, pad_center.x)
+		a_center.x = s.x - 6.0 - button_radius
+		b_center = a_center + Vector2(-minf(button_radius * 2.4, maxf(button_radius * 1.6, side_width - 12.0 - button_radius * 2.0)), button_radius * 1.6)
 	if not "pad" in touches.values():
 		center = pad_center
 		base_slip = Vector2.ZERO

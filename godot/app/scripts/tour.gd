@@ -378,17 +378,21 @@ func jog_test(gv: GameView) -> void:
 	gv.set_process(false)
 	frames(gv, 60)
 	gv.touch.press(TouchPad.A, true)
-	frames(gv, 60)
+	frames(gv, 30)
+	var held_at := msx_time(gv)   # the middle of that second
+	frames(gv, 30)
 	gv.touch.press(TouchPad.A, false)
 	frames(gv, 240)
 	gv.set_process(true)
 	await wait(3)
 	var t0 := msx_time(gv)
 	var px := 1.0 / jog.per_px()  # pixels for a second
-	await roll(gv, -4.5 * px)     # into the second A was held
+	# into the second A was held; a slow machine took longer to get here
+	var far_back := t0 - held_at
+	await roll(gv, -far_back * px)
 	await arrived(jog)
 	var t1 := msx_time(gv)
-	note("back", absf(t0 - t1 - 4.5) < 0.3, "%.2f -> %.2f" % [t0, t1])
+	note("back", absf(t0 - t1 - far_back) < 0.3, "%.2f -> %.2f" % [t0, t1])
 	note("recorded button is back", port_a(gv) == 47, str(port_a(gv)))
 	await wait(10)
 	note("held still while touched", absf(msx_time(gv) - t1) < 0.03, "%.2f" % msx_time(gv))
@@ -466,9 +470,12 @@ func jog_test(gv: GameView) -> void:
 	print("jog timing: ", jog.summary())
 	await wait(20)
 	var t2 := msx_time(gv)
-	finger(jog.end_rect(-1).get_center(), true)
-	await wait(2)
-	finger(jog.end_rect(-1).get_center(), false)
+	if jog.small:
+		jog.jump(-1)   # has no end keys
+	else:
+		finger(jog.end_rect(-1).get_center(), true)
+		await wait(2)
+		finger(jog.end_rect(-1).get_center(), false)
 	await wait(2)
 	await arrived(jog)
 	note("end key: 5 seconds back", absf(t2 - msx_time(gv) - 5.0) < 0.6, "%.2f" % msx_time(gv))
@@ -489,7 +496,7 @@ func jog_test(gv: GameView) -> void:
 	await shot("07j-controls")
 	var small := gv.screen.size
 	gv.set_jog(false)
-	note("hidden", not jog.visible and gv.cmd("dict get [reverse status] status").result == "disabled" and (gv.is_portrait() or gv.screen.size.y > small.y))
+	note("hidden", not jog.visible and gv.cmd("dict get [reverse status] status").result == "disabled" and (gv.is_portrait() or Picture.fit_height() or gv.screen.size.y > small.y))
 	gv.set_jog(true)
 	gv.set_paused(false)
 	gv.cmd("savestate " + gv.game.key + "_jog")

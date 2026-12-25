@@ -1012,6 +1012,8 @@ func apply_screen_mode() -> void:
 func build_picture_size(body: VBoxContainer) -> void:
 	var mode := Picture.mode()
 	var border := Picture.border()
+	if not is_portrait():
+		build_landscape(body)
 	body.add_child(UI.section("화면 크기"))
 	body.add_child(UI.chips(Picture.MODES.map(func(m): return UI.chip(m[1], m[0] == mode, func(): set_picture("picture_size", m[0])))))
 	if mode == "tv":
@@ -1036,8 +1038,22 @@ func build_picture_size(body: VBoxContainer) -> void:
 		if fit.times > plan.times:
 			text += ". '배율에 맞춰'를 고르면 테두리를 줄여 %d배로 커집니다" % fit.times
 	body.add_child(UI.caption(text + ". 게임 화면은 256×212점까지이고 그 바깥이 테두리입니다."))
+	if is_portrait():
+		build_landscape(body)
+
+# first while the phone is held that way
+func build_landscape(body: VBoxContainer) -> void:
+	if touch == null:
+		return
+	body.add_child(UI.section("가로 화면"))
+	body.add_child(UI.chips([
+		UI.chip("액자 안에", not Picture.fit_height(), func(): set_picture("landscape", "frame")),
+		UI.chip("세로에 꽉 차게", Picture.fit_height(), func(): set_picture("landscape", "fit"))]))
+	body.add_child(UI.caption("세로에 꽉 차게: 액자를 없애고 그림을 화면 높이까지 키웁니다. 조그는 왼쪽 위에 작게 둡니다. 옆으로 긴 화면이 아니면 버튼이 그림 가장자리에 겹칩니다."))
 
 func set_picture(key: String, value: String) -> void:
+	if touch != null:
+		touch.release_all()   # the controls may move
 	Omni.settings[key] = value
 	Omni.save_settings()
 	handheld()
@@ -1255,6 +1271,25 @@ func build_machine(body: VBoxContainer) -> void:
 
 var jog_fits := false   # the slider has its place in this layout
 
+# held sideways, 세로에 꽉 차게: the picture takes the whole height of the
+# screen, the pad and the buttons move out to the sides, and the jog shuttle
+# shrinks to a strip above the pad. On a phone not wide enough for all that
+# the (translucent) controls lie over the picture's edges.
+func fit_height() -> void:
+	# a little wider than 4:3, so that rounding does not cost the height a pixel
+	var w := minf(size.x, ceilf(size.y * 4.0 / 3.0) + 2.0)
+	var side := floorf((size.x - w) / 2.0)
+	for c: Control in [bezel, screen]:
+		c.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+		c.position = Vector2(side, 0)
+		c.size = Vector2(size.x - side * 2, size.y)
+	touch.side_width = maxf(1.0, side)
+	touch.tight = true
+	touch.layout()
+	if jog_fits:
+		jog.small = true
+		jog.place(Rect2(8, 8, clampf(side - 16, JogShuttle.SMALL_MIN, JogShuttle.SMALL_MAX), JogShuttle.HEIGHT - 8))
+
 func handheld() -> void:
 	# a short screen (phone held sideways) gets the menu at full height,
 	# else the tiles would be cut off under the picture
@@ -1281,6 +1316,11 @@ func handheld() -> void:
 		screen.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		return
 	touch.side_width = 0.0 if portrait else 1.0
+	touch.tight = false
+	jog.small = false
+	if not portrait and Picture.fit_height():
+		fit_height()
+		return
 	if not portrait:
 		# landscape (theme 4, wide): picture in a bezel in the middle,
 		# the pad on the left and A/B on the right side of the body
@@ -1293,6 +1333,7 @@ func handheld() -> void:
 		bezel.position = Vector2((size.x - lw) / 2.0, m / 2.0)
 		bezel.size = Vector2(lw, lh)
 		touch.side_width = maxf(1.0, bezel.position.x)
+		touch.layout()
 		screen.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
 		screen.position = bezel.position + Vector2(frame, top)
 		screen.size = Vector2(lw - frame * 2, ph)
