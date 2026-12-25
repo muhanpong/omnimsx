@@ -1,0 +1,87 @@
+extends Control
+# OmniMSX (Godot): launcher and game view in one window.
+# Env for tests: OMNIMSX_HOME (user folder), OMNIMSX_CORE (core path),
+# OMNIMSX_SHOT=<dir> runs the screenshot tour in scripts/tour.gd and quits.
+
+var launcher: Launcher
+var game_view: GameView
+
+func _ready() -> void:
+	setup_ui_scale()
+	theme = UI.make_theme()
+	launcher = Launcher.new()
+	add_child(launcher)
+	launcher.play.connect(start_game)
+	get_window().files_dropped.connect(on_drop)
+	Omni.files_received.connect(func(r): launcher.show_notice(Omni.describe_received(r)))
+	var shot_dir := OS.get_environment("OMNIMSX_SHOT")
+	if shot_dir == "" and Omni.android != null and Omni.android.startExtra("omnimsx_tour") != "":
+		shot_dir = Omni.data_dir + "/tour"   # emulator test (adb pulls it)
+	if shot_dir != "":
+		var tour := preload("res://scripts/tour.gd").new()
+		add_child(tour)
+		tour.run(self, shot_dir)
+
+# Phones: lay the UI out in density-independent pixels (Android dp:
+# 160 dpi = 1), in portrait and landscape, instead of stretching the
+# 1280x800 desktop canvas (which left text tiny on a phone in portrait).
+# OMNIMSX_UI_SCALE=<factor> tries it on a desktop.
+var ui_scale := 0.0
+
+func setup_ui_scale() -> void:
+	var env := OS.get_environment("OMNIMSX_UI_SCALE")
+	if env != "":
+		ui_scale = env.to_float()
+	elif OS.has_feature("mobile"):
+		ui_scale = clamp(DisplayServer.screen_get_dpi() / 160.0, 1.0, 4.0)
+	if ui_scale <= 0.0:
+		return
+	var win := get_window()
+	win.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
+	win.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_EXPAND
+	win.size_changed.connect(apply_ui_scale)
+	apply_ui_scale()
+
+func apply_ui_scale() -> void:
+	var win := get_window()
+	win.content_scale_size = Vector2i((Vector2(win.size) / ui_scale).round())
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		if game_view != null:
+			game_view.go_back()
+		elif launcher.pages.depth() > 1:
+			launcher.pages.back()
+		else:
+			get_tree().quit()
+
+func on_drop(paths: PackedStringArray) -> void:
+	if game_view != null:
+		return   # the game view inserts media itself
+	launcher.show_notice(Omni.describe_received(Omni.receive(paths)))
+
+func start_game(g: Dictionary, resume: bool) -> void:
+	if Omni.syncing:
+		# Android: files are still being copied between the folder and the
+		# app's copy; a game started now could read half a file
+		launcher.show_notice("폴더를 읽는 중입니다. 잠시 뒤에 다시 눌러 주세요.")
+		return
+	var gg := g.duplicate()
+	gg["resume"] = resume
+	launcher.visible = false
+	game_view = GameView.new(gg)
+	game_view.exited.connect(end_game)
+	game_view.restart_requested.connect(func():
+		var again: Dictionary = game_view.game
+		game_view.queue_free()
+		game_view = null
+		start_game(again, false))
+	add_child(game_view)
+
+func end_game() -> void:
+	game_view.queue_free()
+	game_view = null
+	launcher.visible = true
+	Omni.sync_up()   # Android: savestates, SRAM back to Documents/OmniMSX
+	Omni.scan_library()
+	launcher.pages.reset(launcher.library_page())

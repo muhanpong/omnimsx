@@ -1,0 +1,69 @@
+# OmniMSX (Godot)
+
+OmniMSX를 Godot 4.5로 옮기는 작업 폴더입니다. 계획: [OmniMSX Godot 전환 계획](https://claude.ai/artifact/Sah8t8Bbm9Cu8Vp9pdtcUy). 2026-12-15부터 Tauri 앱(저장소 루트)은 버그 수정만 하고, 새 기능은 여기에 만듭니다.
+
+## 구조
+
+| 폴더 | 내용 |
+| --- | --- |
+| `app/` | Godot 프로젝트 (GDScript UI, 시험용 카트리지 `content/hello.rom`) |
+| `extension/` | MsxCore GDExtension (C++): openMSX libretro 코어를 불러 화면, 소리, 입력, 상태 저장, 명령 통로를 Godot에 연결 |
+| `scripts/` | 코어, 확장 빌드 스크립트와 시험 카트리지 생성기 |
+| `android/plugin/` | Godot Android 플러그인 (Java): Documents/OmniMSX 폴더 연결(SAF), 앱 내부 사본과 동기화, "열기"/공유로 받은 파일. `OmniStorage.java`는 Tauri 앱 것을 그대로 가져옴 |
+| `docs/` | 2026-12-14 스파이크 기록과 스크린샷 |
+
+openMSX 코어는 포크 [`topic/libretro`](https://github.com/muhanpong/openMSX-maxiwamoto/tree/topic/libretro) 브랜치입니다. 포크 master에 [WizzardSK/openmsx-libretro](https://github.com/WizzardSK/openmsx-libretro)의 `libretro` 브랜치를 합치고, `retro_omnimsx_command(command, ok)`를 더했습니다. 이 함수는 openMSX 안에서 Tcl 명령을 실행합니다 (Tauri 앱의 제어 소켓이 하던 일). GDScript에서는 `core.command("machine_info config_name")`이 `{ok, result}`를 돌려줍니다.
+
+## 빌드
+
+```
+# 1. 코어 (포크 topic/libretro 체크아웃 경로를 넘김; android는 ANDROID_NDK_ROOT 필요)
+godot/scripts/build-core.sh linux ../openMSX-maxiwamoto
+godot/scripts/build-core.sh windows ../openMSX-maxiwamoto   # Linux에서 MinGW-w64(posix)로 교차 빌드
+godot/scripts/build-core.sh android ../openMSX-maxiwamoto
+# 2. 확장 (scons, godot-cpp 4.5; android는 ANDROID_HOME + NDK 27.2.12479018)
+godot/scripts/build-extension.sh linux template_debug
+godot/scripts/build-extension.sh windows template_release
+godot/scripts/build-extension.sh android template_release
+# 3. 실행 (Linux)
+godot --path godot/app
+# 4. 데스크톱 패키지 (export 템플릿 필요): 실행 파일 옆에 코어가 함께 놓임
+godot --headless --path godot/app --export-release Linux ../build/linux/omnimsx.x86_64
+godot --headless --path godot/app --export-release Windows ../build/windows/OmniMSX.exe
+# 5. Android APK: 플러그인 AAR과 Gradle 빌드 템플릿 준비 후 내보내기
+godot/scripts/prepare-android-build.sh (공용 디버그 키: GODOT_ANDROID_KEYSTORE_RELEASE_PATH/_USER/_PASSWORD)
+godot --headless --path godot/app --export-release Android ../build/omnimsx-godot.apk
+```
+
+APK 패키지 이름은 `io.github.muhanpong.omnimsx.godot`라서 지금 Tauri 앱 옆에 따로 설치됩니다.
+
+CI: `.github/workflows/godot.yml`이 세 코어(Linux, Windows, Android)를 빌드하고, Linux에서 부팅, 키 입력, 명령 통로, 상태 저장을 확인한 뒤 스크린샷을 남기고, Linux·Windows 묶음과 APK를 만듭니다. 저장소 secret `OMNIMSX_DEBUG_KEYSTORE_B64`(공용 디버그 키의 base64)가 있으면 그 키로 서명하고, 없으면 일회용 키로 서명합니다.
+
+## 폴더
+
+Tauri 앱과 같은 나눔입니다.
+
+| 무엇 | 어디 |
+| --- | --- |
+| 사용자 폴더 (`OPENMSX_HOME`) | 데스크톱 `Documents/OmniMSX`, Android 앱 폴더 `home/` (시험: `OMNIMSX_HOME`) |
+| openMSX 설정 (`OPENMSX_USER_DATA`) | 앱 데이터 `openmsx/` (`settings.xml`의 `__filepool`이 사용자 폴더의 `share/systemroms`, `share/software`를 가리킴) |
+| OmniMSX 기록 | 앱 데이터 `ui/` (게임별 `ui/game/<게임>.json`, `settings.json`, `sysrom-cache.json`) |
+| 코어의 share | 앱 데이터 `system/openmsx/share` (코어가 스스로 씀) |
+
+코어는 `OMNIMSX_OPENMSX_HOME`, `OMNIMSX_OPENMSX_USER_DATA` 환경 변수로 두 폴더를 받습니다. 상태 저장은 `OPENMSX_HOME/savestates/<게임>_quick`, 나갈 때 자동 저장은 `<게임>_auto`입니다.
+
+## 화면
+
+- 런처: 라이브러리 → 게임 (이어 하기/시작, 기종, 확장, 파일) → 기종, 확장 고르기. 관련 메뉴는 페이지 아래 한 줄, 뒤로 가기는 페이지 스택.
+- 창에 파일을 끌어다 놓으면 분류됩니다: 아는 시스템 ROM과 BIOS 묶음 zip → `share/systemroms`, 게임 → `share/software/roms|disks|tapes`, 게임 zip → `share/software/<zip 이름>/`. 같은 내용은 건너뛰고, 같은 이름은 `이름-2.ext`.
+- 게임 중: 오른쪽 아래 버튼이나 F10 → 하단 시트 (계속하기, 상태 저장, 불러오기, 리셋, 나가기 / 미디어, 화면, 기계). 화면 효과는 선명, 부드럽게, 스캔라인.
+- 시험: `OMNIMSX_SHOT=<폴더>`를 주고 실행하면 `scripts/tour.gd`가 화면을 돌며 스크린샷을 남기고 끝납니다 (`OMNIMSX_TOUR_DROP`, `OMNIMSX_TOUR_MACHINE`, `OMNIMSX_TYPE`).
+
+
+## Android
+
+- 처음 켜면 "폴더 연결" 화면이 나옵니다. 시스템 폴더 고르기 화면이 Documents/OmniMSX에서 열리고, 고른 폴더 권한을 계속 씁니다. 앱은 이 폴더만 봅니다.
+- openMSX는 파일 경로가 필요해서 앱 내부 사본(`home/`)에서 돕니다. 앱을 켤 때 폴더 → 사본으로 새 파일·바뀐 파일만 받고, 게임에서 나오면 저장 상태, SRAM 등을 폴더로 올립니다 (Tauri 앱과 같은 방식).
+- 파일 앱에서 게임이나 BIOS 파일을 OmniMSX로 "열기"/공유하면 데스크톱의 끌어다 놓기와 같은 규칙으로 분류해 폴더에 넣습니다.
+- 게임 중: 왼쪽 방향 패드, 오른쪽 A/B 버튼 (MSX 조이스틱 1번, 트리거 A/B). 뒤로 가기 = 메뉴, 메뉴 안에서는 한 페이지 뒤로.
+- 내보내기는 Gradle 빌드(`gradle_build/use_gradle_build`)입니다. `app/android/`와 플러그인 AAR은 저장소에 넣지 않고 `scripts/prepare-android-build.sh`가 만듭니다.
