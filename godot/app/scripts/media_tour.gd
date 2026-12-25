@@ -99,7 +99,7 @@ func run(r: Node, d: String) -> void:
 	var rec := {"machine": MACHINE}
 	Omni.save_game_record(quest.key, rec)
 	await start(quest)
-	frames(700)
+	frames(1000)   # until the drive is quiet: before that a disk waits
 	check("disk 1 in A", gv.media.path_in("diska") == quest.files[0])
 	gv.set_paused(true)
 	gv.pages.push(gv.media_page())
@@ -113,7 +113,7 @@ func run(r: Node, d: String) -> void:
 	gv.media.create("diska", "d720")
 	var blank := gv.media.path_in("diska")
 	check("blank disk in A", blank.begins_with(Media.my_dir()) and FileAccess.get_size(blank) == 737280, blank)
-	frames(200)   # the disk in for a while, for the jog shuttle below
+	frames(900)   # long enough that the jog shuttle below starts from a moment with this disk in
 	type("10 PRINT 1\rSAVE\"A:T.BAS\"\r")
 	check("BASIC saved on the blank disk", dir_of("diska").contains("t.bas"), dir_of("diska"))
 	await shot("m12-saved")
@@ -121,7 +121,7 @@ func run(r: Node, d: String) -> void:
 	# disk, playing on from there makes it writable again
 	if gv.jog != null:
 		jog_back(10.0)
-		check("jog: back before the save, disk protected", gv.jog.past and "readonly" in gv.media.flags("diska"))
+		check("jog: back before the save, disk protected", gv.jog.past and "readonly" in gv.media.flags("diska"), "past %s %s %s" % [gv.jog.past, gv.media.path_in("diska").get_file(), gv.media.flags("diska")])
 		gv.jog.take_over()
 		await shot("m12b-jog-back")
 		type("10 PRINT 1\rSAVE\"A:T2.BAS\"\r")
@@ -219,6 +219,10 @@ func run(r: Node, d: String) -> void:
 	gv.media.picking = "diskb" if gv.media.has_slot("diskb") else "diska"
 	var slot := gv.media.picking
 	Omni.files_received.emit({"paths": [quest.files[1]], "games": 1, "sysroms": 0, "same": 0, "skipped": 0, "zips": 0})
+	for i in 200:   # just started, so it waits for the drive
+		if gv.disks.wanted != "":
+			frames(6)
+			gv.disks.tick(0.1)
 	check("picked file goes in", gv.media.path_in(slot) == quest.files[1])
 	await quit_game()
 	launcher.pages.reset(launcher.library_page())

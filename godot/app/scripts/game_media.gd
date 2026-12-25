@@ -112,19 +112,46 @@ func insert(id: String, path: String) -> void:
 		else:
 			fail("지금은 읽기만 되는 하드디스크입니다. 게임을 나갔다 다시 켠 뒤 바꿔 주세요")
 		return
+	if s[2] == "disk" and path != path_in(id):
+		gv.disks.look()
+		if gv.disks.busy:   # in the middle of a save, or right after it
+			gv.disks.wait_for(id, path)
+			if gv.paused:
+				gv.set_paused(false)
+			return
 	var own := path.begins_with(Media.my_dir() + "/")
 	var r := put(id, path, not own)
 	if not r.ok:
 		fail("넣지 못했습니다: " + str(r.result))
 		return
 	if s[2] != "rom":
-		Media.remember(gv.game, id, path)
+		keep(id, path)
 	var text := "넣었습니다: %s → %s" % [path.get_file(), s[1]]
 	if s[2] == "hdd" and not "hotswappable" in flags(id):
 		text += " · 기계를 껐다 켰습니다"
 	gv.show_toast(text)
+	if s[2] == "disk":
+		gv.disks.refresh()
 	if gv.paused:
 		gv.set_paused(false)
+
+# for the next start, and in drive A for changing back to it
+func keep(id: String, path: String) -> void:
+	Media.remember(gv.game, id, path)
+	if id == "diska":
+		Media.remember_own_disk(gv.game, path)
+
+# A disk written since the loaded state (or the moment the jog shuttle went
+# back to) is write-protected by openMSX; putting it in again lifts that
+# (its contents stay the newer ones)
+func free_disks() -> void:
+	for id in ["diska", "diskb"]:
+		if not has_slot(id):
+			continue
+		var path := path_in(id)
+		if path != "" and "readonly" in flags(id) and gv.cmd("file writable " + Media.tcl(path)).result == "1":
+			gv.cmd(id + " eject")
+			put(id, path)
 
 func fail(text: String) -> void:
 	if gv.paused:
@@ -141,6 +168,7 @@ func eject(id: String) -> void:
 	if s[2] == "rom":
 		gv.cmd("reset")
 	Media.remember(gv.game, id, "")
+	gv.disks.refresh()
 	gv.pages.back()
 	gv.pages.result(s[1] + "을(를) 비웠습니다")
 
@@ -164,11 +192,10 @@ func open_slot(id: String) -> void:
 func build(body: VBoxContainer) -> void:
 	var there := slots()
 	# the other disks of the inserted disk's set: one tap to swap
-	var now := path_in("diska")
-	var others := Media.disk_set(now)
-	if not others.is_empty():
-		body.add_child(UI.section("디스크 세트 (드라이브 A)"))
-		body.add_child(UI.chips(range(others.size()).map(func(i): return UI.chip("디스크 %d" % (i + 1), others[i] == now, func(): insert("diska", others[i])))))
+	gv.disks.refresh()
+	if gv.disks.choice():
+		body.add_child(UI.section("디스크 바꾸기 (드라이브 A)"))
+		body.add_child(UI.chips(gv.disks.disks.map(func(d): return UI.chip(gv.disks.name_of(d.path), d.path == gv.disks.now, func(): insert("diska", d.path)))))
 	var gc := gv.game_cart()
 	for s in there:
 		var name := name_in(s[0])
@@ -210,10 +237,9 @@ func hold_items(s: Array) -> Array:
 	var items := []
 	if s[2] == "disk":
 		var now := path_in(id)
-		var others := Media.disk_set(now)
-		for i in others.size():
-			if others[i] != now and items.size() < 3:
-				items.append(["디스크 %d" % (i + 1), func(): insert(id, others[i])])
+		for d in Media.changing_disks(gv.game, now):
+			if d.path != now and items.size() < 3:
+				items.append([gv.disks.name_of(d.path), func(): insert(id, d.path)])
 		items.append(["빈 디스크", func(): create(id, "d720")])
 	elif s[2] == "tape":
 		if path_in(id) != "":
