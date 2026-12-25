@@ -11,7 +11,8 @@ extends Control
 # with OMNIMSX_TOUR=disks those of games on several disks in scripts/disk_tour.gd,
 # with OMNIMSX_TOUR=desktop those of the window and files of a computer in scripts/desktop_tour.gd,
 # with OMNIMSX_TOUR=index those of the letters of long lists in scripts/index_tour.gd,
-# with OMNIMSX_TOUR=swap those of slots changing places and their mappers in scripts/swap_tour.gd.
+# with OMNIMSX_TOUR=swap those of slots changing places and their mappers in scripts/swap_tour.gd,
+# with OMNIMSX_TOUR=saves those of what a saved state brings back in scripts/saves_tour.gd.
 
 var launcher: Launcher
 var game_view: GameView
@@ -37,7 +38,7 @@ func _ready() -> void:
 	if shot_dir == "" and Omni.android != null and Omni.android.startExtra("omnimsx_tour") != "":
 		shot_dir = Omni.data_dir + "/tour"   # emulator test (adb pulls it)
 	if shot_dir != "":
-		var tour: Node = load("res://scripts/%s.gd" % {"media": "media_tour", "advanced": "advanced_tour", "state": "state_tour", "picture": "picture_tour", "controls": "controls_tour", "disks": "disk_tour", "desktop": "desktop_tour", "index": "index_tour", "swap": "swap_tour"}.get(OS.get_environment("OMNIMSX_TOUR"), "tour")).new()
+		var tour: Node = load("res://scripts/%s.gd" % {"media": "media_tour", "advanced": "advanced_tour", "state": "state_tour", "picture": "picture_tour", "controls": "controls_tour", "disks": "disk_tour", "desktop": "desktop_tour", "index": "index_tour", "swap": "swap_tour", "saves": "saves_tour"}.get(OS.get_environment("OMNIMSX_TOUR"), "tour")).new()
 		add_child(tour)
 		tour.run(self, shot_dir)
 

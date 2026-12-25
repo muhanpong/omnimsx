@@ -215,6 +215,12 @@ jobs:
           timeout 300 xvfb-run -a -s '-screen 0 1920x1080x24' sh -c 'openbox & sleep 2; exec ~/godot/godot --path godot/app --rendering-driver opengl3 --audio-driver Dummy' | tee run-swap.log
           grep -q "swap done" run-swap.log
           ! grep "swap FAIL" run-swap.log
+          # what a saved state brings back: the other slot's ROM, the disks' contents
+          export OMNIMSX_HOME=$PWD/home-saves OMNIMSX_SHOT=$PWD/shots/saves OMNIMSX_TOUR=saves
+          mkdir -p shots/saves home-saves
+          timeout 300 xvfb-run -a -s '-screen 0 1920x1080x24' sh -c 'openbox & sleep 2; exec ~/godot/godot --path godot/app --rendering-driver opengl3 --audio-driver Dummy' | tee run-saves.log
+          grep -q "saves done" run-saves.log
+          ! grep "saves FAIL" run-saves.log
       - uses: actions/upload-artifact@v4
         if: matrix.target == 'linux'
         with:

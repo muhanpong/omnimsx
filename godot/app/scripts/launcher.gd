@@ -202,7 +202,7 @@ func setup_problems(body: VBoxContainer, g: Dictionary) -> void:
 			body.add_child(UI.reason("이 기종엔 테이프 단자가 없습니다.", [["테이프 되는 기종", func(): pages.push(machine_page(g, "tape"))]]))
 		if "mapper" in needs:
 			hdd_problems(body, g, m, exts)
-	var plan := Omni.slot_plan(g.kind, machine, exts)
+	var plan := Omni.slot_plan(g.kind, machine, exts, Omni.beside(g).size())
 	if not plan.ok:
 		body.add_child(UI.reason("카트리지 슬롯이 모자랍니다 (필요 %d, 있음 %d)." % [plan.need, plan.have], [
 			["확장 줄이기", func(): pages.push(extension_page(g))],
@@ -237,6 +237,12 @@ func build_game(body: VBoxContainer, g: Dictionary) -> void:
 		body.add_child(UI.primary("시작", func(): play.emit(g, false)))
 	body.add_child(UI.section("설정"))
 	var machine: String = Omni.machine_for(g)
+	var beside := Omni.beside(g)
+	if not beside.is_empty():
+		body.add_child(UI.row("함께 꽂는 카트리지", ", ".join(beside.map(func(rel): return rel.get_file())), "빼기", func():
+			rec["beside"] = []
+			Omni.save_game_record(g.key, rec)
+			pages.refresh()))
 	body.add_child(UI.row("기종", Omni.machine_name(machine) + ("" if rec.has("machine") else " · 기본"), "", func(): pages.push(machine_page(g))))
 	var exts: Array = Omni.exts_of(rec)
 	var ext_text := ("없음" if exts.is_empty() else ", ".join(exts.map(func(e): return Omni.extension_name(e)))) + ("" if rec.has("exts") else " · 기본")
@@ -340,7 +346,7 @@ func build_machines(body: VBoxContainer, g: Dictionary, need := "") -> void:
 			continue
 		if need in ["fdc", "tape", "mapper"] and not need in m.get("has", []):
 			continue
-		if need == "slots" and not Omni.slot_plan(g.kind, m.id, Omni.exts_for(g)).ok:
+		if need == "slots" and not Omni.slot_plan(g.kind, m.id, Omni.exts_for(g), Omni.beside(g).size()).ok:
 			continue
 		list.append(m)
 	AzIndex.fill(body, list, func(m): return Omni.machine_name(m.id), func(m):
@@ -384,7 +390,7 @@ func build_extensions(body: VBoxContainer, g: Dictionary) -> void:
 	for id in chosen:
 		var e := Omni.extension_by_id(id)
 		body.add_child(UI.row(Omni.extension_name(id), ("%s · %s" % [e.get("mf", ""), e.get("type", "")]) if not e.is_empty() else "", "끄기", func(): toggle.call(id)))
-	var plan := Omni.slot_plan(g.kind, Omni.machine_for(g), chosen)
+	var plan := Omni.slot_plan(g.kind, Omni.machine_for(g), chosen, Omni.beside(g).size())
 	var slot_text := "카트리지 슬롯: 필요 %d · 기종에 %d" % [plan.need, Omni.machine_slots(Omni.machine_for(g))]
 	if plan.expander:
 		slot_text += " → 슬롯 확장기를 함께 끼웁니다"

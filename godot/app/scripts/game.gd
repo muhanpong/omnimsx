@@ -136,7 +136,7 @@ func quick_items() -> Array:
 				return
 			cmd("savestate " + game.key + "_undo")
 			var r := cmd("loadstate " + quick_name())
-			show_toast(("불러왔습니다 (메뉴에서 되돌리기)" if media.hdd_locked() == "" else HDD_LOCKED) if r.ok else "불러오지 못했습니다")],
+			show_toast(loaded("불러왔습니다 (메뉴에서 되돌리기)") if r.ok else "불러오지 못했습니다")],
 		["리셋", do_reset],
 		["나가기", exit_game]]
 
@@ -162,6 +162,7 @@ func _exit_tree() -> void:
 		cmd("savestate " + Omni.autosave_name(game.key))
 		core.stop()
 		running = false
+		StateMedia.sweep()
 	Omni.game_running = false
 
 func _notification(what: int) -> void:
@@ -178,6 +179,7 @@ func _notification(what: int) -> void:
 			set_paused(true)
 		cmd("savestate " + Omni.autosave_name(game.key))
 		cmd("store_machine_status -wait")   # on disk before the copy
+		StateMedia.settle()
 		core.note("*** backgrounded")
 		Omni.sync_up()
 	elif what == NOTIFICATION_APPLICATION_RESUMED:
@@ -195,7 +197,7 @@ func start_core() -> void:
 	core.clear_options()
 	var machine: String = Omni.machine_for(game)
 	core.set_option("openmsx_machine", machine)
-	var exts: Array = Omni.start_extensions(game.kind, machine, Omni.exts_for(game))
+	var exts: Array = Omni.start_extensions(game.kind, machine, Omni.exts_for(game), Omni.beside(game).size())
 	for i in exts.size():
 		core.set_option("openmsx_ext%d" % (i + 1), exts[i])
 	var content := ""
@@ -281,7 +283,7 @@ func start_core() -> void:
 	var resumed := false
 	if game.get("resume", false):
 		resumed = cmd("loadstate " + Omni.autosave_name(game.key)).ok
-		show_toast(("이어서 합니다" if media.hdd_locked() == "" else HDD_LOCKED) if resumed else "이어 하기 파일을 읽지 못했습니다")
+		show_toast(loaded("이어서 합니다") if resumed else "이어 하기 파일을 읽지 못했습니다")
 	if jog != null and not resumed:   # cmd() starts it after a loaded state
 		jog.start()
 
@@ -303,13 +305,34 @@ static func copy_out(res: String, dest: String) -> String:
 		f.close()
 	return dest
 
+var disks_went_back := false   # the state just loaded changed what is on a disk
+
+# what to say after a load: the text, unless a hard disk is only for reading now
+func loaded(text: String) -> String:
+	if media.hdd_locked() != "":
+		return HDD_LOCKED
+	return text + (" · 디스크 내용도 그때로" if disks_went_back else "")
+
 func cmd(tcl: String) -> Dictionary:
 	if not running:
 		return {"ok": false, "result": ""}
+	var saves := tcl.begins_with("savestate ")
+	var loads := tcl.begins_with("loadstate ")
+	var replaced := {}
+	if saves or loads:
+		core.halt()   # nothing goes onto a disk meanwhile; the next frame goes on
+	if loads:
+		replaced = StateMedia.restore(self, tcl.trim_prefix("loadstate "))
 	var r: Dictionary = core.command(tcl)
-	if r.ok and tcl.begins_with("savestate "):
+	if loads and not r.ok:
+		for path in replaced:
+			StateMedia.put_back(path, replaced[path])
+	if loads:
+		disks_went_back = r.ok and not replaced.is_empty()
+	if r.ok and saves:
+		StateMedia.capture(self, tcl.trim_prefix("savestate "))
 		keep_source(tcl.trim_prefix("savestate "))
-	elif r.ok and tcl.begins_with("loadstate "):
+	elif r.ok and loads:
 		# another machine: all its own settings start at openMSX's values
 		Advanced.apply(core)
 		restore_source(tcl.trim_prefix("loadstate "))
@@ -618,7 +641,7 @@ func load_now() -> void:
 	if r.ok:
 		reset_pending = false
 	show_toast("불러오지 못했습니다: " + str(r.result) if not r.ok
-		else HDD_LOCKED if media.hdd_locked() != "" else "불러왔습니다 · 되돌리려면 메뉴 › 저장 목록", 3.0)
+		else loaded("불러왔습니다 · 되돌리려면 메뉴 › 저장 목록"), 3.0)
 
 func set_fast(on: bool) -> void:
 	set_frozen(false)
@@ -1146,7 +1169,7 @@ func load_named(state: String, called := "") -> void:
 		pages.result("불러오기 전으로 되돌렸습니다", [["계속하기", func(): set_paused(false)]])
 	elif r.ok:
 		reset_pending = false
-		pages.result(("불러왔습니다" + (": " + called if called != "" else "")) if media.hdd_locked() == "" else HDD_LOCKED, [["되돌리기", func():
+		pages.result(loaded("불러왔습니다" + (": " + called if called != "" else "")), [["되돌리기", func():
 			var u := cmd("loadstate " + game.key + "_undo")
 			pages.result("불러오기 전으로 되돌렸습니다" if u.ok else u.result)], ["계속하기", func(): set_paused(false)]])
 	else:
@@ -1157,6 +1180,7 @@ func exit_game() -> void:
 		cmd("savestate " + Omni.autosave_name(game.key))
 		core.stop()
 		running = false
+		StateMedia.sweep()
 	Omni.game_running = false
 	exited.emit()
 

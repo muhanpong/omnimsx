@@ -113,7 +113,7 @@ func cart_test() -> void:
 	check("still on the page", gv.paused and gv.pages.depth() == 2 and said().contains("맞바꿨습니다"), said())
 	await shot("w3-swapped")
 	await press("되돌리기")
-	check("and back", at("carta") == Y8960 and at("cartb") == own and absf(seconds_now() - before) < 0.1 and not Omni.game_record(g.key).has("slots"), "%s %s %.3f %.3f %s" % [at("carta"), at("cartb"), before, seconds_now(), Omni.game_record(g.key)])
+	check("and back", at("carta") == Y8960 and at("cartb") == own and absf(seconds_now() - before) < 0.1 and Omni.game_record(g.key).slots == {"game": "cartb", Y8960: "carta"}, "%s %s %.3f %.3f %s" % [at("carta"), at("cartb"), before, seconds_now(), Omni.game_record(g.key)])
 	# a finger: beside the dots it scrolls, on them it drags
 	await drag(touch, middle("cartb"), middle("carta"))
 	check("a finger beside the dots only scrolls", at("carta") == Y8960)
