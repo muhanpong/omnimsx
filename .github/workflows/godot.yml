@@ -15,13 +15,13 @@ on:
     inputs:
       openmsx_ref:
         description: openMSX fork branch or commit
-        default: claude/project-thread-334wsw
+        default: claude/project-thread-xh0axb
 
 env:
   OPENMSX_REPO: muhanpong/openMSX-maxiwamoto
   # Back to topic/libretro once openMSX-maxiwamoto#2 (reverse goto -preview,
-  # which the jog shuttle needs) is merged there.
-  OPENMSX_REF: ${{ inputs.openmsx_ref || 'claude/project-thread-334wsw' }}
+  # which the jog shuttle needs) and #3 (Y8960 v0.9.22) are merged there.
+  OPENMSX_REF: ${{ inputs.openmsx_ref || 'claude/project-thread-xh0axb' }}
   GODOT_VERSION: 4.5-stable
   NDK_VERSION: 27.2.12479018
 
