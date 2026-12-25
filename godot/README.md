@@ -57,7 +57,9 @@ Tauri 앱과 같은 나눔입니다.
 - 런처: 라이브러리 → 게임 (이어 하기/시작, 기종, 확장, 파일) → 기종, 확장 고르기. 관련 메뉴는 페이지 아래 한 줄, 뒤로 가기는 페이지 스택.
 - 창에 파일을 끌어다 놓으면 분류됩니다: 아는 시스템 ROM과 BIOS 묶음 zip → `share/systemroms`, 게임 → `share/software/roms|disks|tapes`, 게임 zip → `share/software/<zip 이름>/`. 같은 내용은 건너뛰고, 같은 이름은 `이름-2.ext`.
 - 게임 중: 오른쪽 아래 버튼이나 F10 → 하단 시트 (계속하기, 상태 저장, 불러오기, 리셋, 나가기 / 미디어, 화면, 기계). 화면 효과는 선명, 부드럽게, 스캔라인.
-- 시험: `OMNIMSX_SHOT=<폴더>`를 주고 실행하면 `scripts/tour.gd`가 화면을 돌며 스크린샷을 남기고 끝납니다 (`OMNIMSX_TOUR_DROP`, `OMNIMSX_TOUR_MACHINE`, `OMNIMSX_TYPE`).
+- 디스크·테이프·하드디스크 (`scripts/media.gd`, `game_media.gd`): 게임 페이지와 게임 중 미디어 메뉴에서 넣고, 게임마다 기억합니다. 빈 디스크(720KB, 360KB)와 하드디스크(32MB, 96MB)는 포맷된 채로 `share/software/my-media`에 만듭니다. 테이프는 게임 중에 녹음을 시작하면 만들어집니다. 3MB 이상의 `.dsk`/`.img`와 `.hdd`, `.sdc`는 하드디스크로 보고 `share/software/harddisks`에 둡니다.
+- 하드디스크는 IDE 카트리지(Sunrise IDE Nextor, 없으면 Sunrise IDE)를 자동으로 끼워 연결하고, 바꿀 때 기계를 껐다 켭니다. 하드디스크보다 오래된 저장 상태를 불러오면 코어가 하드디스크를 읽기만 되게 잠그고, 게임을 처음부터 켜야 풀립니다. C-BIOS는 카트리지만 켜므로 디스크·테이프·하드디스크에는 실제 기종 ROM이 필요합니다.
+- 시험: `OMNIMSX_SHOT=<폴더>`를 주고 실행하면 `scripts/tour.gd`가 화면을 돌며 스크린샷을 남기고 끝납니다 (`OMNIMSX_TOUR_DROP`, `OMNIMSX_TOUR_MACHINE`, `OMNIMSX_TYPE`). `OMNIMSX_TOUR=media`는 `scripts/media_tour.gd`로 디스크·테이프·하드디스크 저장과 읽기를 확인합니다 (시스템 ROM 필요, CI에서는 안 돎). `data/machines.json`의 단자 정보와 `content/blank.json`은 `scripts/mk_media_data.py`가 만듭니다.
 
 
 ## Android

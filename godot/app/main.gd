@@ -1,7 +1,9 @@
 extends Control
 # OmniMSX (Godot): launcher and game view in one window.
 # Env for tests: OMNIMSX_HOME (user folder), OMNIMSX_CORE (core path),
-# OMNIMSX_SHOT=<dir> runs the screenshot tour in scripts/tour.gd and quits.
+# OMNIMSX_SHOT=<dir> runs the screenshot tour in scripts/tour.gd and quits;
+# with OMNIMSX_TOUR=media the media checks in scripts/media_tour.gd instead
+# (they need system ROMs: Philips NMS 8250 and Sunrise IDE Nextor).
 
 var launcher: Launcher
 var game_view: GameView
@@ -21,7 +23,7 @@ func _ready() -> void:
 	if shot_dir == "" and Omni.android != null and Omni.android.startExtra("omnimsx_tour") != "":
 		shot_dir = Omni.data_dir + "/tour"   # emulator test (adb pulls it)
 	if shot_dir != "":
-		var tour := preload("res://scripts/tour.gd").new()
+		var tour: Node = load("res://scripts/%s.gd" % ("media_tour" if OS.get_environment("OMNIMSX_TOUR") == "media" else "tour")).new()
 		add_child(tour)
 		tour.run(self, shot_dir)
 

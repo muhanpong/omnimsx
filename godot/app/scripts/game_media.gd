@@ -1,0 +1,424 @@
+class_name GameMedia
+extends RefCounted
+# The media of a running game: the 미디어 pages of the menu, putting disks,
+# tapes, hard disks and cartridges in and out, making blank ones, and what
+# to put back in at the next start.
+#
+# How openMSX takes them: "diska <file>", "cassetteplayer insert <file>",
+# "hda <file>". Disks and tapes change while the machine runs. A hard disk
+# only changes with the machine switched off (an SD card does not mind), so
+# the app switches it off and on again around it.
+
+const EMPTY := "비어 있음"
+
+var gv: GameView
+var picking := ""      # the slot a file is being picked for
+
+
+func _init(game_view: GameView) -> void:
+	gv = game_view
+
+# --- state ------------------------------------------------------------------
+
+# slots of the running machine, menu order
+func slots() -> Array:
+	var r := gv.cmd("machine_info media")
+	var there: PackedStringArray = r.result.split(" ", false) if r.ok else PackedStringArray()
+	return Media.SLOTS.filter(func(s): return s[0] in there)
+
+func has_slot(id: String) -> bool:
+	return slots().any(func(s): return s[0] == id)
+
+# what is in a slot: its path or "" (openMSX answers with a Tcl list:
+# "diska:", the file, flags such as "empty", "readonly", the tape's "play")
+func path_in(id: String) -> String:
+	var r := gv.cmd("lindex [%s] 1" % id)
+	return "" if not r.ok or r.result == "empty" else r.result
+
+func flags(id: String) -> PackedStringArray:
+	var r := gv.cmd("lindex [%s] 2" % id)
+	return r.result.split(" ", false) if r.ok else PackedStringArray()
+
+func name_in(id: String) -> String:
+	var path := path_in(id)
+	if path == "":
+		return EMPTY
+	# the empty 100 MB image openMSX makes itself when none is given
+	if Media.slot(id)[2] == "hdd" and path.contains("/persistent/"):
+		return "기본 하드디스크"
+	return path.get_file()
+
+# openMSX write-protects a hard disk that changed since the loaded state was
+# saved: going on writing would mix two different contents
+func hdd_locked() -> String:
+	for s in slots():
+		if s[2] == "hdd" and "readonly" in flags(s[0]) and gv.cmd("file writable [lindex [%s] 1]" % s[0]).result == "1":
+			return s[0]
+	return ""
+
+# --- at the start -----------------------------------------------------------
+
+# Puts in what belongs to the game; returns what did not work, for a toast
+func start() -> String:
+	var g := gv.game
+	var failed := []
+	var media := Media.remembered(Omni.game_record(g.key))
+	if g.kind == "hdd" and not g.files.is_empty():
+		media["hda"] = g.files[0]   # no content of the core's: attached here
+	else:
+		media.erase(Media.OWN_SLOT.get(g.kind, ""))
+	for s in Media.SLOTS:
+		if media.has(s[0]):
+			var r := put(s[0], media[s[0]], false)
+			if not r.ok:
+				failed.append(s[1])
+	return "" if failed.is_empty() else "넣지 못했습니다: %s (기종이나 확장에 없음)" % ", ".join(failed)
+
+# --- putting in and taking out ----------------------------------------------
+
+# the bare command; autorun: a tape types its own loading command in BASIC
+func put(id: String, path: String, autorun := true) -> Dictionary:
+	var kind: String = Media.slot(id)[2]
+	match kind:
+		"hdd":
+			var hot := "hotswappable" in flags(id)
+			if not hot:
+				gv.cmd("set power off")
+			var r := gv.cmd("%s insert %s" % [id, Media.tcl(path)])
+			if not hot:
+				gv.cmd("set power on")
+				gv.reset_pending = false
+			return r
+		"tape":
+			var before: String = gv.cmd("set autoruncassettes").result
+			gv.cmd("set autoruncassettes " + ("on" if autorun else "off"))
+			var r := gv.cmd("cassetteplayer insert " + Media.tcl(path))
+			gv.cmd("set autoruncassettes " + before)
+			return r
+	var r := gv.cmd("%s insert %s" % [id, Media.tcl(path)])
+	if r.ok and kind == "rom":
+		gv.cmd("reset")
+	return r
+
+# from the menu: put a file in, keep it for the next start, back to the game
+func insert(id: String, path: String) -> void:
+	var s := Media.slot(id)
+	if s[2] == "hdd" and hdd_locked() == id:
+		# the protection stays on the drive, whatever goes in: only a new
+		# start of the game lifts it
+		if path == path_in(id) or Media.OWN_SLOT.get(gv.game.kind, "") != id:
+			Media.remember(gv.game, id, path)
+			gv.restart()
+		else:
+			fail("지금은 읽기만 되는 하드디스크입니다. 게임을 나갔다 다시 켠 뒤 바꿔 주세요")
+		return
+	var own := path.begins_with(Media.my_dir() + "/")
+	var r := put(id, path, not own)
+	if not r.ok:
+		fail("넣지 못했습니다: " + str(r.result))
+		return
+	if s[2] != "rom":
+		Media.remember(gv.game, id, path)
+	var text := "넣었습니다: %s → %s" % [path.get_file(), s[1]]
+	if s[2] == "hdd" and not "hotswappable" in flags(id):
+		text += " · 기계를 껐다 켰습니다"
+	gv.show_toast(text)
+	if gv.paused:
+		gv.set_paused(false)
+
+func fail(text: String) -> void:
+	if gv.paused:
+		gv.pages.result(text)
+	else:
+		gv.show_toast(text)
+
+func eject(id: String) -> void:
+	var s := Media.slot(id)
+	var r := gv.cmd(id + " eject")
+	if not r.ok:
+		fail("꺼내지 못했습니다: " + str(r.result))
+		return
+	if s[2] == "rom":
+		gv.cmd("reset")
+	Media.remember(gv.game, id, "")
+	gv.pages.back()
+	gv.pages.result(s[1] + "을(를) 비웠습니다")
+
+func create(id: String, template: String) -> void:
+	var path := Media.create_blank(template, gv.game.title)
+	if path == "":
+		fail("만들지 못했습니다. 저장 공간을 확인해 주세요.")
+		return
+	Omni.sync_up_pending = Omni.android != null
+	insert(id, path)
+
+# --- pages ------------------------------------------------------------------
+
+func page() -> Dictionary:
+	return {"title": "미디어", "build": build,
+		"related": [["기계", func(): gv.pages.push(gv.machine_page())]]}
+
+func open_slot(id: String) -> void:
+	gv.pages.push(slot_page(Media.slot(id)))
+
+func build(body: VBoxContainer) -> void:
+	var there := slots()
+	# the other disks of the inserted disk's set: one tap to swap
+	var now := path_in("diska")
+	var others := Media.disk_set(now)
+	if not others.is_empty():
+		body.add_child(UI.section("디스크 세트 (드라이브 A)"))
+		body.add_child(UI.chips(range(others.size()).map(func(i): return UI.chip("디스크 %d" % (i + 1), others[i] == now, func(): insert("diska", others[i])))))
+	var gc := gv.game_cart()
+	for s in there:
+		var name := name_in(s[0])
+		var sub: String = "넣거나 바꾸기" if name != EMPTY else {"disk": "넣기, 빈 디스크 만들기", "tape": "넣기, 새 테이프에 녹음"}.get(s[2], "넣기")
+		if s[2] == "rom":
+			if name == EMPTY:
+				sub = "비어 있음 · 넣으면 리셋됩니다"
+			elif not gc.is_empty() and gc.slot == s[0]:
+				sub = "이 게임 · 매퍼 " + Omni.mapper_name(gc.mapper).split(" (")[0]
+			elif not Omni.extension_by_id(name).is_empty():
+				sub = "확장"
+		elif s[2] == "tape" and name != EMPTY:
+			sub = tape_text()
+		var row := UI.row(s[1] + ": " + name, sub, "", func(): open_slot(s[0]))
+		body.add_child(row)
+		if s[2] != "rom":
+			Hold.attach(row, func(): return hold_items(s))
+	if not there.any(func(s): return s[2] == "disk"):
+		body.add_child(UI.reason("이 기종엔 디스크 드라이브가 없습니다.", [
+			["디스크 드라이브 확장 켜기", func(): gv.pages.push(gv.add_extension_page("fdd"))],
+			["디스크 있는 기종으로 다시 켜기", func(): gv.pages.push(gv.game_machine_page("fdc"))]]))
+	if not there.any(func(s): return s[2] == "hdd"):
+		body.add_child(UI.row("하드디스크: 없음", "카트리지를 끼우고 연결하기", "", func(): gv.pages.push(add_hdd_page())))
+	if not gc.is_empty():
+		var row := UI.row("매퍼", Omni.mapper_name(gc.mapper) + ("" if Omni.game_record(gv.game.key).get("romtype", "") != "" else " · 자동"), "바꾸기", func(): gv.pages.push(gv.mapper_page()))
+		body.add_child(row)
+		# hold: the common mappers right beside the row (Tauri 0.12)
+		Hold.attach(row, func():
+			var items := [["자동", func(): gv.set_mapper("")]]
+			for id in ["ASCII8", "ASCII16", "Konami", "KonamiSCC"]:
+				items.append([id, func(): gv.set_mapper(id)])
+			return items)
+	if Omni.android == null:
+		body.add_child(UI.caption("디스크, 테이프, 하드디스크 파일을 게임 창에 끌어다 놓아도 바로 넣습니다."))
+
+# hold a slot's row: the next disk, a blank one, out
+func hold_items(s: Array) -> Array:
+	var id: String = s[0]
+	var items := []
+	if s[2] == "disk":
+		var now := path_in(id)
+		var others := Media.disk_set(now)
+		for i in others.size():
+			if others[i] != now and items.size() < 3:
+				items.append(["디스크 %d" % (i + 1), func(): insert(id, others[i])])
+		items.append(["빈 디스크", func(): create(id, "d720")])
+	elif s[2] == "tape":
+		if path_in(id) != "":
+			items.append(["되감기", rewind])
+		items.append(["새 테이프", record])
+	if path_in(id) != "" and s[2] != "hdd":
+		items.append(["꺼내기", func():
+			open_slot(id)
+			eject(id)])
+	return items
+
+func slot_page(s: Array) -> Dictionary:
+	return {"title": s[1], "build": func(body): build_slot(body, s),
+		"related": func(): return [["미디어", func(): gv.pages.back()],
+			["확장", func(): gv.pages.push(gv.machine_page())] if s[2] == "hdd" else null]}
+
+func build_slot(body: VBoxContainer, s: Array) -> void:
+	var id: String = s[0]
+	var kind: String = s[2]
+	var now := path_in(id)
+	body.add_child(UI.caption("지금: " + name_in(id) + (" · 읽기만 됨" if now != "" and "readonly" in flags(id) else "")))
+	match kind:
+		"rom":
+			body.add_child(UI.caption("카트리지를 넣거나 빼면 기계를 리셋합니다."))
+		"tape":
+			build_tape(body, now)
+		"hdd":
+			build_hdd_notes(body, id, now)
+	if now != "" and (kind != "hdd" or "hotswappable" in flags(id)):
+		body.add_child(UI.row("꺼내기", "", "", func(): eject(id)))
+	build_files(body, kind, now, func(path): insert(id, path), func(template): create(id, template), id)
+
+# blank ones, a file from outside, the user's own, the library
+func build_files(body: VBoxContainer, kind: String, now: String, choose: Callable, make: Callable, slot_id: String) -> void:
+	var blanks := Media.BLANKS.filter(func(b): return b[2] == kind)
+	if not blanks.is_empty():
+		body.add_child(UI.section("새로 만들어 넣기 (포맷된 빈 것)"))
+		body.add_child(UI.chips(blanks.map(func(b): return UI.chip(b[1], false, func(): make.call(b[0])))))
+	if Omni.can_pick_files():
+		body.add_child(UI.row("다른 파일 고르기", "고른 파일은 라이브러리에 넣고 바로 끼웁니다", "", func():
+			picking = slot_id
+			Omni.pick_files()))
+	for group in [["내 미디어", Media.mine(kind)], ["라이브러리", Media.library_files(kind, gv.game.files)]]:
+		if group[1].is_empty():
+			continue
+		body.add_child(UI.section(group[0]))
+		for f in group[1]:
+			body.add_child(UI.row(f.get_file(), Media.size_text(f), "지금" if f == now else "넣기", func(): choose.call(f)))
+
+# --- tape -------------------------------------------------------------------
+
+static func clock(s: float) -> String:
+	return "%d:%02d" % [int(s) / 60, int(s) % 60]
+
+func tape_text() -> String:
+	var pos := clock(gv.cmd("cassetteplayer getpos").result.to_float())
+	if "record" in flags("cassetteplayer"):
+		return "녹음 중 · " + pos
+	return "%s / %s" % [pos, clock(gv.cmd("cassetteplayer getlength").result.to_float())]
+
+func build_tape(body: VBoxContainer, now: String) -> void:
+	if now != "" and "record" in flags("cassetteplayer"):
+		body.add_child(UI.caption("위치 " + tape_text()))
+		body.add_child(UI.caption("MSX에서 저장하면(CSAVE나 게임의 저장) 이 테이프에 녹음됩니다. 다 됐으면 녹음을 끝내 주세요."))
+		body.add_child(UI.primary("녹음 끝내고 되감기", rewind))
+		return
+	if now != "":
+		body.add_child(UI.caption("위치 " + tape_text()))
+		body.add_child(UI.row("처음으로 되감기", "", "", rewind))
+	body.add_child(UI.row("새 테이프에 녹음", "게임이나 BASIC에서 테이프로 저장할 때", "", record))
+
+func rewind() -> void:
+	var was_recording := "record" in flags("cassetteplayer")
+	var path := path_in("cassetteplayer")
+	var r := gv.cmd("cassetteplayer rewind")
+	if was_recording and not FileAccess.file_exists(path):
+		# openMSX removes a tape nothing was saved on
+		Media.remember(gv.game, "cassetteplayer", "")
+		tell("녹음된 것이 없어 테이프를 뺐습니다")
+		return
+	if was_recording:
+		Media.remember(gv.game, "cassetteplayer", path)
+		Omni.sync_up_pending = Omni.android != null
+	tell(("녹음을 끝냈습니다: " + path.get_file() if was_recording else "처음으로 되감았습니다") if r.ok else str(r.result))
+
+func record() -> void:
+	var path := Media.new_path(gv.game.title, "tape")
+	var r := gv.cmd("cassetteplayer new " + Media.tcl(path))
+	if not r.ok:
+		fail("테이프를 만들지 못했습니다: " + str(r.result))
+		return
+	Media.remember(gv.game, "cassetteplayer", path)
+	gv.show_toast("새 테이프를 넣었습니다. MSX에서 저장하면 녹음됩니다", 4.0)
+	if gv.paused:
+		gv.set_paused(false)
+
+func tell(text: String) -> void:
+	if gv.paused:
+		gv.pages.refresh()
+		gv.pages.result(text)
+	else:
+		gv.show_toast(text)
+
+# --- hard disk --------------------------------------------------------------
+
+func build_hdd_notes(body: VBoxContainer, id: String, now: String) -> void:
+	if hdd_locked() == id:
+		body.add_child(UI.reason("불러온 저장 상태보다 하드디스크 내용이 새것이라, 내용이 섞이지 않게 읽기만 됩니다.", [
+			["게임을 처음부터 다시 켜기", func(): insert(id, now)]]))
+	if now.contains("/persistent/"):
+		body.add_child(UI.caption("확장이 만든 100MB 하드디스크입니다. 포맷되어 있지 않고 이 확장을 쓰는 모든 게임이 함께 씁니다. 아래에서 새로 만들면 바로 쓸 수 있습니다."))
+	if "hotswappable" in flags(id):
+		body.add_child(UI.caption("SD 카드라서 켜진 채로 바꿀 수 있습니다."))
+	else:
+		body.add_child(UI.caption("하드디스크를 바꾸면 기계를 껐다 켭니다. 필요하면 먼저 상태를 저장해 주세요. MSX에서는 보통 A: 드라이브가 됩니다."))
+
+# no hard disk yet: pick or make one, the cartridge goes in with it
+func add_hdd_page() -> Dictionary:
+	return {"title": "하드디스크", "build": build_add_hdd,
+		"related": [["확장", func(): gv.pages.push(gv.machine_page())]]}
+
+func build_add_hdd(body: VBoxContainer) -> void:
+	var id := Omni.hdd_extension()
+	if id == "":
+		body.add_child(UI.reason("하드디스크를 연결할 카트리지의 ROM이 없습니다. Sunrise IDE ROM(Nextor-2.1.1.SunriseIDE.ROM 또는 ide250.dat)을 추가해 주세요.",
+			[["파일 고르기", func(): Omni.pick_files()]] if Omni.can_pick_files() else []))
+		return
+	var machine: String = gv.cmd("machine_info config_name").result
+	if machine.begins_with("C-BIOS"):
+		body.add_child(UI.reason("C-BIOS는 카트리지만 켭니다. 하드디스크에는 실제 기종이 필요합니다.", [
+			["기종 바꾸기", func(): gv.pages.push(gv.game_machine_page("mapper"))]]))
+		return
+	if not Omni.machine_has(machine, ["mapper"]) and not gv.running_extensions().any(func(e): return e.begins_with("ram")):
+		body.add_child(UI.reason("이 기종은 메모리가 적어 하드디스크를 읽지 못합니다 (메모리 매퍼 128KB 필요).", [
+			["메모리 512KB 끼우기", func():
+				gv.set_extension("ram512k", true)],
+			["메모리 넉넉한 기종으로 다시 켜기", func(): gv.pages.push(gv.game_machine_page("mapper"))]]))
+		return
+	body.add_child(UI.caption("고르면 %s 카트리지를 끼우고 기계를 껐다 켭니다. 필요하면 먼저 상태를 저장해 주세요." % Omni.extension_name(id)))
+	build_files(body, "hdd", "", attach, func(template):
+		var path := Media.create_blank(template, gv.game.title)
+		if path == "":
+			fail("만들지 못했습니다. 저장 공간을 확인해 주세요.")
+			return
+		Omni.sync_up_pending = Omni.android != null
+		attach(path), "hda")
+
+# the cartridge (kept with the game, like one chosen in 확장), then the disk
+func attach(path: String) -> void:
+	if not has_slot("hda"):
+		var ext := Omni.hdd_extension()
+		if ext == "" or not gv.set_extension(ext, true):
+			return   # the page says why (no free slot)
+	insert("hda", path)
+
+# --- files from outside -----------------------------------------------------
+
+# picked in the menu, opened with the app or dropped: into the slot asked
+# for, else into the first slot of the file's kind
+func received(result: Dictionary) -> void:
+	var slot_id := picking
+	picking = ""
+	var files: Array = result.get("paths", [])
+	if slot_id != "":
+		var kind: String = Media.slot(slot_id)[2]
+		var fits := files.filter(func(f): return Omni.kind_of(f) == kind)
+		if fits.is_empty():
+			fail("고른 파일 중에 %s 파일이 없습니다" % Media.KIND_NAMES[kind])
+		elif kind == "hdd":
+			attach(fits[0])
+		else:
+			insert(slot_id, fits[0])
+		return
+	for f in files:
+		var kind := Omni.kind_of(f)
+		if kind == "rom":
+			continue
+		var own: String = Media.OWN_SLOT[kind]
+		if not gv.paused:
+			gv.set_paused(true)
+		gv.pages.reset(gv.root_page())
+		gv.pages.push(page())
+		gv.pages.result("받았습니다: " + f.get_file(), [["지금 넣기", func():
+			if kind == "hdd":
+				attach(f)
+			elif has_slot(own):
+				insert(own, f)
+			else:
+				gv.pages.result("이 기종엔 넣을 곳이 없습니다")]])
+		return
+	gv.show_toast(Omni.describe_received(result))
+
+func dropped(paths: PackedStringArray) -> void:
+	var r := Omni.receive(paths)
+	picking = ""
+	for f in r.paths:
+		var kind := Omni.kind_of(f)
+		if kind == "hdd":
+			received(r)   # restarts the machine: asks first
+			return
+		if kind != "rom":
+			var own: String = Media.OWN_SLOT[kind]
+			if has_slot(own):
+				insert(own, f)
+			else:
+				gv.show_toast("이 기종엔 디스크 드라이브가 없습니다" if kind == "disk" else "이 기종엔 테이프 단자가 없습니다")
+			return
+	gv.show_toast("카트리지는 런처에서 새 게임으로 시작하세요" if not r.paths.is_empty() else Omni.describe_received(r))

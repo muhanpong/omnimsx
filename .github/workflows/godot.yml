@@ -145,6 +145,7 @@ jobs:
           grep -q "second start: true" run.log
           grep -q "vdp switch: .*now GFX9000" run.log
           grep -q "second start extensions: slotexpander" run.log
+          grep -q "blank media: d720 disk 737280, d360 disk 368640, hd32 hdd .*, hd96 hdd " run.log
           test -s shots/06-game.png && test -s shots/07-menu.png
       - uses: actions/upload-artifact@v4
         if: matrix.target == 'linux'

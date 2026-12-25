@@ -440,6 +440,17 @@ public final class OmniStorage {
         if (id != null) syncUp(r, tree(c), local, id);
     }
 
+    // A hard disk extension makes a 100 MB image that takes no space until the
+    // MSX writes to it; copying it to the user folder would write all of it.
+    private static boolean neverWritten(File f) {
+        if (f.length() < 1024 * 1024) return false;
+        try {
+            return android.system.Os.stat(f.getPath()).st_blocks == 0;
+        } catch (android.system.ErrnoException ex) {
+            return false;
+        }
+    }
+
     private static void syncUp(ContentResolver r, Uri tree, File local, String id) {
         File[] files = local.listFiles();
         if (files == null) return;
@@ -457,6 +468,7 @@ public final class OmniStorage {
                 continue;
             }
             if (e != null && e.size == f.length() && f.lastModified() <= e.mtime + 2000) continue;
+            if (e == null && neverWritten(f)) continue;
             try {
                 Uri dst = e != null ? DocumentsContract.buildDocumentUriUsingTree(tree, e.id)
                         : DocumentsContract.createDocument(r, DocumentsContract.buildDocumentUriUsingTree(tree, id),

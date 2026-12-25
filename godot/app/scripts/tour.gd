@@ -419,7 +419,7 @@ func run(r: Node, d: String) -> void:
 	await shot("07-menu")
 	gv.pages.push(gv.media_page())
 	await shot("08-media")
-	gv.pages.push(gv.slot_page(GameView.MEDIA_SLOTS[1]))
+	gv.pages.push(gv.media.slot_page(Media.slot("cartb")))
 	await shot("08c-slot-b")
 	gv.pages.back()
 	if not gv.game_cart().is_empty():
@@ -516,4 +516,12 @@ func run(r: Node, d: String) -> void:
 	dg = Omni.hidden_games[0]
 	Omni.delete_game(dg)
 	print("delete: ", not FileAccess.file_exists(dummy) and Omni.hidden_games.is_empty())
+	# blank media (saving on them needs a real machine's ROMs: media_tour.gd)
+	var kinds := []
+	for b in Media.BLANKS:
+		var blank := Media.create_blank(b[0], "시험")
+		kinds.append("%s %s %d" % [b[0], Omni.kind_of(blank), FileAccess.get_size(blank) if blank != "" else 0])
+		if blank != "":
+			Omni.delete_files([blank])
+	print("blank media: ", ", ".join(kinds))
 	root.get_tree().quit()
