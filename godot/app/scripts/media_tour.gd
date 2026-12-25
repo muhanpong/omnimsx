@@ -31,6 +31,12 @@ func type(text: String, wait := 400) -> void:
 	gv.cmd("type " + Media.tcl(text).replace("\r", "\\r"))
 	frames(wait)
 
+func jog_back(seconds: float) -> void:
+	if gv.jog.grab():
+		gv.jog.roll(-seconds)
+		while gv.jog.busy():
+			gv.jog.step()
+
 func dir_of(drive: String) -> String:
 	return str(gv.cmd("diskmanipulator dir " + drive).result)
 
@@ -107,14 +113,25 @@ func run(r: Node, d: String) -> void:
 	gv.media.create("diska", "d720")
 	var blank := gv.media.path_in("diska")
 	check("blank disk in A", blank.begins_with(Media.my_dir()) and FileAccess.get_size(blank) == 737280, blank)
+	frames(200)   # the disk in for a while, for the jog shuttle below
 	type("10 PRINT 1\rSAVE\"A:T.BAS\"\r")
 	check("BASIC saved on the blank disk", dir_of("diska").contains("t.bas"), dir_of("diska"))
 	await shot("m12-saved")
+	# back before the save with the jog shuttle: openMSX protects the newer
+	# disk, playing on from there makes it writable again
+	if gv.jog != null:
+		jog_back(10.0)
+		check("jog: back before the save, disk protected", gv.jog.past and "readonly" in gv.media.flags("diska"))
+		gv.jog.take_over()
+		await shot("m12b-jog-back")
+		type("10 PRINT 1\rSAVE\"A:T2.BAS\"\r")
+		check("jog: playing on, disk writable", dir_of("diska").contains("t2.bas"), dir_of("diska") + str(gv.media.flags("diska")) + str(gv.cmd("get_screen").result).strip_edges())
 
 	# --- tape: record, rewind, load
 	gv.set_paused(true)
 	gv.media.record()
 	type("CSAVE\"T\"\r", 1300)
+	check("jog: not while a tape records", gv.jog == null or not gv.jog.grab())
 	check("recording", gv.media.tape_text().begins_with("녹음 중"), gv.media.tape_text())
 	gv.set_paused(true)
 	gv.pages.push(gv.media_page())
@@ -142,6 +159,7 @@ func run(r: Node, d: String) -> void:
 	await shot("m16-add-hdd")
 	var hd := Media.create_blank("hd32", quest.title)
 	gv.media.attach(hd)
+	check("jog: not with a hard disk", gv.jog == null or not gv.jog.grab())
 	check("hard disk connected", gv.media.path_in("hda") == hd, gv.media.path_in("hda"))
 	frames(1300)
 	type("10 PRINT 1\rSAVE\"A:H.BAS\"\rFILES\r")

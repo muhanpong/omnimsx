@@ -6,6 +6,8 @@ extends Control
 # joystick port 1 (A = trigger A, B = trigger B). Quiet: thin outlines,
 # filled only while pressed. Multi-touch: each finger is tracked by index.
 
+signal pressing   # just before a button goes down
+
 const UP := 4
 const DOWN := 5
 const LEFT := 6
@@ -122,6 +124,7 @@ func set_pad_dirs(dirs: Array) -> void:
 
 func press(button: int, down: bool) -> void:
 	if down:
+		pressing.emit()
 		held[button] = true
 	else:
 		held.erase(button)

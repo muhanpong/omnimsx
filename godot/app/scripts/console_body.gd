@@ -103,13 +103,17 @@ func key_button(text: String, code: int, wide := false) -> Button:
 	if code in MODIFIERS:
 		b.toggle_mode = true
 		b.toggled.connect(func(on: bool):
+			if on:
+				gv.jog.take_over()
 			gv.core.key_event(code, on)
 			if on:
 				sticky[code] = b
 			else:
 				sticky.erase(code))
 	else:
-		b.button_down.connect(func(): gv.core.key_event(code, true))
+		b.button_down.connect(func():
+			gv.jog.take_over()
+			gv.core.key_event(code, true))
 		b.button_up.connect(func():
 			gv.core.key_event(code, false)
 			release_sticky())
@@ -129,6 +133,7 @@ func show_panel(which: String) -> void:
 	keys_toggle.set_pressed_no_signal(which == "keys")
 	release_sticky()
 	for c in panel.get_children():
+		panel.remove_child(c)   # out of its size at once
 		c.queue_free()
 	panel.visible = which != ""
 	if which == "menu":
@@ -137,6 +142,14 @@ func show_panel(which: String) -> void:
 		panel.add_child(keyboard())
 	if is_inside_tree():
 		layout_panel()
+		gv.handheld.call_deferred()   # the jog shuttle may have to make room
+
+# would the open keyboard have room if the body started at this height?
+func fits(top: float, bottom: float) -> bool:
+	if Omni.settings.get("portrait_panel", "") == "":
+		return true
+	var y := top + 12 + strip.get_combined_minimum_size().y + 10
+	return bottom - y - 8 >= panel.get_combined_minimum_size().y
 
 func quick_menu() -> Control:
 	var grid := GridContainer.new()

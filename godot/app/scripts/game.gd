@@ -30,6 +30,7 @@ var paused := false
 var acc := 0.0
 var running := false
 var touch: TouchPad
+var jog: JogShuttle   # phones only
 var gamepad: Gamepad
 var pad_in_use := false   # a real gamepad plays; the touch pad steps aside
 var frames_run := 0
@@ -203,6 +204,10 @@ func start_core() -> void:
 		touch = TouchPad.new(core)
 		add_child(touch)
 		move_child(touch, screen.get_index() + 1)
+		jog = JogShuttle.new(self)
+		add_child(jog)
+		move_child(jog, touch.get_index() + 1)
+		touch.pressing.connect(jog.take_over)
 	gamepad = Gamepad.new(core)
 	gamepad.touch = touch
 	add_child(gamepad)
@@ -210,6 +215,8 @@ func start_core() -> void:
 	gamepad.disconnected.connect(func(): use_gamepad(false, "게임패드 연결이 끊겼습니다"))
 	gamepad.used.connect(func(): use_gamepad(true))
 	gamepad.menu_pressed.connect(func(): set_paused(not paused))
+	if jog != null:
+		gamepad.pressing.connect(jog.take_over)
 	pad_in_use = not gamepad.devices.is_empty()
 	update_controls()
 	var player := AudioStreamPlayer.new()
@@ -239,6 +246,8 @@ func start_core() -> void:
 	if game.get("resume", false):
 		var r: Dictionary = core.command("loadstate " + Omni.autosave_name(game.key))
 		show_toast(("이어서 합니다" if media.hdd_locked() == "" else HDD_LOCKED) if r.ok else "이어 하기 파일을 읽지 못했습니다")
+	if jog != null:
+		jog.start()
 
 func core_path() -> String:
 	if OS.get_environment("OMNIMSX_CORE") != "":
@@ -259,7 +268,12 @@ static func copy_out(res: String, dest: String) -> String:
 	return dest
 
 func cmd(tcl: String) -> Dictionary:
-	return core.command(tcl) if running else {"ok": false, "result": ""}
+	if not running:
+		return {"ok": false, "result": ""}
+	var r: Dictionary = core.command(tcl)
+	if jog != null and r.ok and tcl.begins_with("loadstate "):
+		jog.start()   # a loaded state has no history
+	return r
 
 # --- frames and input ------------------------------------------------------
 
@@ -271,7 +285,11 @@ func _process(delta: float) -> void:
 	acc += delta
 	var step := 1.0 / core.get_fps()
 	var n := 0
-	gamepad.poll()
+	if jog != null and jog.busy():
+		acc = 0.0
+		jog.step()
+	else:
+		gamepad.poll()
 	while acc >= step and n < 4:
 		var t := Time.get_ticks_usec()
 		core.run_frame()
@@ -360,6 +378,8 @@ func diagnostics_text() -> String:
 	lines.append("machine: " + Omni.machine_for(game))
 	lines.append("audio: " + audio_summary())
 	lines.append("perf: " + perf_summary())
+	if jog != null:
+		lines.append("jog shuttle: " + jog.summary())
 	lines.append("user folder: " + Omni.folder_label() + (" (mirror " + Omni.user_dir + ")" if Omni.android != null else ""))
 	lines.append("--- core log ---")
 	if core:
@@ -433,6 +453,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 			return
 		if not paused:
+			if event.pressed and jog != null:
+				jog.take_over()
 			core.key_event(event.keycode, event.pressed)
 			get_viewport().set_input_as_handled()
 
@@ -594,6 +616,12 @@ func controls_page() -> Dictionary:
 		body.add_child(UI.caption("어느 쪽이든 MSX 조이스틱의 8방향으로 들어갑니다. 스틱은 엄지를 따라 움직입니다."))
 		if touch == null:
 			body.add_child(UI.caption("터치 화면에서만 보입니다."))
+		if jog != null:
+			body.add_child(UI.section("조그 셔틀 (되돌리기 · 앞으로)"))
+			body.add_child(UI.chips([
+				UI.chip("표시", JogShuttle.enabled(), func(): set_jog(true)),
+				UI.chip("숨기기", not JogShuttle.enabled(), func(): set_jog(false))]))
+			body.add_child(UI.caption("화면 아래 휠을 왼쪽으로 굴리면 최근 1분 안에서 되돌립니다. 되돌린 뒤 아무것도 누르지 않으면 아까의 플레이가 다시 나오고, 누르면 거기서부터 새로 플레이합니다. 숨기면 가로 화면이 조금 커집니다."))
 		body.add_child(UI.section("게임패드 (블루투스 · USB)"))
 		var pads := gamepad.summary() if gamepad != null else ""
 		body.add_child(UI.caption(("연결됨: " + pads) if pads != "" else "연결된 게임패드가 없습니다. 휴대폰이나 PC의 블루투스 설정에서 먼저 연결해 주세요."))
@@ -619,6 +647,16 @@ func set_gamepad_view(mode: String) -> void:
 	Omni.settings.gamepad_view = mode
 	Omni.save_settings()
 	update_controls()
+	pages.refresh()
+
+func set_jog(on: bool) -> void:
+	Omni.settings.jog = on
+	Omni.save_settings()
+	if on:
+		jog.start()
+	else:
+		jog.stop()
+	handheld()
 	pages.refresh()
 
 func set_portrait_panel(which: String) -> void:
@@ -660,19 +698,30 @@ func build_root(body: VBoxContainer) -> void:
 	row.add_child(UI.tile("exit", "나가기", false, exit_game))
 	body.add_child(row)
 
+# every key and button up, however it was pressed
+func release_input() -> void:
+	if touch != null:
+		touch.release_all()
+	if gamepad != null:
+		gamepad.release_all()
+	if console != null:
+		console.release_sticky()
+
 func set_paused(p: bool) -> void:
+	if p and jog != null:
+		# what the menu does happens at the moment on the screen
+		jog.take_over()
 	paused = p
 	menu_layer.visible = p
 	menu_button.visible = not p
 	if rotate_button != null:
 		rotate_button.visible = not p
+	release_input()
 	if touch != null:
-		touch.release_all()
 		touch.visible = touch_shown() and not p
-	if gamepad != null:
-		gamepad.release_all()
+	if jog != null:
+		jog.visible = not p and bezel.visible and jog_fits
 	if console != null:
-		console.release_sticky()
 		console.visible = not p and is_portrait()
 	if p:
 		status_label.text = ""
@@ -684,6 +733,8 @@ func quick_name() -> String:
 var reset_pending := false
 
 func do_reset() -> void:
+	if jog != null:
+		jog.take_over()
 	cmd("reset")
 	reset_pending = false
 	set_paused(false)
@@ -1073,6 +1124,8 @@ func build_machine(body: VBoxContainer) -> void:
 		var l := UI.label(slots.result, 13, UI.FG2)
 		body.add_child(l)
 
+var jog_fits := false   # the slider has its place in this layout
+
 func handheld() -> void:
 	# a short screen (phone held sideways) gets the menu at full height,
 	# else the tiles would be cut off under the picture
@@ -1088,6 +1141,9 @@ func handheld() -> void:
 	var full := touch == null or (not portrait and not touch_shown())
 	body.visible = not full
 	bezel.visible = not full
+	jog_fits = jog != null and JogShuttle.enabled() and not full
+	if jog != null:
+		jog.visible = jog_fits and not paused
 	if console != null:
 		console.visible = portrait and not paused
 	var m := 18.0
@@ -1099,13 +1155,18 @@ func handheld() -> void:
 		# landscape (theme 4, wide): picture in a bezel in the middle,
 		# the pad on the left and A/B on the right side of the body
 		var lh := size.y - m
-		var lw := (lh - frame * 2) * 4.0 / 3.0 + frame * 2
+		# the jog shuttle sits in the bezel's lower edge
+		var top := 10.0 if jog_fits else frame
+		var ph := lh - (top + JogShuttle.HEIGHT if jog_fits else frame * 2)
+		var lw := ph * 4.0 / 3.0 + frame * 2
 		bezel.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
 		bezel.position = Vector2((size.x - lw) / 2.0, m / 2.0)
 		bezel.size = Vector2(lw, lh)
 		screen.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
-		screen.position = bezel.position + Vector2(frame, frame)
-		screen.size = Vector2(lw - frame * 2, lh - frame * 2)
+		screen.position = bezel.position + Vector2(frame, top)
+		screen.size = Vector2(lw - frame * 2, ph)
+		if jog_fits:
+			jog.place(Rect2(screen.position.x, screen.position.y + ph + 4, screen.size.x, JogShuttle.HEIGHT - 8))
 		return
 	var w := size.x - m * 2
 	var h := (w - frame * 2) * 0.75 + frame * 2
@@ -1123,4 +1184,14 @@ func handheld() -> void:
 	console.visible = not paused
 	touch.layout()
 	# without the touch pad the body reaches down to the menu button
-	console.place.call_deferred(m + h, touch.top_y() if touch_shown() else size.y - 72.0)
+	var bottom := touch.top_y() if touch_shown() else size.y - 72.0
+	if jog_fits:
+		# on a short phone the open keyboard needs the slider's place
+		var below := m + h + 10 + JogShuttle.HEIGHT
+		jog_fits = console.fits(below, bottom)
+		jog.visible = jog_fits and not paused
+		if jog_fits:
+			jog.place(Rect2(m, m + h + 10, w, JogShuttle.HEIGHT))
+			console.place.call_deferred(below, bottom)
+			return
+	console.place.call_deferred(m + h, bottom)

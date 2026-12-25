@@ -196,6 +196,179 @@ func rotate_test(gv: GameView) -> void:
 	var saved: Dictionary = Omni.load_json(Omni.ui_path("settings.json"), {})
 	print("rotate saved: ", saved.get("orientation"))
 
+# --- jog shuttle ---------------------------------------------------------------
+
+# events come in window pixels, the UI may be scaled up
+func on_window(p: Vector2) -> Vector2:
+	return root.get_viewport().get_screen_transform() * p
+
+func finger(at: Vector2, down: bool, index := 3) -> void:
+	var t := InputEventScreenTouch.new()
+	t.index = index; t.position = on_window(at); t.pressed = down
+	Input.parse_input_event(t)
+
+func wait(n: int) -> void:
+	for i in n:
+		await root.get_tree().process_frame
+
+# pushes the handle by so many pixels, finger still on it
+func roll(gv: GameView, px: float, steps := 6) -> void:
+	var at := gv.jog.track().get_center()
+	finger(at, true)
+	await wait(1)
+	for i in steps:
+		var d := InputEventScreenDrag.new()
+		d.index = 3; d.position = on_window(at + Vector2(px * (i + 1) / steps, 0))
+		Input.parse_input_event(d)
+		await wait(2)
+
+func lift(gv: GameView, px: float) -> void:
+	finger(gv.jog.track().get_center() + Vector2(px, 0), false)
+	await wait(2)
+
+func msx_time(gv: GameView) -> float:
+	return float(gv.cmd("machine_info time").result)
+
+# what the MSX reads on joystick port 1, also while a recording plays
+func port_a(gv: GameView) -> int:
+	return int(gv.cmd("debug read joystickports 0").result) & 63
+
+func note(what: String, ok: bool, detail := "") -> void:
+	print("jog %s: %s %s" % ["ok" if ok else "FAIL", what, detail])
+
+# back, forward, the recording playing again, taking over, ahead of now
+func jog_test(gv: GameView) -> void:
+	if gv.jog == null:
+		return
+	var jog := gv.jog
+	gv.set_process(false)
+	frames(gv, 60)
+	gv.touch.press(TouchPad.A, true)
+	frames(gv, 60)
+	gv.touch.press(TouchPad.A, false)
+	frames(gv, 240)
+	gv.set_process(true)
+	await wait(3)
+	var t0 := msx_time(gv)
+	var px := 1.0 / jog.per_px()  # pixels for a second
+	await roll(gv, -4.5 * px)     # into the second A was held
+	await wait(4)
+	var t1 := msx_time(gv)
+	note("back", absf(t0 - t1 - 4.5) < 0.3, "%.2f -> %.2f" % [t0, t1])
+	note("recorded button is back", port_a(gv) == 47, str(port_a(gv)))
+	await wait(10)
+	note("held still while touched", absf(msx_time(gv) - t1) < 0.03, "%.2f" % msx_time(gv))
+	await shot("06j-jog-back-" + ("portrait" if gv.is_portrait() else "landscape"))
+	await lift(gv, -4.5 * px)
+	await wait(20)
+	note("plays again after letting go", jog.past and msx_time(gv) > t1 and jog.end >= t0, "%.2f of %.2f" % [msx_time(gv), jog.end])
+	await shot("06k-jog-replay-" + ("portrait" if gv.is_portrait() else "landscape"))
+	# a slow device: quick moments while rolling, the exact one at rest
+	jog.exact_ms = 99.0
+	note("springs back", jog.x == 0.0, "%.1f" % jog.x)
+	await roll(gv, -2.6 * px)
+	note("handle follows the finger", absf(jog.x + 2.6 * px) < 1.0, "%.1f" % jog.x)
+	await root.get_tree().create_timer(0.3).timeout
+	note("slow device: exact at rest", absf(jog.current - jog.target) < 0.001 and not jog.moving, "%.2f of %.2f" % [jog.current, jog.target])
+	await lift(gv, -2.6 * px)
+	await wait(30)
+	# held while the game cannot go back: it moves, and says why
+	jog.collecting = false
+	await wait(1)
+	var t3 := msx_time(gv)
+	await roll(gv, 40)
+	note("refused: moves and says why", absf(jog.x - 40) < 1.0 and jog.refused != "" and msx_time(gv) > t3, jog.refused)
+	await shot("06m-jog-refused")
+	await lift(gv, 40)
+	jog.collecting = true
+	# with a mouse
+	await wait(30)
+	for e in [[true, 0], [null, -30], [false, -30]]:
+		var m: InputEvent = InputEventMouseMotion.new() if e[0] == null else InputEventMouseButton.new()
+		if e[0] != null:
+			m.button_index = MOUSE_BUTTON_LEFT
+			m.pressed = e[0]
+		m.position = on_window(jog.track().get_center() + Vector2(e[1], 0))
+		Input.parse_input_event(m)
+		await wait(2)
+	note("mouse moves it too", jog.finger == -1 and jog.past, "%.2f" % jog.target)
+	# the shuttle: to the end of its way, it winds until the history ends
+	await wait(30)
+	await roll(gv, -jog.reach())
+	var gear := jog.gear
+	await shot("06n-shuttle-back-" + ("portrait" if gv.is_portrait() else "landscape"))
+	var until := Time.get_ticks_msec() + 6000
+	while Time.get_ticks_msec() < until and jog.target > maxf(jog.begin, jog.end - JogShuttle.WINDOW):
+		await wait(1)
+	note("shuttle back, 8 times, to the start", gear == -8 and jog.target == maxf(jog.begin, jog.end - JogShuttle.WINDOW), "%.2f" % jog.target)
+	await lift(gv, -jog.reach())
+	await wait(40)
+	var slow := jog.reach() * 0.6
+	await roll(gv, slow)
+	var at0 := jog.target
+	var ms0 := Time.get_ticks_msec()
+	await root.get_tree().create_timer(0.8).timeout
+	var rate := (jog.target - at0) * 1000.0 / (Time.get_ticks_msec() - ms0)
+	note("shuttle forward, 2 times", jog.gear == 2 and absf(rate - 2.0) < 0.3, "%.2f" % rate)
+	await lift(gv, slow)
+	await wait(40)
+	jog.exact_ms = 99.0           # also where jumps are slow
+	await roll(gv, jog.reach())   # further than now: to now, then ahead
+	# by the clock of the machine, not ours: a CI runner draws few frames a second
+	until = Time.get_ticks_msec() + 6000
+	while Time.get_ticks_msec() < until and (jog.past or msx_time(gv) <= t0 + 0.5):
+		await wait(1)
+	var from := msx_time(gv)
+	until = Time.get_ticks_msec()
+	await root.get_tree().create_timer(1.0).timeout
+	var pace := (msx_time(gv) - from) * 1000.0 / (Time.get_ticks_msec() - until)
+	# how close it gets to 8 depends on this computer; more would be wrong
+	note("runs ahead, not over its speed", pace > 0.0 and pace < 9.0, "%.1f times" % pace)
+	await shot("06o-shuttle-ahead")
+	note("forward past now", not jog.past and msx_time(gv) > t0 + 0.5, "%.2f" % msx_time(gv))
+	await lift(gv, jog.reach())
+	note("stops winding at once", not jog.busy() and jog.gear == 0)
+	await wait(20)
+	var t2 := msx_time(gv)
+	finger(jog.end_rect(-1).get_center(), true)
+	await wait(2)
+	finger(jog.end_rect(-1).get_center(), false)
+	await wait(4)
+	note("end key: 5 seconds back", absf(t2 - msx_time(gv) - 5.0) < 0.6, "%.2f" % msx_time(gv))
+	gv.touch.press(TouchPad.UP, true)
+	await wait(8)
+	var held := port_a(gv)
+	var ends := jog.read_times() and jog.end < t2 - 3.0
+	note("a press takes over", not jog.past and held == 62 and ends, "port %d, end %.2f" % [held, jog.end])
+	await shot("06l-jog-taken-over")
+	gv.touch.press(TouchPad.UP, false)
+	await wait(8)
+	note("and lets go", port_a(gv) == 63)
+	await roll(gv, -40)
+	await lift(gv, -40)
+	gv.set_paused(true)
+	note("menu opens at that moment", not jog.past and gv.cmd("dict get [reverse status] status").result == "enabled")
+	gv.pages.push(gv.controls_page())
+	await shot("07j-controls")
+	var small := gv.screen.size
+	gv.set_jog(false)
+	note("hidden", not jog.visible and gv.cmd("dict get [reverse status] status").result == "disabled" and (gv.is_portrait() or gv.screen.size.y > small.y))
+	gv.set_jog(true)
+	gv.set_paused(false)
+	gv.cmd("savestate " + gv.game.key + "_jog")
+	note("history again after loading", gv.cmd("loadstate " + gv.game.key + "_jog").ok and jog.collecting and gv.cmd("dict get [reverse status] status").result == "enabled")
+	DirAccess.remove_absolute(Omni.user_dir + "/savestates/" + gv.game.key + "_jog.oms")
+	if gv.is_portrait():
+		var free := true
+		for which in ["keys", "menu", ""]:
+			gv.console.show_panel(which)
+			await wait(4)
+			if jog.visible:
+				free = free and not jog.rect.intersects(gv.console.strip.get_global_rect()) and not jog.rect.intersects(gv.bezel.get_global_rect())
+			print("jog with panel '%s': shown %s, panel ends %.0f, pad starts %.0f" % [which, jog.visible, gv.console.panel.get_global_rect().end.y if which != "" else 0.0, gv.touch.top_y()])
+		note("clear of its neighbours", free)
+	gv.set_process(false)
+
 func tap(button: int) -> void:
 	joy(button, true)
 	await root.get_tree().process_frame
@@ -399,6 +572,7 @@ func run(r: Node, d: String) -> void:
 		await shot("06g-stick")
 		gv.touch.release_all()
 		Omni.settings.pad = "dpad"
+	await jog_test(gv)
 	await rotate_test(gv)
 	await gamepad_test(gv)
 	for h in gv.menu_button.get_children():
