@@ -96,9 +96,11 @@ func library_row(g: Dictionary) -> Button:
 	if rec.has("played"):
 		sub += " · " + ago(rec.played)
 	if g.files.size() > 1:
-		sub += " · 디스크 %d장" % g.files.size()
+		sub += (" · 디스크 %d장" if g.kind == "disk" else " · 테이프 %d개") % g.files.size()
 	elif g.kind != "rom":
 		sub += " · " + Media.KIND_NAMES[g.kind]
+	if g.has("tail") and g.title == g.file_title:
+		sub = g.tail + " · " + sub   # what the cut title does not show
 	var row := UI.row(g.title, sub, "", func(): pages.push(game_page(g)))
 	# hold: start right from the list
 	Hold.attach(row, func():
@@ -263,6 +265,14 @@ func build_game(body: VBoxContainer, g: Dictionary) -> void:
 		body.add_child(UI.caption("사용자 폴더 밖에 있는 파일입니다. 읽기만 하고, 디스크는 사본으로 켭니다."))
 	body.add_child(UI.section("편집"))
 	body.add_child(UI.row("이름 바꾸기", "목록에 보이는 이름 (파일 이름은 그대로)", "", func(): pages.push(rename_page(g))))
+	if g.files.size() > 1:
+		body.add_child(UI.row("파일 나누기", "한 게임으로 묶인 파일을 따로 둡니다", "", func(): pages.push(split_page(g))))
+	var joint := Omni.joint_files(g)
+	if not joint.is_empty():
+		body.add_child(UI.row("다시 묶기", "나눈 파일 %d개를 한 게임으로 되돌립니다: %s" % [joint.size(), g.joint], "", func():
+			Omni.set_apart(g, joint, false)
+			pages.reset(library_page())
+			pages.result("다시 묶었습니다: " + g.joint)))
 	body.add_child(UI.row("목록에서 숨기기", "파일은 그대로 두고 라이브러리에서만 뺍니다", "", func():
 		rec["hidden"] = true
 		Omni.save_game_record(g.key, rec)
@@ -274,6 +284,21 @@ func build_game(body: VBoxContainer, g: Dictionary) -> void:
 		Omni.delete_game(g)
 		pages.reset(library_page())
 		show_notice("지웠습니다: " + g.title)))
+
+# files that are one item and should not be
+func split_page(g: Dictionary) -> Dictionary:
+	var split := func(files: Array):
+		Omni.set_apart(g, files)
+		pages.reset(library_page())
+		pages.result("나눴습니다. 게임 페이지의 \"다시 묶기\"로 되돌립니다")
+	return {"title": "파일 나누기", "build": func(body: VBoxContainer):
+		body.add_child(UI.caption("기종, 확장 같은 설정은 나눈 뒤에도 그대로입니다. 저장 상태는 게임을 켤 때 쓰는 첫 파일(%s)에 남습니다." % g.files[0].get_file()))
+		body.add_child(UI.primary("%d개 모두 따로" % g.files.size(), func(): split.call(g.files)))
+		if g.files.size() > 2:
+			body.add_child(UI.section("하나만 빼기"))
+			for f in g.files:
+				body.add_child(UI.row(f.get_file(), "이 파일만 따로", "", func(): split.call([f]))),
+		"related": []}
 
 # a row that acts on the second press
 func confirm_row(text: String, sub: String, act: Callable) -> Button:
@@ -691,7 +716,7 @@ func my_file_page(path: String) -> Dictionary:
 	return {"title": path.get_file(), "build": func(body: VBoxContainer):
 		var kind := Omni.kind_of(path)
 		var title := path.get_file().get_basename()
-		var g := {"key": Omni.game_key("my_" + title), "title": title, "files": [path], "kind": kind, "record": {}}
+		var g := {"key": Omni.my_key(path), "title": title, "files": [path], "kind": kind, "record": {}}
 		body.add_child(UI.primary("이것만 넣고 켜기", func(): play.emit(g, false)))
 		setup_problems(body, g)
 		body.add_child(UI.caption(Media.KIND_NAMES[kind] + " · " + Media.size_text(path)))
@@ -701,4 +726,4 @@ func my_file_page(path: String) -> Dictionary:
 			pages.result("지웠습니다: " + path.get_file()))),
 		"related": [["기종", func():
 			var title := path.get_file().get_basename()
-			pages.push(machine_page({"key": Omni.game_key("my_" + title), "title": title, "files": [path], "kind": Omni.kind_of(path), "record": {}}))]]}
+			pages.push(machine_page({"key": Omni.my_key(path), "title": title, "files": [path], "kind": Omni.kind_of(path), "record": {}}))]]}

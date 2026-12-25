@@ -228,6 +228,13 @@ jobs:
           timeout 300 xvfb-run -a -s '-screen 0 1920x1080x24' sh -c 'openbox & sleep 2; exec ~/godot/godot --path godot/app --rendering-driver opengl3 --audio-driver Dummy' | tee run-saves.log
           grep -q "saves done" run-saves.log
           ! grep "saves FAIL" run-saves.log
+          # what is one item of the library, at a phone's size
+          export OMNIMSX_HOME=$PWD/home-group OMNIMSX_SHOT=$PWD/shots/group OMNIMSX_TOUR=group XDG_DATA_HOME=$PWD/data-group
+          mkdir -p shots/group home-group data-group
+          OMNIMSX_TOUCH=1 OMNIMSX_UI_SCALE=2.625 timeout 300 xvfb-run -a -s '-screen 0 2400x2400x24' ~/godot/godot --path godot/app --rendering-driver opengl3 --audio-driver Dummy --resolution 1080x2340 | tee run-group.log
+          grep -q "group done" run-group.log
+          ! grep "group FAIL" run-group.log
+          unset XDG_DATA_HOME
       - uses: actions/upload-artifact@v4
         if: matrix.target == 'linux'
         with:
