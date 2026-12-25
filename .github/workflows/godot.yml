@@ -15,11 +15,13 @@ on:
     inputs:
       openmsx_ref:
         description: openMSX fork branch or commit
-        default: topic/libretro
+        default: claude/project-thread-334wsw
 
 env:
   OPENMSX_REPO: muhanpong/openMSX-maxiwamoto
-  OPENMSX_REF: ${{ inputs.openmsx_ref || 'topic/libretro' }}
+  # Back to topic/libretro once openMSX-maxiwamoto#2 (reverse goto -preview,
+  # which the jog shuttle needs) is merged there.
+  OPENMSX_REF: ${{ inputs.openmsx_ref || 'claude/project-thread-334wsw' }}
   GODOT_VERSION: 4.5-stable
   NDK_VERSION: 27.2.12479018
 

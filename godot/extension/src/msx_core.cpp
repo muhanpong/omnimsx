@@ -385,6 +385,17 @@ void MsxCore::stop() {
 }
 
 void MsxCore::run_frame() { if (loaded) { Busy busy("retro_run"); api.run(); } }
+
+// Fast forward: drawing the frames nobody gets to see is about half the work.
+// The last two are drawn, not one, because the core decides at a frame's
+// start and that can be at the end of the run before.
+void MsxCore::run_frames(int count) {
+	for (int i = 0; i < count; ++i) {
+		video_wanted = i >= count - 2;
+		run_frame();
+	}
+	video_wanted = true;
+}
 PackedStringArray MsxCore::get_log() const {
 	PackedStringArray out;
 	for (const auto& line : g_log) out.push_back(String::utf8(line.c_str()));
@@ -474,6 +485,8 @@ bool MsxCore::on_environment(unsigned cmd, void* data) {
 	}
 	case RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE:
 		*static_cast<bool*>(data) = false; return true;
+	case RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE:   // bit 0 video, bit 1 audio
+		*static_cast<int*>(data) = video_wanted ? 3 : 2; return true;
 	case RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO: {
 		auto* av = static_cast<retro_system_av_info*>(data);
 		fps = av->timing.fps; sample_rate = av->timing.sample_rate; return true;
@@ -547,6 +560,7 @@ void MsxCore::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("start", "core_path", "content", "system_dir", "save_dir"), &MsxCore::start);
 	ClassDB::bind_method(D_METHOD("stop"), &MsxCore::stop);
 	ClassDB::bind_method(D_METHOD("run_frame"), &MsxCore::run_frame);
+	ClassDB::bind_method(D_METHOD("run_frames", "count"), &MsxCore::run_frames);
 	ClassDB::bind_method(D_METHOD("reset"), &MsxCore::reset);
 	ClassDB::bind_method(D_METHOD("command", "tcl"), &MsxCore::command);
 	ClassDB::bind_method(D_METHOD("set_option", "key", "value"), &MsxCore::set_option);

@@ -14,6 +14,10 @@ extends Control
 # machine anew after every jump, which would otherwise count as input and
 # cut the rest off. So the app says when the player takes over: take_over(),
 # called before any press reaches the core.
+#
+# While the handle is held a jump is a preview ("reverse goto -preview"): the
+# same picture and game for less work, but without the state of the sound
+# chips. be_exact() makes up for that before the game goes on.
 
 const SPAN := 5.0         # seconds from the middle to the edge of the jog part
 const JOG := 0.5          # the jog part, as a share of the way to the end
@@ -24,9 +28,8 @@ const JUMP := 5.0         # the end keys
 const HEIGHT := 48.0
 const END := 44.0         # width of an end key
 const MOUSE := -2         # "touch index" of a mouse (DeX, Chromebook, desktop)
-const REST := 100         # ms without moving: time to show the exact moment
-const SLOW := 16.0        # ms a jump may take before previews get coarser
 const AHEAD := 48         # most frames the shuttle may owe past now
+const BATCH := 8          # frames at a time past now, only the last are drawn
 const BUDGET := 24000     # microseconds a step may run ahead: on a slow phone
                           # better fewer pictures than less speed
 
@@ -48,12 +51,12 @@ var end := 0.0            # "now"
 var current := 0.0
 var target := 0.0
 var moving := false       # target not reached yet
-var rolled_at := 0        # when the target last moved, ms
+var rough := false        # the machine is at a preview
 var next_at := 0          # no jump before this, so that drawing keeps up
-var exact_ms := 0.0       # what a jump to any moment takes on this device
+var preview_ms := 0.0     # what a jump takes on this device, while held
+var exact_ms := 0.0       # and the one after it
 var jumps := 0
 var worst_ms := 0.0
-var snapshots := PackedFloat64Array()   # moments that are quick to reach
 var ahead := 0            # frames still to run past "now"
 var over := 0.0           # and the part of a frame left over
 var message := ""
@@ -82,6 +85,7 @@ static func enabled() -> bool:
 func start() -> void:
 	let_go()
 	past = false
+	rough = false
 	collecting = enabled() and gv.cmd("reverse start").ok
 	if collecting:
 		gv.cmd("reverse viewonlymode true")
@@ -132,9 +136,6 @@ func grab() -> bool:
 	refused = ""
 	target = current
 	message = ""
-	snapshots = PackedFloat64Array()
-	for t in str(gv.cmd("dict get [reverse status] snapshots").result).split(" ", false):
-		snapshots.append(float(t))
 	gv.core.set_audio_playback(null)
 	return true
 
@@ -154,7 +155,6 @@ func roll(seconds: float) -> void:
 		target = end
 	target = maxf(target, maxf(begin, end - WINDOW))
 	moving = true
-	rolled_at = Time.get_ticks_msec()
 	queue_redraw()
 
 # the handle is held or the game still on its way: the game does not run on by itself
@@ -162,9 +162,10 @@ func busy() -> bool:
 	return (finger != -1 and refused == "") or moving or ahead > 0
 
 # the machine at this moment of the history, drawn
-func go_to(t: float) -> bool:
+func go_to(t: float, preview: bool) -> bool:
 	var t0 := Time.get_ticks_usec()
-	var r := gv.cmd("reverse goto %f" % t)
+	var r := gv.cmd("reverse goto %s%f" % ["-preview " if preview else "", t])
+	rough = preview and r.ok
 	if not r.ok:
 		say("되돌리지 못했습니다")
 		let_go()
@@ -173,6 +174,10 @@ func go_to(t: float) -> bool:
 	var ms := (Time.get_ticks_usec() - t0) / 1000.0
 	jumps += 1
 	worst_ms = maxf(worst_ms, ms)
+	if preview:
+		preview_ms = ms if preview_ms == 0.0 else lerpf(preview_ms, ms, 0.2)
+	else:
+		exact_ms = ms if exact_ms == 0.0 else lerpf(exact_ms, ms, 0.5)
 	# as long again for drawing: the handle must follow the finger even where
 	# the machine is slow to go back
 	next_at = Time.get_ticks_msec() + int(ms)
@@ -180,15 +185,10 @@ func go_to(t: float) -> bool:
 	past = current < end - 0.001
 	return true
 
-# A jump runs the machine from the snapshot before it, up to a second of
-# play. A little after a snapshot it takes a sixth of that.
-func quick_moment(t: float) -> float:
-	var best := -1.0
-	for s in snapshots:
-		var q := s + 0.1
-		if q < end and (best < 0 or absf(q - t) < absf(best - t)):
-			best = q
-	return best
+# before the game goes on from a preview
+func be_exact() -> void:
+	if rough:
+		go_to(current, false)
 
 # One screen frame while busy. However far the handle went since the
 # last one, it is one jump, so a slow phone shows fewer moments, not late ones.
@@ -196,26 +196,19 @@ func step() -> void:
 	if moving:
 		if Time.get_ticks_msec() < next_at:
 			return
-		if finger != -1 and exact_ms > SLOW and target < end and Time.get_ticks_msec() - rolled_at < REST:
-			var q := quick_moment(target)
-			if q >= 0 and absf(q - target) < 1.5:
-				if absf(q - current) > 0.05:
-					go_to(q)
-				return   # the exact moment once the finger rests
 		moving = false
-		if absf(target - current) > 0.001:
-			var t0 := Time.get_ticks_usec()
-			if not go_to(target):
-				return
-			exact_ms = lerpf(exact_ms, (Time.get_ticks_usec() - t0) / 1000.0, 0.5)
+		if absf(target - current) > 0.001 and not go_to(target, finger != -1):
+			return
 	# in the same step: the shuttle moves the target again before the next one
 	if ahead > 0 and not moving:
+		be_exact()
 		if past:
 			read_times()
 		var t1 := Time.get_ticks_usec()
 		while ahead > 0:
-			gv.core.run_frame()
-			ahead -= 1
+			var n := mini(ahead, BATCH)
+			gv.core.run_frames(n)
+			ahead -= n
 			if Time.get_ticks_usec() - t1 > BUDGET:
 				break
 		read_times()
@@ -226,6 +219,7 @@ func step() -> void:
 
 # off the handle: the game goes on from here
 func settle() -> void:
+	be_exact()
 	gv.core.set_audio_playback(gv.playback)
 	read_times()
 	if not past:
@@ -248,8 +242,10 @@ func take_over() -> void:
 	if finger != -1 or moving or ahead > 0:
 		let_go()
 	if not past:
+		be_exact()
 		return
 	past = false
+	rough = false   # truncatereplay sees to that
 	gv.cmd("reverse truncatereplay")
 	free_disks()
 	say("여기서부터 새로 플레이")
@@ -271,7 +267,7 @@ func say(text: String) -> void:
 	queue_redraw()
 
 func summary() -> String:
-	return "%s, %d jumps, %.1f ms, worst %.1f ms, %d snapshots%s" % ["on" if collecting else "off", jumps, exact_ms, worst_ms, snapshots.size(), ("" if refused == "" else ", refused: " + refused)]
+	return "%s, %d jumps, preview %.1f ms, exact %.1f ms, worst %.1f ms%s" % ["on" if collecting else "off", jumps, preview_ms, exact_ms, worst_ms, ("" if refused == "" else ", refused: " + refused)]
 
 func _process(delta: float) -> void:
 	if not gv.running or gv.paused:
