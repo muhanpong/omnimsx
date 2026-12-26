@@ -49,6 +49,7 @@ fi
 xcrun simctl terminate "$udid" "$id" 2>/dev/null || true
 cp -R "$data/tmp/tour/." "$out/" 2>/dev/null || true
 tail -5 "$out/console.log"
+grep "^core started" "$out/run.log" || true   # the first one unpacks openMSX's files
 cat "$out/run.log" | cut -c1-400 | tail -150
 
 # as it starts for a person: the library
