@@ -55,6 +55,7 @@ jobs:
         with:
           path: godot/app/bin/ios
           key: godot-core-${{ matrix.target }}-${{ steps.openmsx.outputs.sha }}-${{ hashFiles('godot/scripts/build-core.sh') }}
+      # (its tools run on the Mac that built them)
       - name: Static libraries (cache)
         if: steps.core-cache.outputs.cache-hit != 'true'
         uses: actions/cache@v4
@@ -62,7 +63,7 @@ jobs:
           path: |
             openmsx/derived/3rdparty
             openmsx/derived/*-opt-3rd/3rdparty
-          key: godot-3rdparty-${{ matrix.target }}-${{ hashFiles('openmsx/build/3rdparty.mk', 'openmsx/build/packages.py', 'openmsx/build/libraries.py', 'openmsx/build/platform-ios.mk') }}
+          key: godot-3rdparty-${{ matrix.target }}-${{ runner.arch }}-${{ hashFiles('openmsx/build/3rdparty.mk', 'openmsx/build/packages.py', 'openmsx/build/libraries.py', 'openmsx/build/platform-ios.mk') }}
       - name: Core
         if: steps.core-cache.outputs.cache-hit != 'true'
         run: godot/scripts/build-core.sh ${{ matrix.target }} openmsx
