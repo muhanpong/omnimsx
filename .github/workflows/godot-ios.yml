@@ -23,6 +23,7 @@ concurrency:
 
 env:
   OPENMSX_REPO: muhanpong/openMSX-maxiwamoto
+  # master once the fork's iOS change is merged there
   OPENMSX_REF: ${{ inputs.openmsx_ref || 'claude/project-thread-tjlvme' }}
   GODOT_VERSION: 4.5-stable
   DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
@@ -125,8 +126,6 @@ jobs:
           ls -l out/OmniMSX.app out/OmniMSX.app/Frameworks
       - name: Run in the Simulator
         if: matrix.target == 'ios-simulator'
-        env:
-          OMNIMSX_LOG_SHOTS: start 01-library 06-game 06f-body-keys 06r-rotate-1-landscape 07r-menu-landscape screen-11 screen-31 screen-71 07-menu
         run: godot/scripts/run-ios-simulator.sh godot/build/ios/out/OmniMSX.app shots
       - uses: actions/upload-artifact@v4
         if: always() && matrix.target == 'ios-simulator'

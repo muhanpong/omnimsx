@@ -28,12 +28,13 @@ keep() {
 }
 trap keep EXIT
 
-# the tour; it ends the app itself
+# the tour; it ends the app itself. The Simulator draws only 1 to 3 frames a
+# second here, so the parts that time the jog shuttle say FAIL: not checked
 mkdir -p "$data/tmp/tour"
 SIMCTL_CHILD_OMNIMSX_SHOT="$data/tmp/tour" SIMCTL_CHILD_OMNIMSX_TYPE="ios ok" \
 	xcrun simctl launch --console-pty "$udid" "$id" --log-file "$data/tmp/tour/run.log" > "$out/console.log" 2>&1 &
 pid=$!
-for i in $(seq 1 120); do
+for i in $(seq 1 200); do
 	kill -0 $pid 2>/dev/null || break
 	[ $((i % 10)) = 1 ] && xcrun simctl io "$udid" screenshot "$out/screen-$i.png" > /dev/null 2>&1 || true
 	sleep 5
@@ -50,12 +51,7 @@ sleep 20
 xcrun simctl io "$udid" screenshot "$out/start.png"
 ls -l "$out"
 
-# TEMPORARY: small pictures in the log
-for n in ${OMNIMSX_LOG_SHOTS:-}; do
-	sips -Z 900 -s format jpeg -s formatOptions 60 "$out/$n.png" --out /tmp/small.jpg > /dev/null 2>&1 || continue
-	echo "SHOT $n $(base64 -i /tmp/small.jpg | tr -d '\n')"
-done
-
 grep -q "cmd machine_info config_name -> ok=true" "$out/run.log"
 grep -q "load ok: true, state on disk: true" "$out/run.log"
 test -s "$out/06-game.png"
+grep -q "second start: true" "$out/run.log"
