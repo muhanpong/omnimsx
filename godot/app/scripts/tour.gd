@@ -318,9 +318,11 @@ func rotate_test(gv: GameView) -> void:
 
 # the core starts on its own thread; the first time it unpacks its files
 func started(gv: GameView) -> void:
-	var until := Time.get_ticks_msec() + 60000
+	var t0 := Time.get_ticks_msec()
+	var until := t0 + 300000   # an iOS Simulator without a GPU is slow
 	while not gv.running and not gv.diag_shown and Time.get_ticks_msec() < until:
 		await root.get_tree().process_frame
+	print("core started: %s after %d ms" % [gv.running, Time.get_ticks_msec() - t0])
 
 # the app held up for 0.3 seconds: the game and its sound go on; paused it stops
 func own_thread_test(gv: GameView) -> void:
@@ -890,4 +892,5 @@ func run(r: Node, d: String) -> void:
 		if blank != "":
 			Omni.delete_files([blank])
 	print("blank media: ", ", ".join(kinds))
+	print("tour done")
 	root.get_tree().quit()

@@ -1,0 +1,153 @@
+name: Godot app (iOS)
+
+# OmniMSX (godot/) for iPhone and iPad, on GitHub's Macs: the openMSX core,
+# the MsxCore extension and the app, once for the iOS Simulator, where the
+# screenshot tour runs with C-BIOS, and once for devices, as an unsigned IPA.
+# No Apple account is needed for either.
+
+on:
+  push:
+    branches: [main]
+    paths: ['godot/**', '!godot/android/**', '.github/workflows/godot-ios.yml']
+  pull_request:
+    paths: ['godot/**', '!godot/android/**', '.github/workflows/godot-ios.yml']
+  workflow_dispatch:
+    inputs:
+      openmsx_ref:
+        description: openMSX fork branch or commit
+        default: master
+
+concurrency:
+  group: godot-ios-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  OPENMSX_REPO: muhanpong/openMSX-maxiwamoto
+  # master once the fork's iOS change is merged there
+  OPENMSX_REF: ${{ inputs.openmsx_ref || 'claude/project-thread-tjlvme' }}
+  GODOT_VERSION: 4.5-stable
+  DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+
+jobs:
+  # One job for each kind: GitHub gives out few Macs at a time, and a job
+  # that gets none in 15 minutes is cancelled. The Intel ones also run the
+  # Simulator app as it is (Godot's Simulator library is x86_64 only).
+  app:
+    name: Godot app (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [ios-simulator, ios]
+    runs-on: macos-15-intel
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.OPENMSX_REPO }}
+          ref: ${{ env.OPENMSX_REF }}
+          path: openmsx
+      - name: openMSX commit
+        id: openmsx
+        run: echo "sha=$(git -C openmsx rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Core (cache)
+        id: core-cache
+        uses: actions/cache@v4
+        with:
+          path: godot/app/bin/ios
+          key: godot-core-${{ matrix.target }}-${{ steps.openmsx.outputs.sha }}-${{ hashFiles('godot/scripts/build-core.sh') }}
+      # (its tools run on the Mac that built them)
+      - name: Static libraries (cache)
+        if: steps.core-cache.outputs.cache-hit != 'true'
+        uses: actions/cache@v4
+        with:
+          path: |
+            openmsx/derived/3rdparty
+            openmsx/derived/*-opt-3rd/3rdparty
+          key: godot-3rdparty-${{ matrix.target }}-${{ runner.arch }}-${{ hashFiles('openmsx/build/3rdparty.mk', 'openmsx/build/packages.py', 'openmsx/build/libraries.py', 'openmsx/build/platform-ios.mk') }}
+      - name: Core
+        if: steps.core-cache.outputs.cache-hit != 'true'
+        run: godot/scripts/build-core.sh ${{ matrix.target }} openmsx
+      - name: Check the core
+        run: |
+          lib=godot/app/bin/ios/openmsx_libretro.dylib
+          file $lib
+          otool -L $lib
+          xcrun vtool -show-build $lib
+          nm -gU $lib | grep _retro_omnimsx_command
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: core-${{ matrix.target }}-logs
+          path: |
+            openmsx/derived/*/config/probe.log
+            openmsx/derived/*/3rdparty/build/*/config.log
+      - name: Godot (cache)
+        id: godot-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/godot
+            ~/Library/Application Support/Godot/export_templates
+          key: godot-${{ env.GODOT_VERSION }}-ios-1
+      - name: Godot
+        if: steps.godot-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/godot && cd ~/godot
+          base=https://github.com/godotengine/godot/releases/download/$GODOT_VERSION
+          curl -sfL -o g.zip "$base/Godot_v${GODOT_VERSION}_macos.universal.zip" && unzip -q g.zip && rm g.zip
+          t="$HOME/Library/Application Support/Godot/export_templates/${GODOT_VERSION/-/.}"
+          mkdir -p "$t"
+          curl -sfL -o t.tpz "$base/Godot_v${GODOT_VERSION}_export_templates.tpz"
+          unzip -q -j t.tpz templates/ios.zip templates/version.txt -d "$t" && rm t.tpz
+      - name: Extension (cache)
+        id: extension-cache
+        uses: actions/cache@v4
+        with:
+          path: godot/app/bin/libomnimsx_host.ios.template_release.dylib
+          key: godot-extension-${{ matrix.target }}-${{ hashFiles('godot/extension/SConstruct', 'godot/extension/src/**', 'godot/scripts/build-extension.sh') }}
+      - name: Extension
+        if: steps.extension-cache.outputs.cache-hit != 'true'
+        run: |
+          python3 -m venv ~/scons && ~/scons/bin/pip install -q scons
+          PATH=~/scons/bin:$PATH godot/scripts/build-extension.sh ${{ matrix.target }} template_release
+      - name: Xcode project
+        run: |
+          godot=~/godot/Godot.app/Contents/MacOS/Godot
+          # the editor has no MsxCore of its own here: what it says of that is no matter
+          $godot --headless --path godot/app --import > import.log 2>&1 || true
+          mkdir -p godot/build/ios
+          $godot --headless --path godot/app --export-release iOS ../build/ios/OmniMSX.ipa > export.log 2>&1 || true
+          grep -v SCRIPT export.log | grep -v GDScript::reload | tail -30
+          test -s godot/build/ios/OmniMSX.pck
+          find godot/build/ios/OmniMSX/dylibs -type f -exec file {} +
+      - name: App
+        run: |
+          cd godot/build/ios
+          if [ ${{ matrix.target }} = ios ]; then sdk=iphoneos arch=arm64; else sdk=iphonesimulator arch=x86_64; fi
+          xcodebuild -project OmniMSX.xcodeproj -scheme OmniMSX -configuration Release -sdk $sdk \
+            -derivedDataPath derived ARCHS=$arch ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= > xcodebuild.log 2>&1 \
+            || { grep -E 'error|Undefined|ld:' xcodebuild.log | head -40; tail -40 xcodebuild.log; exit 1; }
+          mkdir -p out && cp -R derived/Build/Products/Release-$sdk/OmniMSX.app out/
+          ls -l out/OmniMSX.app out/OmniMSX.app/Frameworks
+      - name: Run in the Simulator
+        if: matrix.target == 'ios-simulator'
+        run: godot/scripts/run-ios-simulator.sh godot/build/ios/out/OmniMSX.app shots
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.target == 'ios-simulator'
+        with:
+          name: godot-ios-simulator-run
+          path: shots/
+      - name: IPA (unsigned)
+        if: matrix.target == 'ios'
+        run: |
+          cd godot/build/ios/out
+          mkdir Payload && mv OmniMSX.app Payload/
+          zip -qry OmniMSX-unsigned.ipa Payload
+          ls -l OmniMSX-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        if: matrix.target == 'ios'
+        with:
+          name: omnimsx-godot-${{ github.sha }}-ios-unsigned
+          path: godot/build/ios/out/OmniMSX-unsigned.ipa

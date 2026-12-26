@@ -69,6 +69,23 @@ godot/scripts/prepare-android-build.sh (공용 디버그 키: GODOT_ANDROID_KEYS
 godot --headless --path godot/app --export-release Android ../build/omnimsx-godot.apk
 ```
 
+### iOS
+
+Mac과 Xcode 16.4가 필요합니다. Mac이 없으면 `.github/workflows/godot-ios.yml`이 GitHub의 Mac에서 다 합니다: 시뮬레이터에서 앱을 돌려 스크린샷을 남기고(`godot-ios-simulator-run`), 서명 없는 IPA(`omnimsx-godot-…-ios-unsigned`)를 만듭니다. Apple 계정은 쓰지 않습니다.
+
+```
+godot/scripts/build-core.sh ios-simulator ../openMSX-maxiwamoto        # 실기는 ios
+godot/scripts/build-extension.sh ios-simulator template_release        # 실기는 ios
+godot --headless --path godot/app --export-release iOS ../build/ios/OmniMSX.ipa   # Xcode 프로젝트
+# 그다음 xcodebuild(명령은 워크플로에), 시뮬레이터에서는:
+godot/scripts/run-ios-simulator.sh <OmniMSX.app> shots
+```
+
+- 시뮬레이터용은 x86_64입니다. Godot 4.5의 시뮬레이터 라이브러리가 그것뿐입니다. 두 종류 모두 `app/bin/ios/`에 놓이므로 한 번에 하나만 빌드합니다.
+- 코어와 확장은 앱 안에 프레임워크로 들어갑니다. iOS 16.3 이상이 필요합니다.
+- 사용자 폴더는 앱의 Documents이고 파일 앱에 "OmniMSX"로 보입니다. 앱 기록은 보이지 않는 Library/Application Support/OmniMSX에 있습니다.
+- 아직 없는 것: 서명, 앱 안의 파일 고르기, "열기"와 공유로 받기, 노치와 다이내믹 아일랜드 피하기.
+
 APK 패키지 이름은 `io.github.muhanpong.omnimsx.godot`라서 예전 Tauri 앱 옆에 따로 설치됩니다.
 
 CI: `.github/workflows/godot.yml`이 세 코어(Linux, Windows, Android)를 빌드하고, Linux에서 부팅, 키 입력, 명령 통로, 상태 저장을 확인한 뒤 스크린샷을 남기고, Linux AppImage, Linux·Windows 묶음과 APK를 만듭니다. 저장소 secret `OMNIMSX_DEBUG_KEYSTORE_B64`(공용 디버그 키의 base64)가 있으면 그 키로 서명하고, 없으면 일회용 키로 서명합니다.

@@ -292,6 +292,8 @@ func core_path() -> String:
 		return OS.get_environment("OMNIMSX_CORE")
 	if OS.get_name() == "Android":
 		return "libopenmsx_libretro.so"
+	if OS.get_name() == "iOS":   # Godot's export makes a framework of each library
+		return OS.get_executable_path().get_base_dir() + "/Frameworks/openmsx_libretro.framework/openmsx_libretro"
 	if OS.has_feature("editor"):
 		return ProjectSettings.globalize_path("res://bin/linux/openmsx_libretro.so")
 	var lib := "openmsx_libretro.dll" if OS.get_name() == "Windows" else ("openmsx_libretro.dylib" if OS.get_name() == "macOS" else "openmsx_libretro.so")

@@ -59,6 +59,12 @@ func _ready() -> void:
 		user_dir = env
 	elif OS.get_name() == "Android":
 		user_dir = data_dir + "/home"   # mirror of Documents/OmniMSX
+	elif OS.get_name() == "iOS":
+		# Godot's data folder is the app's Documents there, which the Files
+		# app shows as "OmniMSX": that is the user folder, and the app's own
+		# files go out of sight
+		user_dir = data_dir
+		data_dir = user_dir.get_base_dir() + "/Library/Application Support/OmniMSX"
 	else:
 		user_dir = documents_dir() + "/OmniMSX"
 	ensure_layout()
