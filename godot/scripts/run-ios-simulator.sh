@@ -28,18 +28,24 @@ keep() {
 }
 trap keep EXIT
 
-# the tour; it ends the app itself. The Simulator draws only 1 to 3 frames a
+# the tour. An iOS app does not end itself, so its last line tells. The Simulator draws only 1 to 3 frames a
 # second here, so the parts that time the jog shuttle say FAIL: not checked
 mkdir -p "$data/tmp/tour"
 SIMCTL_CHILD_OMNIMSX_SHOT="$data/tmp/tour" SIMCTL_CHILD_OMNIMSX_TYPE="ios ok" \
 	xcrun simctl launch --console-pty "$udid" "$id" --log-file "$data/tmp/tour/run.log" > "$out/console.log" 2>&1 &
 pid=$!
 for i in $(seq 1 200); do
-	kill -0 $pid 2>/dev/null || break
+	kill -0 $pid 2>/dev/null || { echo "the app is gone"; break; }
+	grep -qE "^tour done|^tour: core did not start" "$data/tmp/tour/run.log" 2>/dev/null && break
 	[ $((i % 10)) = 1 ] && xcrun simctl io "$udid" screenshot "$out/screen-$i.png" > /dev/null 2>&1 || true
 	sleep 5
 done
-if kill -0 $pid 2>/dev/null; then echo "the tour did not end in time"; fi
+if ! grep -q "^tour done" "$data/tmp/tour/run.log"; then
+	echo "the tour did not come to its end; the core's record and what the app does now:"
+	cat "$data/Documents/logs/core-last.txt" 2>/dev/null | cut -c1-300 | tail -80 || true
+	app_pid=$(pgrep -f 'OmniMSX.app/OmniMSX' | head -1 || true)
+	[ -z "$app_pid" ] || sample "$app_pid" 2 -mayDie 2>/dev/null | head -150 || true
+fi
 xcrun simctl terminate "$udid" "$id" 2>/dev/null || true
 cp -R "$data/tmp/tour/." "$out/" 2>/dev/null || true
 tail -5 "$out/console.log"
@@ -55,3 +61,4 @@ grep -q "cmd machine_info config_name -> ok=true" "$out/run.log"
 grep -q "load ok: true, state on disk: true" "$out/run.log"
 test -s "$out/06-game.png"
 grep -q "second start: true" "$out/run.log"
+grep -q "^tour done" "$out/run.log"

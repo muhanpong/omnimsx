@@ -100,7 +100,14 @@ jobs:
           mkdir -p "$t"
           curl -sfL -o t.tpz "$base/Godot_v${GODOT_VERSION}_export_templates.tpz"
           unzip -q -j t.tpz templates/ios.zip templates/version.txt -d "$t" && rm t.tpz
+      - name: Extension (cache)
+        id: extension-cache
+        uses: actions/cache@v4
+        with:
+          path: godot/app/bin/libomnimsx_host.ios.template_release.dylib
+          key: godot-extension-${{ matrix.target }}-${{ hashFiles('godot/extension/SConstruct', 'godot/extension/src/**', 'godot/scripts/build-extension.sh') }}
       - name: Extension
+        if: steps.extension-cache.outputs.cache-hit != 'true'
         run: |
           python3 -m venv ~/scons && ~/scons/bin/pip install -q scons
           PATH=~/scons/bin:$PATH godot/scripts/build-extension.sh ${{ matrix.target }} template_release
