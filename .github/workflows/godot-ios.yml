@@ -28,14 +28,17 @@ env:
   DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
 
 jobs:
-  core:
-    name: libretro core (${{ matrix.target }})
+  # One job for each kind: GitHub gives out few Macs at a time, and a job
+  # that gets none in 15 minutes is cancelled. The Intel ones also run the
+  # Simulator app as it is (Godot's Simulator library is x86_64 only).
+  app:
+    name: Godot app (${{ matrix.target }})
     strategy:
       fail-fast: false
       matrix:
         target: [ios-simulator, ios]
-    runs-on: macos-15
-    timeout-minutes: 90
+    runs-on: macos-15-intel
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -43,16 +46,27 @@ jobs:
           repository: ${{ env.OPENMSX_REPO }}
           ref: ${{ env.OPENMSX_REF }}
           path: openmsx
+      - name: openMSX commit
+        id: openmsx
+        run: echo "sha=$(git -C openmsx rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Core (cache)
+        id: core-cache
+        uses: actions/cache@v4
+        with:
+          path: godot/app/bin/ios
+          key: godot-core-${{ matrix.target }}-${{ steps.openmsx.outputs.sha }}-${{ hashFiles('godot/scripts/build-core.sh') }}
       - name: Static libraries (cache)
+        if: steps.core-cache.outputs.cache-hit != 'true'
         uses: actions/cache@v4
         with:
           path: |
             openmsx/derived/3rdparty
             openmsx/derived/*-opt-3rd/3rdparty
           key: godot-3rdparty-${{ matrix.target }}-${{ hashFiles('openmsx/build/3rdparty.mk', 'openmsx/build/packages.py', 'openmsx/build/libraries.py', 'openmsx/build/platform-ios.mk') }}
-      - name: Build
+      - name: Core
+        if: steps.core-cache.outputs.cache-hit != 'true'
         run: godot/scripts/build-core.sh ${{ matrix.target }} openmsx
-      - name: Check
+      - name: Check the core
         run: |
           lib=godot/app/bin/ios/openmsx_libretro.dylib
           file $lib
@@ -66,26 +80,6 @@ jobs:
           path: |
             openmsx/derived/*/config/probe.log
             openmsx/derived/*/3rdparty/build/*/config.log
-      - uses: actions/upload-artifact@v4
-        with:
-          name: core-${{ matrix.target }}
-          path: godot/app/bin/ios/
-
-  app:
-    name: Godot app (${{ matrix.target }})
-    needs: core
-    strategy:
-      fail-fast: false
-      matrix:
-        target: [ios-simulator, ios]
-    runs-on: macos-15
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: core-${{ matrix.target }}
-          path: godot/app/bin/ios/
       - name: Godot (cache)
         id: godot-cache
         uses: actions/cache@v4
