@@ -230,7 +230,7 @@ func update(refill := true) -> void:
 	for k in keys:
 		var b: Button = k[0]
 		b.visible = there
-		b.text = label() if k[1] else ("디스크 " + label())
+		b.text = label() if k[1] else (label() if gv.console != null and gv.console.crowded else "디스크 " + label())
 		b.icon = UI.tex("lock" if busy else "floppy")
 		for c in ["font_color", "font_hover_color", "icon_normal_color", "icon_hover_color"]:
 			if wanted != "":
@@ -242,7 +242,7 @@ func update(refill := true) -> void:
 	if corner != null:
 		corner.visible = there and not gv.paused and not gv.is_portrait() and not gv.strip_on()   # the row under the picture has its own
 	if gv.console != null:
-		gv.console.show_disk_key(there)
+		gv.console.fit_toggles()
 	if refill:
 		fill()
 

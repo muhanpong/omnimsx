@@ -132,6 +132,8 @@ func mega_buttons(unit: float, margin: float) -> void:
 	var c := Vector2(size.x - margin * 0.5 - r - 2.0, size.y - unit * 0.5 - pad_radius - unit * 0.9)
 	if six:
 		c.y += r * 0.9
+		if side_width == 0.0:   # upright: as low as the menu button allows, the keys of the body are above
+			c.y = maxf(c.y, size.y - 64.0 - 12.0 - r * 1.2)
 	var low := [1, 0, 8]
 	var high := [10, 9, 11]
 	buttons = []
@@ -217,6 +219,16 @@ func hit(p: Vector2) -> Variant:
 			near = d
 			best = b.id
 	return best
+
+# does a touch in there reach the pad or a button?
+func reaches(r: Rect2) -> bool:
+	var far := func(c: Vector2) -> float: return c.distance_to(c.clamp(r.position, r.end))
+	if style() == "float":
+		if float_zone().intersects(r):
+			return true
+	elif far.call(pad_center) <= pad_radius * 1.25:
+		return true
+	return buttons.any(func(b): return far.call(b.at) <= b.r * 1.2)
 
 func set_pad(p: Vector2) -> void:
 	var d := p - center

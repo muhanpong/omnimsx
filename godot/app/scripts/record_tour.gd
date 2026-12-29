@@ -52,6 +52,93 @@ func click(at: Vector2) -> void:
 		Input.parse_input_event(e)
 		await root.get_tree().process_frame
 
+# --- the stop key among the others --------------------------------------------------
+
+func keys_of(n: Node) -> Array:
+	return n.find_children("*", "Button", true, false).filter(func(b): return b.is_visible_in_tree()) if n != null else []
+
+# what the key would lie on, or too near to; "" = free
+func in_the_way() -> String:
+	var b := gv.recording.shown()
+	if b == null:
+		return "no key"
+	var r := b.get_global_rect()
+	var out := []
+	if not root.get_viewport().get_visible_rect().encloses(r):
+		out.append("off the screen")
+	if r.size.x < UI.HIT or r.size.y < UI.HIT:
+		out.append("too small %s" % r.size)
+	if gv.touch_shown() and gv.touch.reaches(r):
+		out.append("the pad's zone")
+	for other in keys_of(gv.console) + [gv.menu_button, gv.rotate_button, gv.disks.corner] + keys_of(gv.disks.corner_picks):
+		if other != null and other != b and other.is_visible_in_tree() and r.intersects(other.get_global_rect()):
+			out.append("on " + (other.text if other.text != "" else "a corner key"))
+	if gv.jog != null and gv.jog.visible and r.intersects(gv.jog.rect):
+		out.append("the jog shuttle")
+	if gv.bezel.visible and not Picture.fit_height() and gv.bezel.position.x > 100.0 and r.intersects(gv.screen.get_global_rect()):
+		out.append("the picture")
+	if gv.console != null and gv.console.is_visible_in_tree():
+		var row: Control = gv.console.toggles
+		if row.get_combined_minimum_size().x > gv.size.x - 36.0 + 0.5:
+			out.append("row too wide %d of %d" % [row.get_combined_minimum_size().x, gv.size.x - 36])
+	return ", ".join(out)
+
+# phones and tablets both ways up, the pads and buttons there are, with a
+# game of several disks, the picture at full height, a gamepad in use
+func layouts() -> void:
+	var win := root.get_window()
+	var was := win.size
+	var scale := root.get_viewport().get_screen_transform().get_scale().x
+	var kept: Dictionary = Omni.settings.duplicate(true)
+	var type := gv.controls.type
+	var disks: Array = gv.disks.disks
+	var drive: bool = gv.disks.drive
+	var bad := {}
+	var count := 0
+	for s: Vector2 in [Vector2(360, 640), Vector2(360, 780), Vector2(412, 915), Vector2(600, 940),
+			Vector2(640, 360), Vector2(780, 360), Vector2(915, 412), Vector2(940, 600), Vector2(700, 760)]:
+		win.size = Vector2i(s * scale)
+		await pause(0.15)
+		for t in [Controls.JOYSTICK, Controls.MEGA3, Controls.MEGA6]:
+			gv.controls.type = t
+			for style in ["dpad", "float"]:
+				Omni.settings["pad"] = style
+				for more in ["", "disks", "full height", "gamepad", "keyboard"]:
+					Omni.settings["landscape"] = "fit" if more == "full height" else ""
+					Omni.settings["portrait_panel"] = "keys" if more == "keyboard" else ""
+					Omni.settings["gamepad_view"] = "hide"
+					gv.pad_in_use = more == "gamepad"
+					gv.disks.disks = [{"path": "a", "name": "1"}, {"path": "b", "name": "2"}, {"path": "c", "name": "3"}] if more == "disks" else disks
+					gv.disks.drive = drive or more == "disks"
+					if gv.console != null:
+						gv.console.show_panel(Omni.settings["portrait_panel"])
+					gv.touch.layout()
+					gv.update_controls()
+					gv.disks.update()
+					await root.get_tree().process_frame
+					await root.get_tree().process_frame
+					count += 1
+					var what := in_the_way()
+					if what != "":
+						bad["%dx%d %s %s %s" % [s.x, s.y, t, style, more]] = what
+					if t == Controls.MEGA6 and style == "dpad" and more in ["", "disks"]:
+						await shot("k-%dx%d%s" % [s.x, s.y, "-disks" if more != "" else ""])
+	for b in bad:
+		print("record in the way: %s: %s" % [b, bad[b]])
+	check("stop key clear of everything", bad.is_empty(), "%d of %d layouts" % [bad.size(), count])
+	Omni.settings = kept
+	gv.controls.type = type
+	gv.disks.disks = disks
+	gv.disks.drive = drive
+	gv.pad_in_use = false
+	win.size = was
+	await pause(0.3)
+	if gv.console != null:
+		gv.console.show_panel(kept.get("portrait_panel", ""))
+	gv.touch.layout()
+	gv.update_controls()
+	gv.disks.update()
+
 func run(r: Node, d: String) -> void:
 	root = r
 	dir = d
@@ -77,11 +164,9 @@ func run(r: Node, d: String) -> void:
 	await marks(2)
 	await shot("r2-recording")
 	if gv.touch != null:
-		var b := gv.recording.button
-		check("key on the screen", b.is_visible_in_tree() and b.text.contains(":") and root.get_viewport().get_visible_rect().encloses(b.get_global_rect()), b.get_global_rect())
-		for other in [gv.menu_button, gv.rotate_button]:
-			if other != null and other.is_visible_in_tree():
-				check("clear of the others", not other.get_global_rect().intersects(b.get_global_rect()))
+		var b := gv.recording.shown()
+		check("key on the screen", b != null and b.text.contains(":") and root.get_viewport().get_visible_rect().encloses(b.get_global_rect()), b.get_global_rect())
+		await layouts()
 	else:
 		check("key in the row", gv.strip.record.is_visible_in_tree() and gv.strip.record.text.contains(":"), gv.strip.record.text)
 
@@ -99,7 +184,7 @@ func run(r: Node, d: String) -> void:
 	# ended where the player finds it: the key, or the row
 	var dropped: int = gv.core.get_recording().dropped
 	if gv.touch != null:
-		await click(gv.recording.button.get_global_rect().get_center())
+		await click(gv.recording.shown().get_global_rect().get_center())
 	else:
 		await click(gv.strip.record.get_global_rect().get_center())
 	await root.get_tree().process_frame

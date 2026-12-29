@@ -781,7 +781,6 @@ func on_resized() -> void:
 		if paused and pages.depth() == 1:
 			pages.refresh()   # the 가로로/세로로 tile
 	place_rotate_button()
-	recording.place()
 	update_controls()
 
 func use_gamepad(on: bool, message := "") -> void:
@@ -1704,6 +1703,7 @@ func fit_height() -> void:
 	disks.place(false, side, JogShuttle.HEIGHT + 12.0 if jog_fits else 16.0)
 
 func handheld() -> void:
+	recording.settle.call_deferred()   # when all else has its place
 	# a short screen (phone held sideways) gets the menu at full height,
 	# else the tiles would be cut off under the picture
 	if sheet != null:

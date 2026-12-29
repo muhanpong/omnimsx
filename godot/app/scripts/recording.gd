@@ -15,6 +15,7 @@ var gv: GameView
 var on := false
 var path := ""
 var button: Button      # on a phone: how long it has been, and the way to end it
+var key: Button         # the same upright, in the console body
 var since_look := 0.0
 
 func _init(game_view: GameView) -> void:
@@ -136,44 +137,83 @@ func tick(delta: float) -> void:
 		update()
 
 # --- on a phone: a key of its own while it records -------------------------------
+# Upright it stands in the console body's row of keys (빠른 메뉴, 키보드,
+# 디스크), sideways in the top right corner beside the rotate key: never by the
+# thumb, where a press meant for B or the pad would end the video.
+
+const GAP := 8.0
 
 func build_button() -> void:
 	button = gv.corner_button("stop")
-	button.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
-	button.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	button.add_theme_constant_override("icon_max_width", 18)
-	button.add_theme_constant_override("v_separation", 0)
-	button.add_theme_font_size_override("font_size", 11)
-	for s in ["normal", "hover", "pressed"]:
-		var box: StyleBox = button.get_theme_stylebox(s).duplicate()
-		box.set_content_margin_all(5)
-		button.add_theme_stylebox_override(s, box)
-	for c in ["font_color", "font_hover_color", "font_pressed_color", "icon_normal_color", "icon_hover_color", "icon_pressed_color"]:
-		button.add_theme_color_override(c, UI.ACCENT)
-	button.pressed.connect(finish)
+	look(button)
 	gv.add_child(button)
 	gv.move_child(button, gv.menu_button.get_index())
 	place()
 	update()
 
-# beside the rotate key: left of it upright, under it sideways
+# how long it has been, in amber like everything that is on
+func look(b: Button) -> void:
+	b.add_theme_constant_override("icon_max_width", 18)
+	b.add_theme_constant_override("h_separation", 6)
+	b.add_theme_font_size_override("font_size", 14)
+	for c in ["font_color", "font_hover_color", "font_pressed_color", "icon_normal_color", "icon_hover_color", "icon_pressed_color"]:
+		b.add_theme_color_override(c, UI.ACCENT)
+	b.custom_minimum_size = Vector2(86, UI.HIT)   # as wide for 0:01 as for 59:59
+	b.pressed.connect(finish)
+
+# the console body's key
+func attach(b: Button) -> void:
+	key = b
+	look(b)
+	b.size_flags_horizontal = Control.SIZE_FILL
+	update()
+
+# the first place that is clear of the other keys and the pad, and of the
+# picture if there is one
 func place() -> void:
 	if button == null:
 		return
-	var up := gv.size.y > gv.size.x
 	button.text = clock(0.0) if button.text == "" else button.text
-	button.size = Vector2(UI.HIT, UI.HIT)   # or as high as its two lines need
-	if up:
-		button.position = Vector2(gv.size.x - 184, gv.size.y - 16 - button.size.y)
-	else:
-		button.position = Vector2(gv.size.x - 64, 72 if gv.rotate_button != null else 16)
+	button.size = Vector2.ZERO   # as small as its text allows
+	var s := button.get_combined_minimum_size()
+	var right := gv.size.x - 16.0
+	var spots := [Vector2(right - s.x, 16)]
+	if gv.rotate_button != null:
+		spots = [Vector2(right - UI.HIT - GAP - s.x, 16), Vector2(right - s.x, 16 + UI.HIT + GAP)]
+	for with_picture in [true, false]:
+		for at: Vector2 in spots:
+			if clear(Rect2(at, s), with_picture):
+				button.position = at
+				return
+	button.position = spots[0]
+
+func settle() -> void:
+	place()
+	update()
+
+func clear(r: Rect2, with_picture: bool) -> bool:
+	if with_picture and gv.bezel.visible and r.intersects(gv.bezel.get_rect()):
+		return false
+	return gv.touch == null or not gv.touch_shown() or not gv.touch.reaches(r)
 
 func update() -> void:
-	if button == null:
-		return
-	button.visible = on and not gv.paused and not gv.strip_on()   # the row under the picture has its own
+	var there: bool = on and not gv.paused and not gv.strip_on()   # the row under the picture has its own
+	if button != null:
+		button.visible = there and not gv.is_portrait()
+	if key != null and key.visible != there:
+		key.visible = there
+		gv.console.fit_toggles()
 	if on:
-		button.text = clock(seconds())
+		for b in [button, key]:
+			if b != null:
+				b.text = clock(seconds())
+
+# the one on the screen now, or null
+func shown() -> Button:
+	for b in [button, key]:
+		if b != null and b.is_visible_in_tree():
+			return b
+	return null
 
 func covers(p: Vector2) -> bool:
 	return button != null and button.is_visible_in_tree() and button.get_global_rect().grow(4).has_point(p)
