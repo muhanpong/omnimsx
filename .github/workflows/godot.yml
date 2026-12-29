@@ -248,6 +248,17 @@ jobs:
           grep -q "record done" run-record-phone.log
           if grep "record FAIL" run-record-phone.log; then exit 1; fi
           python3 godot/scripts/check-recording.py home-record-phone/videos
+          # the in-game menu: inside small screens, nothing lost by one press, by keys
+          export OMNIMSX_TOUR=menu
+          for size in 824x1784 720x1280 1830x824 1280x840; do
+            export OMNIMSX_HOME=$PWD/home-menu-$size OMNIMSX_SHOT=$PWD/shots/menu-$size
+            mkdir -p "$OMNIMSX_HOME" "$OMNIMSX_SHOT"
+            phone="OMNIMSX_TOUCH=1 OMNIMSX_UI_SCALE=2"
+            if [ $size = 1280x840 ]; then phone=; fi   # as on a computer
+            env $phone timeout 300 xvfb-run -a -s '-screen 0 1900x1900x24' ~/godot/godot --path godot/app --rendering-driver opengl3 --audio-driver Dummy --resolution $size | tee run-menu.log
+            grep -q "menu done" run-menu.log
+            if grep "menu FAIL" run-menu.log; then exit 1; fi
+          done
           # what is one item of the library, at a phone's size
           export OMNIMSX_HOME=$PWD/home-group OMNIMSX_SHOT=$PWD/shots/group OMNIMSX_TOUR=group XDG_DATA_HOME=$PWD/data-group
           mkdir -p shots/group home-group data-group

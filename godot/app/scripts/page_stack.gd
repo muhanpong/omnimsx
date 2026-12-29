@@ -85,6 +85,7 @@ func _init() -> void:
 	pad_hint.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	pad_hint.visible = false
 	add_child(pad_hint)
+	resized.connect(fit_result)
 
 # not on a short screen (phone held sideways): the list needs the line
 func show_pad_hint(text: String) -> void:
@@ -198,13 +199,29 @@ func result(text: String, actions: Array = []) -> void:
 	if text == "":
 		return
 	var l := UI.label(text, 14, UI.FG2)
-	l.autowrap_mode = TextServer.AUTOWRAP_OFF
 	l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	result_row.add_child(l)
+	fit_result()
 	for a in actions:
 		if a == null:
 			continue
 		result_row.add_child(UI.chip(a[0], false, a[1]))
+
+# on one line, or on more when it is wider than the page
+func fit_result() -> void:
+	var l: Label = null
+	for c in result_row.get_children():
+		if c is Label and not c.is_queued_for_deletion():
+			l = c
+	if l == null:
+		return
+	var words := l.get_theme_font("font").get_string_size(l.text, HORIZONTAL_ALIGNMENT_LEFT, -1, l.get_theme_font_size("font_size")).x + 2.0
+	# the page itself may still be as wide as before the phone was turned
+	var room := minf(size.x, get_viewport_rect().size.x - 32.0)
+	l.custom_minimum_size.x = ceilf(minf(words, maxf(room, UI.CHIP_MOST)))
+
+func _ready() -> void:
+	get_viewport().size_changed.connect(fit_result)
 
 func header_extra(c: Control) -> void:
 	header.add_child(c)

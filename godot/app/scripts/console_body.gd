@@ -33,6 +33,8 @@ const KEY_ROWS := [
 	[["SHIFT", KEY_SHIFT], ["Z", KEY_Z], ["X", KEY_X], ["C", KEY_C], ["V", KEY_V], ["B", KEY_B], ["N", KEY_N], ["M", KEY_M], [",", KEY_COMMA], [".", KEY_PERIOD], ["/", KEY_SLASH], ["DEL", KEY_DELETE]],
 	[["GRAPH", KEY_ALT], ["HOME", KEY_HOME], ["INS", KEY_INSERT], ["SPACE", KEY_SPACE], ["←", KEY_LEFT], ["↑", KEY_UP], ["↓", KEY_DOWN], ["→", KEY_RIGHT]],
 ]
+const KEY_H := 38.0
+const KEY_H_LEAST := 28.0
 const MODIFIERS := [KEY_SHIFT, KEY_CTRL, KEY_ALT]
 
 func _init(game_view) -> void:
@@ -102,6 +104,13 @@ func place(top: float, bottom: float) -> void:
 func layout_panel() -> void:
 	var m := 18.0
 	var y := strip.position.y + strip.get_combined_minimum_size().y + 10
+	if Omni.settings.get("portrait_panel", "") == "keys" and panel.get_child_count() > 0:
+		# on a short phone the keys are as high as there is room for
+		var rows := panel.get_child(0).get_children()
+		var room := bottom_y - y - 8 - panel.get_theme_stylebox("panel").get_minimum_size().y - 6 * (rows.size() - 1)
+		for row in rows:
+			for b: Control in row.get_children():
+				b.custom_minimum_size.y = clampf(floorf(room / rows.size()), KEY_H_LEAST, KEY_H)
 	panel.position = Vector2(m, y)
 	panel.size = Vector2(size.x - m * 2, max(0.0, bottom_y - y - 8))
 
@@ -134,7 +143,7 @@ func key_button(text: String, code: int, wide := false) -> Button:
 	var b := Button.new()
 	b.text = text
 	b.focus_mode = Control.FOCUS_NONE
-	b.custom_minimum_size = Vector2(0, 40 if wide else 38)
+	b.custom_minimum_size = Vector2(0, 40 if wide else KEY_H)
 	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	b.add_theme_font_size_override("font_size", 13 if text.length() <= 2 else 10)
 	if text.length() >= 4 and text != "SPACE":
@@ -241,7 +250,15 @@ func fits(top: float, bottom: float) -> bool:
 	if Omni.settings.get("portrait_panel", "") == "":
 		return y <= bottom + 8
 	y += 10
-	return bottom - y - 8 >= panel.get_combined_minimum_size().y
+	return bottom - y - 8 >= panel_height()
+
+# of the open panel, its keys as high as they like to be
+func panel_height() -> float:
+	var h := panel.get_combined_minimum_size().y
+	if Omni.settings.get("portrait_panel", "") == "keys" and panel.get_child_count() > 0:
+		var rows := panel.get_child(0).get_children()
+		h = panel.get_theme_stylebox("panel").get_minimum_size().y + rows.size() * KEY_H + (rows.size() - 1) * 6
+	return h
 
 func quick_menu() -> Control:
 	var grid := GridContainer.new()
@@ -253,12 +270,7 @@ func quick_menu() -> Control:
 			var r: Dictionary = gv.save_quick()
 			gv.show_toast("저장했습니다" if r.ok else "저장 실패")],
 		["load", "불러오기", func():
-			if not gv.has_state(gv.quick_name()):
-				gv.show_toast("저장된 상태가 없습니다")
-				return
-			gv.cmd("savestate " + gv.game.key + "_undo")
-			var r: Dictionary = gv.cmd("loadstate " + gv.quick_name())
-			gv.show_toast(gv.loaded("불러왔습니다 · 메뉴에서 되돌리기") if r.ok else "불러오지 못했습니다")],
+			gv.load_quick("저장된 상태가 없습니다")],
 		["reset", "리셋", func():
 			gv.do_reset()
 			gv.show_toast("리셋했습니다")],

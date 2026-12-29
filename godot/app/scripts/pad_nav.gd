@@ -8,6 +8,9 @@ extends Node
 #   X                   the item's hold row (이어 하기, 기종, ...), if it has one
 #   LT / RT             a long list, one screen up / down
 #   left / right        in a list with letters, the letter before / after
+# By the keys of a keyboard too: arrows, Enter or Space, Esc (desktop.gd),
+# Tab the related menus, Shift+Enter or the menu key the hold row, PageUp and
+# PageDown; Home and End the ends of the list.
 # The widgets keep Godot's focus off (a finger or mouse needs none), so the
 # ring is ours: drawn over the item, shown while the gamepad is in use and
 # gone at the first touch or click. Each page keeps its place on the stack.
@@ -18,8 +21,11 @@ const STICK_ON := 0.6
 const STICK_OFF := 0.4
 const HINT := "A 선택 · B·LB 뒤로 · RB 관련 메뉴 · X 바로 가기 · LT/RT 넘기기"
 
+const KEY_HINT := "화살표 이동 · Enter 선택 · Esc 뒤로 · Tab 관련 메뉴 · Shift+Enter 바로 가기"
+
 var main                       # main.gd
-var on := false                # the gamepad was used last
+var on := false                # the gamepad or the keyboard was used last
+var by_keys := false           # the keyboard
 var ring: Panel
 var target: Control            # the item under the ring
 var modal_place := [1, 0]      # place in a full-screen notice (no page)
@@ -306,6 +312,10 @@ func _input(event: InputEvent) -> void:
 			on = false
 			close_hold()
 		return
+	if event is InputEventKey:
+		if event.pressed and key(event):
+			get_viewport().set_input_as_handled()
+		return
 	if event is InputEventJoypadButton:
 		button(event)
 	elif event is InputEventJoypadMotion:
@@ -316,10 +326,53 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 # The first press after a touch only shows the ring.
-func wake() -> bool:
+func wake(keys := false) -> bool:
 	var was := on
 	on = true
+	by_keys = keys
 	return was
+
+# true: the menu took it
+func key(event: InputEventKey) -> bool:
+	if not in_menu() or event.alt_pressed or event.ctrl_pressed or event.meta_pressed:
+		return false
+	var code := event.keycode
+	var typing := get_viewport().gui_get_focus_owner()
+	if typing is TextEdit:
+		return false
+	if typing is LineEdit:
+		if not code in [KEY_DOWN, KEY_TAB]:
+			return false
+		typing.release_focus()   # out of the search field, into the list
+	const WAYS := {KEY_UP: Vector2i.UP, KEY_DOWN: Vector2i.DOWN, KEY_LEFT: Vector2i.LEFT, KEY_RIGHT: Vector2i.RIGHT}
+	if not (WAYS.has(code) or code in [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE, KEY_TAB, KEY_MENU, KEY_PAGEUP, KEY_PAGEDOWN, KEY_HOME, KEY_END]):
+		if code == KEY_ESCAPE and hold != null:
+			close_hold()
+			return true
+		return false
+	var was := wake(true)
+	if WAYS.has(code):
+		if was:
+			move(WAYS[code])
+		return true
+	match code:
+		KEY_PAGEUP: page_by(-1)
+		KEY_PAGEDOWN: page_by(1)
+		KEY_HOME: to_end(0)
+		KEY_END: to_end(-1)
+		KEY_TAB: next_related()
+		_:
+			if was and not event.echo:
+				if code == KEY_MENU or event.shift_pressed:
+					open_hold()
+				else:
+					press()
+	return true
+
+func to_end(i: int) -> void:
+	var r := regions()
+	if hold == null and not r[1].is_empty():
+		go_to(r[1][i], r)
 
 func button(event: InputEventJoypadButton) -> void:
 	var b := event.button_index
@@ -387,7 +440,7 @@ func _process(delta: float) -> void:
 	var p := pages()
 	for q in [main.launcher.pages, main.game_view.pages if main.game_view != null else null]:
 		if q != null:
-			q.show_pad_hint(("좌우 글자 이동 · " if q.index.visible else "") + HINT if on and q == p else "")
+			q.show_pad_hint(("좌우 글자 이동 · " if q.index.visible else "") + (KEY_HINT if by_keys else HINT) if on and q == p else "")
 	if not menu or not on:
 		ring.visible = false
 		return

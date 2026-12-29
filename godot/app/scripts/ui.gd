@@ -260,6 +260,16 @@ static func row(main: String, sub := "", value := "", cb := Callable(), tail: Co
 	return b
 
 # a choice chip; selected = white chip (design v1)
+const CHIP_MOST := 280.0   # wide enough on a phone 320 wide
+
+# cut with "…" instead of pushing the page wider than the screen
+static func hold_width(b: Button, most := CHIP_MOST) -> void:
+	b.ready.connect(func():
+		if b.get_combined_minimum_size().x > most:
+			b.custom_minimum_size.x = most
+			b.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+			b.clip_text = true)
+
 static func chip(text: String, selected: bool, cb: Callable) -> Button:
 	var b := Button.new()
 	b.text = text
@@ -276,6 +286,7 @@ static func chip(text: String, selected: bool, cb: Callable) -> Button:
 		# a rubber pill that stands up from the body
 		keycap(b, SURFACE2, 999, CHIP_LIP, 14, 3)
 		sheen(b, 999, Color(1, 1, 1, 0.08))
+	hold_width(b)
 	b.pressed.connect(cb)
 	return b
 
@@ -405,15 +416,28 @@ static func section(text: String) -> Label:
 	l.add_theme_constant_override("line_spacing", 0)
 	return l
 
+const CONFIRM_FROM := 600     # ms: a double tap is no answer
+const CONFIRM_UNTIL := 4000   # ms: then the question is gone again
+
 # a row that acts on the second press
-static func confirm_row(text: String, sub: String, act: Callable) -> Button:
+static func confirm_row(text: String, sub: String, act: Callable, ask := "한 번 더 누르면 지웁니다") -> Button:
 	var r := row(text, sub, "", Callable())
 	r.disabled = false
-	var armed := [false]
+	var words: Label = r.get_child(0).get_child(0).get_child(0)
+	var asked := [-1]   # when, -1 = not
+	var clock := Timer.new()
+	clock.one_shot = true
+	clock.wait_time = CONFIRM_UNTIL / 1000.0
+	clock.timeout.connect(func():
+		asked[0] = -1
+		words.text = text)
+	r.add_child(clock)
 	r.pressed.connect(func():
-		if not armed[0]:
-			armed[0] = true
-			(r.get_child(0).get_child(0).get_child(0) as Label).text = "한 번 더 누르면 지웁니다"
-			return
-		act.call())
+		if asked[0] < 0:
+			asked[0] = Time.get_ticks_msec()
+			words.text = ask
+			clock.start()
+		elif Time.get_ticks_msec() - asked[0] >= CONFIRM_FROM:
+			clock.stop()
+			act.call())
 	return r
