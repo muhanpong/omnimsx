@@ -37,6 +37,13 @@ static func slot(id: String) -> Array:
 			return s
 	return []
 
+# without its cartridge a game's hard disk is not to be put back: the next
+# start would plug a cartridge in for it
+static func forget_hard_disks(rec: Dictionary) -> void:
+	for s in SLOTS:
+		if s[2] == "hdd":
+			rec.get("media", {}).erase(s[0])
+
 static func my_dir() -> String:
 	return Omni.user_dir + "/" + MY_DIR
 

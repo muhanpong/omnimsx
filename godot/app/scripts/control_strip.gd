@@ -70,6 +70,7 @@ func _init(game_view: GameView) -> void:
 		add_child(r)
 	disk = key(left, "floppy", press_disk)
 	cart = key(left, "cart", func(): open("미디어"))
+	Hold.attach(cart, gv.media.scc_items)
 	tape = key(left, "tape", func(): open("미디어"))
 	rewind = key(middle, "rewind", func(): pass)
 	rewind.button_down.connect(func():
@@ -388,7 +389,7 @@ func words_for(b: Button) -> Array:
 			return [("디스크 %s · " % disk.text if disk.text.is_valid_int() else "") + disk_name, ""]
 		cart:
 			if carts.is_empty():
-				return ["카트리지 없음", ""]
+				return ["카트리지 없음 · 오른쪽 버튼으로 SCC+", ""]
 			if carts.size() == 1:
 				return ["%s · %s" % carts[0], ""]
 			return [" · ".join(carts.map(func(c): return "%s %s" % [c[0].trim_prefix("카트리지 "), c[1]])), ""]

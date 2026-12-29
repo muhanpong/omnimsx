@@ -10,6 +10,7 @@ extends RefCounted
 # the app switches it off and on again around it.
 
 const EMPTY := "비어 있음"
+const SCC_PLUS := "scc+"   # offered first for a cartridge slot (Arthur 12-30)
 
 # What is in two cartridge slots changes places. An extension is known to
 # openMSX by its own commands, a ROM goes back in with the mapper it had.
@@ -36,6 +37,7 @@ const TRADE := """proc omni_trade {a b} {
 
 var gv: GameView
 var picking := ""      # the slot a file is being picked for
+var plugged := []      # the extensions in the slots, as the game's record knows them
 
 
 func _init(game_view: GameView) -> void:
@@ -74,6 +76,8 @@ func name_in(id: String) -> String:
 	# the empty 100 MB image openMSX makes itself when none is given
 	if Media.slot(id)[2] == "hdd" and path.contains("/persistent/"):
 		return "기본 하드디스크"
+	if not Omni.extension_by_id(path).is_empty() or path == Omni.EXPANDER:
+		return Omni.extension_name(path)
 	return path.get_file()
 
 # openMSX write-protects a hard disk that changed since the loaded state was
@@ -107,6 +111,7 @@ func start() -> String:
 			var r := put(s[0], media[s[0]], false)
 			if not r.ok:
 				failed.append(s[1])
+	plugged = extensions_in()
 	return "" if failed.is_empty() else "넣지 못했습니다: %s (이 기종에 넣을 곳이 없음)" % ", ".join(failed)
 
 # --- putting in and taking out ----------------------------------------------
@@ -195,11 +200,19 @@ func swap(a: String, b: String) -> void:
 		swap_disks(a, b)
 		return
 	var moved := path_in(b) == ""
+	change_carts(func(): return trade(a, b), func():
+		return "%s로 옮겼습니다" % Media.slot(b)[1] if moved else "%s와 %s를 맞바꿨습니다" % [Media.slot(a)[1], letter(b)])
+
+# Does something to the cartridges and resets; the result line can undo it.
+# work answers like cmd(), done says what it did.
+func change_carts(work: Callable, done: Callable) -> void:
+	var before := Omni.game_record(gv.game.key)
 	var undo: String = gv.game.key + "_undo"
 	if not gv.cmd("savestate " + undo).ok or not gv.has_state(undo):
 		fail("되돌릴 상태를 저장하지 못해 바꾸지 않았습니다. 저장 공간을 확인해 주세요.")
 		return
-	var r := trade(a, b)
+	gv.undo_until = 0   # what the menu offered to go back to is written over
+	var r: Dictionary = work.call()
 	if not r.ok:
 		# one of them may be out already
 		var back := gv.cmd("loadstate " + undo)
@@ -213,14 +226,114 @@ func swap(a: String, b: String) -> void:
 	gv.reset_pending = false
 	keep_carts()
 	gv.pages.refresh()
-	gv.pages.result("%s · 리셋했습니다" % ("%s로 옮겼습니다" % Media.slot(b)[1] if moved else "%s와 %s를 맞바꿨습니다" % [Media.slot(a)[1], letter(b)]), [
+	gv.pages.result("%s · 리셋했습니다" % done.call(), [
 		["되돌리기", func():
 			var u := gv.cmd("loadstate " + undo)
 			if u.ok:
 				keep_carts()
+				var rec := Omni.game_record(gv.game.key)
+				for what in ["exts", "media"]:   # an extension's drives too
+					if before.has(what):
+						rec[what] = before[what]
+					else:
+						rec.erase(what)
+				Omni.save_game_record(gv.game.key, rec)
 			gv.pages.refresh()
 			gv.pages.result("바꾸기 전으로 되돌렸습니다" if u.ok else str(u.result), [["계속하기", func(): gv.set_paused(false)]])],
 		["계속하기", func(): gv.set_paused(false)]])
+
+# --- extensions in a slot -----------------------------------------------------
+# An extension goes into the slot it was asked for, whatever was there comes
+# out. The same one may be in several slots (Arthur 12-30: SCC+ in A and B);
+# openMSX then calls the second "scc+ (1)", the app goes by the slot.
+
+func plug(id: String, ext: String) -> void:
+	if gv.jog != null:
+		gv.jog.take_over()
+	if not gv.paused:   # asked for from the row under the picture
+		gv.set_paused(true)
+	gv.pages.reset(gv.root_page())
+	gv.pages.push(page())
+	var own_out := gv.own_cart() != "" and path_in(id) == gv.own_cart()
+	change_carts(func(): return plug_in(id, ext), func():
+		return "%s → %s%s" % [Omni.extension_name(ext), Media.slot(id)[1], " · 이 게임의 카트리지를 뺐습니다" if own_out else ""])
+
+func plug_in(id: String, ext: String) -> Dictionary:
+	var source := gv.current_source()
+	if path_in(id) != "":
+		var out := gv.cmd(id + " eject")
+		if not out.ok:
+			return out
+	var r := gv.cmd("%s %s" % [id.replace("cart", "ext"), Media.tcl(ext)])
+	if r.ok:
+		Advanced.apply(gv.core)
+		gv.show_source(source)
+	return r
+
+# held, a cartridge slot offers these
+func plug_items(id: String) -> Array:
+	var what := path_in(id)
+	if what == Omni.EXPANDER:
+		return []
+	return [
+		["꺼내기", func():
+			open_slot(id)
+			eject(id)] if what == SCC_PLUS else ["SCC+", func(): plug(id, SCC_PLUS)],
+		["다른 확장", func(): gv.pages.push(plug_page(id))]]
+
+# the one key for all slots (the row under the picture): SCC+ into which?
+# Not in the place of the game itself, that is for the pages.
+func scc_items() -> Array:
+	return slots().filter(func(s): return s[2] == "rom" and not path_in(s[0]) in [SCC_PLUS, Omni.EXPANDER] and (path_in(s[0]) == "" or path_in(s[0]) != gv.own_cart())) \
+		.slice(0, 3).map(func(s): return ["%s에 SCC+" % letter(s[0]), func(): plug(s[0], SCC_PLUS)])
+
+func plug_page(id: String) -> Dictionary:
+	return {"title": "%s에 확장" % Media.slot(id)[1], "build": func(body): build_plug(body, id), "related": []}
+
+func build_plug(body: VBoxContainer, id: String) -> void:
+	body.add_child(UI.caption("누르면 이 슬롯에 끼우고 리셋합니다. 들어 있던 것은 빠집니다. 다른 슬롯에 있는 확장도 하나 더 끼울 수 있습니다."))
+	var now := path_in(id)
+	var fits := func(e: Dictionary): return int(e.get("slot", 0)) == 1 and e.id != Omni.EXPANDER and Omni.extension_ready(e)
+	var quick := [SCC_PLUS]
+	for ext in Omni.frequent_extensions():
+		if ext != SCC_PLUS and fits.call(Omni.extension_by_id(ext)):
+			quick.append(ext)
+	body.add_child(UI.chips(quick.map(func(ext): return UI.chip(Omni.extension_name(ext), ext == now, func(): plug(id, ext)))))
+	body.add_child(UI.section("카트리지 확장"))
+	AzIndex.fill(body, Omni.extensions.filter(fits), func(e): return e.get("name", e.code), func(e):
+		return UI.row(e.get("name", e.code), "%s · %s" % [e.mf, e.type], "지금" if e.id == now else "", func(): plug(id, e.id)))
+
+# "카트리지 A", for openMSX's name of an extension
+func slot_of(instance: String) -> String:
+	for s in slots():
+		if s[2] == "rom" and gv.cmd("set i [machine_info media %s]; expr {[dict exists $i devicename] ? [dict get $i devicename] : {}}" % s[0]).result == instance:
+			return s[1]
+	return "슬롯 밖"
+
+func extensions_in() -> Array:
+	return slots().filter(func(s): return s[2] == "rom").map(func(s): return path_in(s[0])) \
+		.filter(func(w): return w != Omni.EXPANDER and not Omni.extension_by_id(w).is_empty())
+
+# what went into the slots and came out since the last time, into the record
+func keep_extensions(rec: Dictionary) -> void:
+	var now := extensions_in()
+	var gone := plugged.duplicate()
+	var added := []
+	for ext in now:
+		if ext in gone:
+			gone.erase(ext)
+		else:
+			added.append(ext)
+	plugged = now
+	if gone.is_empty() and added.is_empty():
+		return
+	var exts: Array = Omni.exts_of(rec)
+	for ext in gone:
+		exts.erase(ext)
+		if Omni.is_hdd_extension(ext):
+			Media.forget_hard_disks(rec)
+	exts.append_array(added)
+	rec["exts"] = exts
 
 static func letter(id: String) -> String:
 	return Media.slot(id)[1].right(1)
@@ -246,7 +359,7 @@ func trade(a: String, b: String) -> Dictionary:
 	return r
 
 # Where the game's cartridge ("game"), the ROMs beside it (their files) and
-# the extensions are: {name: slot}
+# the extensions are: {name: slot}. The second of two alike is "name#2".
 func places() -> Dictionary:
 	var out := {}
 	var own := gv.own_cart()
@@ -259,8 +372,18 @@ func places() -> Dictionary:
 		elif Omni.kind_of(what) == "rom":
 			out[Media.to_record(what)] = s[0]
 		elif what != Omni.EXPANDER and not Omni.extension_by_id(what).is_empty():
-			out[what] = s[0]
+			var name := what
+			var n := 2
+			while out.has(name):
+				name = "%s#%d" % [what, n]
+				n += 1
+			out[name] = s[0]
 	return out
+
+# the name without the number of its double
+static func plain(what: String) -> String:
+	var ext := what.get_slice("#", 0)
+	return what if Omni.extension_by_id(ext).is_empty() else ext
 
 # For the next start of this game, under the file it was started with. With
 # the game's own cartridge out it is another game that is played: not kept.
@@ -268,6 +391,9 @@ func keep_carts() -> void:
 	var where := places()
 	if gv.own_cart() != "" and not where.has("game"):
 		return
+	var rec := Omni.game_record(gv.game.key)
+	keep_extensions(rec)
+	Omni.save_game_record(gv.game.key, rec)
 	keep_places(where)
 
 func keep_places(where: Dictionary) -> void:
@@ -284,11 +410,19 @@ func keep_places(where: Dictionary) -> void:
 func arrange() -> void:
 	var wanted: Dictionary = Omni.game_record(gv.game.key).get("slots", {})
 	var changed := false
+	var meant := {}   # slot -> what
 	for what in wanted:
-		var now := places()
-		var to: String = wanted[what]
-		if now.has(what) and now[what] != to and has_slot(to) and path_in(to) != Omni.EXPANDER:
-			var r := trade(now[what], to)
+		meant[wanted[what]] = plain(what)
+	for to: String in meant:
+		var what: String = meant[to]
+		var now := {}
+		var there := places()
+		for w in there:
+			now[there[w]] = plain(w)
+		# where it is; of two alike, the one that is not in a right place
+		var from := now.keys().filter(func(s): return now[s] == what and meant.get(s) != what)
+		if now.get(to) != what and not from.is_empty() and has_slot(to) and path_in(to) != Omni.EXPANDER:
+			var r := trade(from[0], to)
 			if not r.ok:
 				gv.core.note("slots: %s to %s: %s" % [what, to, r.result])
 				keep_places({})
@@ -417,10 +551,11 @@ func build(body: VBoxContainer) -> void:
 		if not others.is_empty():
 			can_swap = can_swap or name != EMPTY
 			SlotDrag.attach(row, s[0], name if name != EMPTY else "", swap)
-		if s[2] != "rom" or (name != EMPTY and not others.is_empty()):
-			Hold.attach(row, func(): return hold_items(s))
+		Hold.attach(row, func(): return hold_items(s))
 	if can_swap:
 		body.add_child(UI.caption("왼쪽 점 손잡이를 끌어 다른 슬롯에 놓으면 서로 바뀝니다. 카트리지를 바꾸면 리셋됩니다."))
+	if there.any(func(s): return s[2] == "rom" and path_in(s[0]) != Omni.EXPANDER):
+		body.add_child(UI.caption("카트리지 슬롯을 %s SCC+ 같은 확장을 바로 끼웁니다." % ("오른쪽 버튼으로 누르거나 길게 누르면" if Omni.android == null and not DisplayServer.is_touchscreen_available() else "길게 누르면")))
 	if not there.any(func(s): return s[2] == "disk"):
 		body.add_child(UI.reason("이 기종엔 디스크 드라이브가 없습니다.", [
 			["디스크 드라이브 확장 켜기", func(): gv.pages.push(gv.add_extension_page("fdd"))],
@@ -430,10 +565,10 @@ func build(body: VBoxContainer) -> void:
 	if Omni.android == null:
 		body.add_child(UI.caption("디스크, 테이프, 하드디스크 파일을 게임 창에 끌어다 놓아도 바로 넣습니다."))
 
-# hold a slot's row: the next disk, a blank one, out
+# hold a slot's row: an extension, the next disk, a blank one, out
 func hold_items(s: Array) -> Array:
 	var id: String = s[0]
-	var items := []
+	var items := plug_items(id) if s[2] == "rom" else []
 	if path_in(id) != "":
 		for o in partners(id, slots()).slice(0, 3):
 			items.append(["%s와 맞바꾸기" % letter(o[0]) if path_in(o[0]) != "" else "%s로 옮기기" % letter(o[0]), func(): swap(id, o[0])])
@@ -478,6 +613,13 @@ func build_slot(body: VBoxContainer, s: Array) -> void:
 					for m in ["ASCII8", "ASCII16", "Konami", "KonamiSCC"]:
 						items.append([m, func(): gv.set_mapper(id, m)])
 					return items)
+			if now != Omni.EXPANDER:
+				body.add_child(UI.section("확장 끼우기"))
+				body.add_child(UI.chips([
+					UI.chip("SCC+", now == SCC_PLUS, func():
+						if now != SCC_PLUS:
+							plug(id, SCC_PLUS)),
+					UI.chip("다른 확장", false, func(): gv.pages.push(plug_page(id)))]))
 		"tape":
 			build_tape(body, now)
 		"hdd":
