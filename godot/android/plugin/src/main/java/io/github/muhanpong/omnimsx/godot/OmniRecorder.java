@@ -21,6 +21,8 @@ import java.util.List;
 final class OmniRecorder {
     private static final String TAG = "OmniMSX";
     private static final int TIMEOUT = 0, VIDEO = 1, AUDIO = 2, END = 3;   // Recorder::Item::Kind
+    /** Not a failure: ended before anything was recorded (recording.gd). */
+    private static final String NOTHING = "no pictures";
     /** An encoder that takes nothing for this long is stuck. */
     private static final long STUCK_MS = 4000;
 
@@ -86,10 +88,25 @@ final class OmniRecorder {
         }
 
         void write(ByteBuffer data, MediaCodec.BufferInfo at) {
+            if (this == audio) {
+                // An AAC encoder gives its first sound a little late (priming)
+                // and most still stamp the first packet 0: take that off, and
+                // leave out the packets from before the beginning.
+                if (primingUs < 0) primingUs = at.presentationTimeUs < 0 ? 0 : priming() * 1000000L / rate;
+                at.presentationTimeUs -= primingUs;
+                if (at.presentationTimeUs < -1000) return;
+                at.presentationTimeUs = Math.max(0, at.presentationTimeUs);
+            }
             // MediaMuxer refuses times that do not go up
             if (at.presentationTimeUs <= last) at.presentationTimeUs = last + 1;
             last = at.presentationTimeUs;
             muxer.writeSampleData(index, data, at);
+        }
+
+        /** Samples; Android's own encoder has 2048, a phone may name another. */
+        private int priming() {
+            int n = format.containsKey("encoder-delay") ? format.getInteger("encoder-delay") : 0;
+            return n > 0 && n <= 4096 ? n : 2048;
         }
 
         void finish() throws Exception {
@@ -113,6 +130,7 @@ final class OmniRecorder {
     private boolean begun;
     private boolean pictures;
     private long samples;
+    private long primingUs = -1;
 
     private OmniRecorder(int rate) { this.rate = rate; }
 
@@ -217,16 +235,21 @@ final class OmniRecorder {
                 video.drain(0);
                 audio.drain(0);
             }
-            if (!pictures) throw new Exception("no pictures");
+            if (!pictures) throw new Exception(NOTHING);
             video.codec.queueInputBuffer(video.input(), 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM);
             audio.codec.queueInputBuffer(audio.input(), 0, 0, samples * 1000000L / rate, MediaCodec.BUFFER_FLAG_END_OF_STREAM);
             audio.finish();
             video.finish();
             if (!begun) throw new Exception("the encoder gave no format");
+            if (audio.last < 0) throw new Exception(NOTHING);   // a blink; an empty track cannot be written
             muxer.stop();   // writes the index; fails when the storage is full
         } catch (Throwable e) {
-            Log.w(TAG, "recording", e);
-            error = String.valueOf(e);
+            // the app knows this one by its words
+            if (NOTHING.equals(e.getMessage())) error = NOTHING;
+            else {
+                Log.w(TAG, "recording", e);
+                error = String.valueOf(e);
+            }
         }
         close();
         nativeDone(error);
