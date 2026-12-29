@@ -15,7 +15,7 @@ for i in $(seq 60); do
 	if grep -qE "record done|SCRIPT ERROR|FATAL|F DEBUG" logcat-record.txt; then break; fi
 done
 adb exec-out screencap -p > screen-record.png || true
-grep -E " record (ok|FAIL|done|dropped)|recorder|recording|OmniMSX|SCRIPT ERROR|FATAL|DEBUG|ANR in" logcat-record.txt | tail -150
+grep -E " record (ok|FAIL|done|dropped)|recorder|recording|in the way|OmniMSX|SCRIPT ERROR|FATAL|DEBUG|ANR in" logcat-record.txt | tail -150
 adb pull /data/data/$app/files/home/videos videos
 python3 "$here/check-recording.py" videos 0.03 || failed=1
 # the app's own checks count too, and so does a tour that never got to its end

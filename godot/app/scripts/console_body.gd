@@ -85,6 +85,8 @@ func fit_toggles() -> void:
 		for b: Button in toggles.get_children():
 			UI.keycap(b, UI.KEY_TOP, 12, UI.KEY_LIP, 6 if crowded else 12)
 			b.add_theme_font_size_override("font_size", 14 if crowded or b == gv.recording.key else 16)
+		if gv.recording.key != null:
+			gv.recording.key.custom_minimum_size.x = 74 if crowded else 86   # a phone 320 wide
 		gv.disks.update.call_deferred()   # its words are shorter then
 
 func place(top: float, bottom: float) -> void:

@@ -95,9 +95,13 @@ func layouts() -> void:
 	var drive: bool = gv.disks.drive
 	var bad := {}
 	var count := 0
-	for s: Vector2 in [Vector2(360, 640), Vector2(360, 780), Vector2(412, 915), Vector2(600, 940),
-			Vector2(640, 360), Vector2(780, 360), Vector2(915, 412), Vector2(940, 600), Vector2(700, 760)]:
-		win.size = Vector2i(s * scale)
+	var sizes := [Vector2(320, 640), Vector2(360, 640), Vector2(360, 780), Vector2(412, 915), Vector2(600, 940),
+			Vector2(640, 360), Vector2(780, 360), Vector2(915, 412), Vector2(940, 600), Vector2(700, 760)]
+	if OS.has_feature("mobile"):
+		sizes = [gv.size]   # a phone's window is as large as it is
+	for s: Vector2 in sizes:
+		if not OS.has_feature("mobile"):
+			win.size = Vector2i(s * scale)
 		await pause(0.15)
 		for t in [Controls.JOYSTICK, Controls.MEGA3, Controls.MEGA6]:
 			gv.controls.type = t
@@ -131,7 +135,8 @@ func layouts() -> void:
 	gv.disks.disks = disks
 	gv.disks.drive = drive
 	gv.pad_in_use = false
-	win.size = was
+	if not OS.has_feature("mobile"):
+		win.size = was
 	await pause(0.3)
 	if gv.console != null:
 		gv.console.show_panel(kept.get("portrait_panel", ""))
