@@ -38,6 +38,8 @@ I = {
  'save':   ('저장','',["M5 3h11l3 3v15H5z","M8 3v5h7V3M8 21v-7h8v7"],0),
  'load':   ('불러오기','',["M12 3v12M7 10l5 5 5-5","M4 21h16"],0),
  'camera': ('스크린샷','',["M14.5 4h-5L7.5 6.5H4a2 2 0 0 0-2 2V18a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8.5a2 2 0 0 0-2-2h-3.5z",circ(12,13,3.5)],0),
+ 'record': ('녹화','',[circ(12,12,9),circ(12,12,4.5)],2),
+ 'stop':   ('녹화 끝내기','',[circ(12,12,9),"M9 9h6v6H9z"],2),
  'share':  ('공유','',[circ(18,5,2.5),circ(6,12,2.5),circ(18,19,2.5),"M8.2 10.8l7.6-4.4M8.2 13.2l7.6 4.4"],0),
  'eject':  ('꺼내기','',["M12 4 4 13h16z","M4 19h16"],0),
  'trash':  ('지우기','',["M4 7h16M10 11v6M14 11v6","M6 7l1 13h10l1-13M9 7V4h6v3"],0),
@@ -59,6 +61,8 @@ sym = []
 for k,(lab,where,paths,fill) in I.items():
     attrs = 'fill="currentColor" stroke="none"' if fill else ''
     body = ''.join(f'<path d="{d}"/>' for d in paths)
+    if fill == 2:   # an outline around a solid shape
+        attrs, body = '', f'<path d="{paths[0]}"/></g><g fill="currentColor" stroke="none"><path d="{paths[1]}"/>'
     sym.append(f'  <symbol id="i-{k}" viewBox="0 0 24 24"><g {attrs}>{body}</g></symbol>')
 sprite = ('<svg xmlns="http://www.w3.org/2000/svg" style="display:none">\n'
   '  <!-- OmniMSX icon set v1: 24 grid, stroke 1.75, round caps/joins. Use: <svg class="i"><use href="icons.svg#i-NAME"/></svg>\n'
@@ -80,7 +84,7 @@ for k in ['panel','rotate','play','pause','ff']:
 # sheet
 cells=[]
 for k,(lab,where,paths,fill) in I.items():
-    cells.append(f'<div class="ic"><svg class="i{" f" if fill else ""}"><use href="#i-{k}"/></svg><b>{lab}</b><code>{k}</code>{"<span>"+where+"</span>" if where else ""}</div>')
+    cells.append(f'<div class="ic"><svg class="i{" f" if fill == 1 else ""}"><use href="#i-{k}"/></svg><b>{lab}</b><code>{k}</code>{"<span>"+where+"</span>" if where else ""}</div>')
 sizes=''.join(f'<div class="sz"><svg class="i" style="width:{s}px;height:{s}px"><use href="#i-{k}"/></svg></div>' for s in (18,20,24,32) for k in ('cart','floppy','tape','rotate','panel'))
 html=f'''<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>OmniMSX 아이콘 세트 v1</title><style>
 body{{margin:0;background:#0A0B0E;color:#E8EAF0;font-family:system-ui,"Noto Sans KR",sans-serif}}

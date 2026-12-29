@@ -154,7 +154,18 @@ func sync_up() -> void:
 		android.syncUp(user_dir)
 		android.syncUpFolder(user_dir + "/share/systemroms", "share/systemroms")
 		android.syncUpFolder(user_dir + "/logs", "logs")
+		android.moveVideos(user_dir + "/" + Recording.DIR)
 		_sync_done.call_deferred(false))
+
+# a finished recording into the phone's folder, at once: other apps see it
+# there, and it does not take its place twice
+func move_videos() -> void:
+	if android == null:
+		return
+	var a: Object = android
+	WorkerThreadPool.add_task(func():
+		a.moveVideos(user_dir + "/" + Recording.DIR)
+		storage_changed.emit.call_deferred())
 
 func _sync_done(rescan: bool) -> void:
 	syncing = false

@@ -84,7 +84,7 @@ jobs:
       - name: Tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb openbox squashfs-tools libgl1 libegl1 libopengl0 fonts-noto-cjk
+          sudo apt-get install -y --no-install-recommends xvfb openbox squashfs-tools nasm ffmpeg libgl1 libegl1 libopengl0 fonts-noto-cjk
           pip install scons
       - name: MinGW-w64
         if: matrix.target == 'windows'
@@ -119,6 +119,13 @@ jobs:
           esac
           curl -sfL -o t.tpz "$base/Godot_v${GODOT_VERSION}_export_templates.tpz"
           unzip -q -j t.tpz $want templates/version.txt -d "$t" && rm t.tpz
+      - name: Video encoder (cache)
+        if: matrix.target != 'android'
+        uses: actions/cache@v4
+        with:
+          path: |
+            godot/extension/ffmpeg/${{ matrix.target }}
+          key: ffmpeg-${{ matrix.target }}-${{ hashFiles('godot/scripts/build-ffmpeg.sh') }}
       - name: Extension
         run: |
           godot/scripts/build-extension.sh ${{ matrix.target }} template_release
@@ -228,6 +235,19 @@ jobs:
           timeout 300 xvfb-run -a -s '-screen 0 1920x1080x24' sh -c 'openbox & sleep 2; exec ~/godot/godot --path godot/app --rendering-driver opengl3 --audio-driver Dummy' | tee run-saves.log
           grep -q "saves done" run-saves.log
           ! grep "saves FAIL" run-saves.log
+          # 녹화: videos of the game, on a computer and at a phone's size, and what is in them
+          export OMNIMSX_HOME=$PWD/home-record OMNIMSX_SHOT=$PWD/shots/record OMNIMSX_TOUR=record
+          mkdir -p shots/record home-record
+          timeout 300 xvfb-run -a -s '-screen 0 1920x1080x24' sh -c 'openbox & sleep 2; exec ~/godot/godot --path godot/app --rendering-driver opengl3 --audio-driver Dummy' | tee run-record.log
+          grep -q "record done" run-record.log
+          ! grep "record FAIL" run-record.log
+          python3 godot/scripts/check-recording.py home-record/videos
+          export OMNIMSX_HOME=$PWD/home-record-phone OMNIMSX_SHOT=$PWD/shots/record-phone
+          mkdir -p shots/record-phone home-record-phone
+          OMNIMSX_TOUCH=1 OMNIMSX_UI_SCALE=2 timeout 300 xvfb-run -a -s '-screen 0 1900x1900x24' ~/godot/godot --path godot/app --rendering-driver opengl3 --audio-driver Dummy --resolution 824x1830 | tee run-record-phone.log
+          grep -q "record done" run-record-phone.log
+          ! grep "record FAIL" run-record-phone.log
+          python3 godot/scripts/check-recording.py home-record-phone/videos
           # what is one item of the library, at a phone's size
           export OMNIMSX_HOME=$PWD/home-group OMNIMSX_SHOT=$PWD/shots/group OMNIMSX_TOUR=group XDG_DATA_HOME=$PWD/data-group
           mkdir -p shots/group home-group data-group
@@ -312,6 +332,9 @@ jobs:
     runs-on: ubuntu-24.04
     continue-on-error: true
     steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - uses: actions/download-artifact@v4
         with:
           name: omnimsx-godot-${{ github.sha }}-apk
@@ -337,6 +360,8 @@ jobs:
             adb exec-out screencap -p > screen.png || true
             adb logcat -d > logcat.txt
             grep -E "openMSX|godot|OmniMSX|DEBUG|FATAL|libc|tour|cmd |load ok|autosave" logcat.txt | tail -300 || true
+            adb shell am force-stop io.github.muhanpong.omnimsx.godot
+            bash godot/scripts/record-on-emulator.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -344,3 +369,6 @@ jobs:
           path: |
             logcat.txt
             screen.png
+            logcat-record.txt
+            screen-record.png
+            videos/

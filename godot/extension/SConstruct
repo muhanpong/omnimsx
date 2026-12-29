@@ -4,6 +4,19 @@ env = SConscript(os.environ.get("GODOT_CPP", "godot-cpp") + "/SConstruct")
 env.Append(CPPPATH=["src/"])
 if env["platform"] != "windows":
     env.Append(LIBS=["dl"])
+# 녹화 on a computer: x264 and FFmpeg (scripts/build-ffmpeg.sh); a phone has
+# an encoder of its own (recorder_android.cpp)
+if env["platform"] in ["linux", "windows"]:
+    ffmpeg = "ffmpeg/" + env["platform"]
+    if not os.path.exists(ffmpeg + "/lib/libavformat.a"):
+        print("missing " + ffmpeg + ": run godot/scripts/build-ffmpeg.sh " + env["platform"])
+        Exit(1)
+    env.Append(CPPDEFINES=["OMNIMSX_FFMPEG"], CPPPATH=[ffmpeg + "/include"], LIBPATH=[ffmpeg + "/lib"],
+               LIBS=["avformat", "avcodec", "x264", "avutil"])
+    env.Append(LIBS=["bcrypt"] if env["platform"] == "windows" else ["m", "pthread"])
+    # theirs stay inside: the core or the system may bring others of the same name
+    env.Append(LINKFLAGS=["-Wl,--exclude-libs,ALL", "-Wl,-Bsymbolic"] if env["platform"] == "linux" else [])
+    env.Append(CXXFLAGS=["-fexceptions"])   # recorder_ffmpeg.cpp
 sources = Glob("src/*.cpp")
 lib = env.SharedLibrary("../app/bin/libomnimsx_host{}{}".format(env["suffix"], env["SHLIBSUFFIX"]), source=sources)
 Default(lib)

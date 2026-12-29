@@ -115,6 +115,14 @@
   "label": "스크린샷",
   "replaces": ""
  },
+ "record": {
+  "label": "녹화",
+  "replaces": ""
+ },
+ "stop": {
+  "label": "녹화 끝내기",
+  "replaces": ""
+ },
  "share": {
   "label": "공유",
   "replaces": ""

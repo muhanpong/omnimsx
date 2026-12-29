@@ -223,6 +223,59 @@ public class OmniPlugin extends GodotPlugin {
         return OmniStorage.delete(a, rel);
     }
 
+    // ---- recordings ------------------------------------------------------
+
+    /** The phone's encoder begins to write 'path'; "" or why it cannot.
+      * library: the GDExtension's name, for its Java functions. */
+    @UsedByGodot
+    public String startRecording(String library, String path, double fps, int rate) {
+        return OmniRecorder.start(library, path, fps, rate);
+    }
+
+    /** Moves finished recordings from 'local' (a mirror folder) into the
+      * user's folder (call from a thread: they are big). */
+    @UsedByGodot
+    public boolean moveVideos(String local) {
+        Activity a = getActivity();
+        return a != null && OmniStorage.moveVideos(a, new File(local));
+    }
+
+    /** The folder's videos: "seconds since 1970|bytes|name" each. */
+    @UsedByGodot
+    public String[] videos() {
+        Activity a = getActivity();
+        if (a == null) return new String[0];
+        List<String> out = new ArrayList<>();
+        for (OmniStorage.Entry e : OmniStorage.videos(a)) out.add(e.mtime / 1000 + "|" + e.size + "|" + e.name);
+        return out.toArray(new String[0]);
+    }
+
+    /** Shows a video of the folder in a player, or sends it to another app. */
+    @UsedByGodot
+    public boolean openVideo(String name, boolean share) {
+        Activity a = getActivity();
+        if (a == null) return false;
+        Uri u = OmniStorage.videoUri(a, name);
+        if (u == null) return false;
+        a.runOnUiThread(() -> {
+            Intent i = new Intent(share ? Intent.ACTION_SEND : Intent.ACTION_VIEW);
+            if (share) {
+                i.setType("video/mp4");
+                i.putExtra(Intent.EXTRA_STREAM, u);
+            } else {
+                i.setDataAndType(u, "video/mp4");
+            }
+            i.setClipData(android.content.ClipData.newRawUri(name, u));
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            try {
+                a.startActivity(Intent.createChooser(i, name));
+            } catch (Exception e) {
+                Log.w(TAG, "video", e);
+            }
+        });
+        return true;
+    }
+
     /** A string extra of the intent that started the app, or "" (tests:
       * adb shell am start ... --es omnimsx_tour 1). */
     @UsedByGodot

@@ -45,7 +45,7 @@ func show_notice(text: String) -> void:
 const RECENT := 5   # games played last, on top of a long library
 
 func library_page() -> Dictionary:
-	var related := [["기본 설정", func(): pages.push(defaults_page())], ["시스템 ROM", func(): pages.push(sysrom_page())], ["내 미디어", func(): pages.push(my_media_page())], ["정보", func(): pages.push(about_page())]]
+	var related := [["기본 설정", func(): pages.push(defaults_page())], ["시스템 ROM", func(): pages.push(sysrom_page())], ["내 미디어", func(): pages.push(my_media_page())], ["녹화 영상", func(): pages.push(Recording.list_page(pages))], ["정보", func(): pages.push(about_page())]]
 	if Omni.can_pick_files() and Omni.has_folder():
 		related.push_front(["파일 추가", func(): Omni.pick_files()])
 	return {"title": "라이브러리", "build": build_library, "related": related}
@@ -280,7 +280,7 @@ func build_game(body: VBoxContainer, g: Dictionary) -> void:
 		pages.reset(library_page())))
 	if linked:
 		return
-	body.add_child(confirm_row("게임 지우기", "파일과 저장 상태를 사용자 폴더에서 지웁니다", func():
+	body.add_child(UI.confirm_row("게임 지우기", "파일과 저장 상태를 사용자 폴더에서 지웁니다", func():
 		Omni.delete_game(g)
 		pages.reset(library_page())
 		show_notice("지웠습니다: " + g.title)))
@@ -299,19 +299,6 @@ func split_page(g: Dictionary) -> Dictionary:
 			for f in g.files:
 				body.add_child(UI.row(f.get_file(), "이 파일만 따로", "", func(): split.call([f]))),
 		"related": []}
-
-# a row that acts on the second press
-func confirm_row(text: String, sub: String, act: Callable) -> Button:
-	var row := UI.row(text, sub, "", Callable())
-	row.disabled = false
-	var armed := [false]
-	row.pressed.connect(func():
-		if not armed[0]:
-			armed[0] = true
-			(row.get_child(0).get_child(0).get_child(0) as Label).text = "한 번 더 누르면 지웁니다"
-			return
-		act.call())
-	return row
 
 func rename_page(g: Dictionary) -> Dictionary:
 	return {"title": "이름 바꾸기", "build": func(body): build_rename(body, g), "related": []}
@@ -720,7 +707,7 @@ func my_file_page(path: String) -> Dictionary:
 		body.add_child(UI.primary("이것만 넣고 켜기", func(): play.emit(g, false)))
 		setup_problems(body, g)
 		body.add_child(UI.caption(Media.KIND_NAMES[kind] + " · " + Media.size_text(path)))
-		body.add_child(confirm_row("지우기", "안에 저장한 것도 함께 지워집니다", func():
+		body.add_child(UI.confirm_row("지우기", "안에 저장한 것도 함께 지워집니다", func():
 			Omni.delete_files([path])
 			pages.back()
 			pages.result("지웠습니다: " + path.get_file()))),

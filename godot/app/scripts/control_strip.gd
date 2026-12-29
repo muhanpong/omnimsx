@@ -34,6 +34,7 @@ var rewind: Button
 var pause: Button
 var ff: Button
 var mute: Button
+var record: Button
 var monitor: Button
 var menu: Button
 var over: Button          # under the pointer
@@ -82,6 +83,7 @@ func _init(game_view: GameView) -> void:
 		var on := not gv.fast
 		go_on()
 		gv.set_fast(on))
+	record = key(right, "record", func(): gv.recording.toggle())
 	mute = key(right, "sound", func():
 		gv.set_muted(not gv.muted)
 		refresh())
@@ -270,7 +272,7 @@ func disk_label() -> String:
 func state() -> Array:
 	var d := gv.disks
 	return [gv.paused, gv.frozen, gv.fast, gv.muted, page(), d.busy, d.wanted, d.now, d.open_for >= 0.0, d.choice(), d.disks.size(),
-		has_disk, has_tape, disk_name, tape_name, taping, carts, size.x, gv.strip_floats()]
+		has_disk, has_tape, disk_name, tape_name, taping, carts, size.x, gv.strip_floats(), gv.recording.on, int(gv.recording.seconds())]
 
 # only when something is different
 func refresh() -> void:
@@ -294,6 +296,11 @@ func refresh() -> void:
 	pause.icon = UI.tex("play" if still else "pause")
 	paint(pause, UI.FG, still)
 	paint(ff, UI.FG, gv.fast)
+	record.visible = gv.recording.possible() and (wide or gv.recording.on)
+	record.icon = UI.tex("stop" if gv.recording.on else "record")
+	record.text = Recording.clock(gv.recording.seconds()) if gv.recording.on else ""
+	record.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT if gv.recording.on else HORIZONTAL_ALIGNMENT_CENTER
+	paint(record, UI.ACCENT if gv.recording.on else UI.FG, false)
 	mute.icon = UI.tex("mute" if gv.muted else "sound")
 	paint(mute, UI.FG, gv.muted)
 	paint(monitor, UI.FG, page() == "화면")
@@ -390,6 +397,7 @@ func words_for(b: Button) -> Array:
 		pause: return ["계속하기" if gv.paused or gv.frozen else "일시정지", free.call(KEY_PAUSE, "Pause") if not gv.paused else "F10"]
 		ff: return ["보통 빠르기" if gv.fast else "빨리감기 %d배" % int(GameView.FAST), free.call(KEY_F9, "F9")]
 		mute: return ["소리 켜기" if gv.muted else "음소거", free.call(KEY_F12, "F12") if not gv.paused else ""]
+		record: return ["녹화 끝내기" if gv.recording.on else "녹화", "Shift+F10"]
 		monitor: return ["화면 설정", ""]
 		menu: return ["게임으로" if gv.paused else "메뉴", "F10"]
 	return [b.get_meta("hint", ""), ""]
