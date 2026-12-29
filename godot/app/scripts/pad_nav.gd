@@ -238,10 +238,12 @@ func next_related() -> void:
 	if hold != null or modal() != null:
 		return
 	var r := regions()
-	if r[2].is_empty():
+	var list: Array = r[2]
+	if list.is_empty():   # the first page of the game has them in the page
+		list = r[1].filter(func(c): return c.has_meta("place"))
+	if list.is_empty():
 		return
-	var at: int = r[2].find(target)
-	go_to(r[2][(at + 1) % r[2].size()], r)
+	go_to(list[(list.find(target) + 1) % list.size()], r)
 
 # --- pressing --------------------------------------------------------------
 

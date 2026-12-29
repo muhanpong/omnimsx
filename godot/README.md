@@ -94,13 +94,13 @@ Tauri 앱과 같은 나눔입니다.
 | OmniMSX 기록 | 앱 데이터 `ui/` (게임별 `ui/game/<게임>.json`, `settings.json`, `sysrom-cache.json`) |
 | 코어의 share | 앱 데이터 `system/openmsx/share` (코어가 스스로 씀) |
 
-코어는 `OMNIMSX_OPENMSX_HOME`, `OMNIMSX_OPENMSX_USER_DATA` 환경 변수로 두 폴더를 받습니다. 상태 저장은 `OPENMSX_HOME/savestates/<게임>_quick`, 나갈 때 자동 저장은 `<게임>_auto`입니다.
+코어는 `OMNIMSX_OPENMSX_HOME`, `OMNIMSX_OPENMSX_USER_DATA` 환경 변수로 두 폴더를 받습니다. 빠른 저장은 `OPENMSX_HOME/savestates/<게임>_quick`, 나갈 때 자동 저장은 `<게임>_auto`입니다.
 
 ## 화면
 
 - 런처: 라이브러리 → 게임 (이어 하기/시작, 기종, 확장, 파일) → 기종, 확장 고르기. 관련 메뉴는 페이지 아래 한 줄, 뒤로 가기는 페이지 스택.
 - 창에 파일을 끌어다 놓으면 분류됩니다: 아는 시스템 ROM과 BIOS 묶음 zip → `share/systemroms`, 게임 → `share/software/roms|disks|tapes`, 게임 zip → `share/software/<zip 이름>/`. 같은 내용은 건너뛰고, 같은 이름은 `이름-2.ext`.
-- 게임 중: 오른쪽 아래 버튼이나 F10 → 하단 시트 (계속하기, 상태 저장, 불러오기, 리셋, 나가기 / 미디어, 화면, 기계). 화면 효과는 선명, 부드럽게, 스캔라인.
+- 게임 중: 오른쪽 아래 버튼이나 F10 → 하단 시트. 위는 할 일(계속하기, 빠른 저장, 불러오기, 리셋, 화면 돌리기, 녹화, 나가기), 아래는 갈 곳과 그 지금 값(미디어, 저장 목록, 화면, 소리, 조작, 기계, 녹화 영상, 고급). 같은 폭의 칸(`scripts/cells.gd`)이라 보통 크기의 폰에서는 스크롤 없이 다 보입니다. 소리는 음량과 음소거, 기계는 기종과 확장, 고급은 openMSX 설정과 성능·슬롯·진단 기록입니다. 기종 목록(`scripts/machine_list.gd`)은 자주 쓰는 기종과 세대별로 나뉘고 런처와 같이 씁니다. 화면 효과는 선명, 부드럽게, 스캔라인.
 - 디스크·테이프·하드디스크 (`scripts/media.gd`, `game_media.gd`): 게임 페이지와 게임 중 미디어 메뉴에서 넣고, 게임마다 기억합니다. 빈 디스크(720KB, 360KB)와 하드디스크(32MB, 96MB)는 포맷된 채로 `share/software/my-media`에 만듭니다. 테이프는 게임 중에 녹음을 시작하면 만들어집니다. 3MB 이상의 `.dsk`/`.img`와 `.hdd`, `.sdc`는 하드디스크로 보고 `share/software/harddisks`에 둡니다.
 - 하드디스크는 IDE 카트리지(Sunrise IDE Nextor, 없으면 Sunrise IDE)를 자동으로 끼워 연결하고, 바꿀 때 기계를 껐다 켭니다. 하드디스크보다 오래된 저장 상태를 불러오면 코어가 하드디스크를 읽기만 되게 잠그고, 게임을 처음부터 켜야 풀립니다. C-BIOS는 카트리지만 켜므로 디스크·테이프·하드디스크에는 실제 기종 ROM이 필요합니다.
 - 저장 상태: openMSX는 상태를 불러올 때 기계를 새로 만들고, VDP 출력(`videosource`)과 소리 칩 설정은 파일에 넣지 않습니다. 그래서 `game.gd`의 `cmd()`가 `savestate` 때 VDP 출력을 게임 기록의 `state_sources`에 적고, `loadstate` 때 VDP 출력과 고급 설정을 다시 줍니다. 상태를 저장하거나 불러올 때는 `core.command()`가 아니라 `cmd()`를 씁니다.

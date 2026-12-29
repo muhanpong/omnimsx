@@ -15,6 +15,8 @@ const DATA := "res://data/openmsx_settings.json"
 const FIELD := "\u001f"
 const RECORD := "\u001e"
 const CHIPS := "chips"        # the group of the sound chips' own settings
+const SIGNS := {"picture": ["monitor", "화면 설정"], "sound": ["sound", "소리 설정"], "chips": ["chip", "소리 칩"], "speed": ["speed", "속도"],
+	"input": ["gamepad", "입력"], "media": ["tape", "디스크·테이프"], "machine": ["cart", "기계 호환성"], "dev": ["tools", "개발자용"]}
 
 static var data: Dictionary = {}
 
@@ -264,9 +266,9 @@ func reset_all(list: Array) -> void:
 # --- pages ------------------------------------------------------------------
 
 func page() -> Dictionary:
-	return {"title": "고급 설정", "build": build, "related": func():
+	return {"title": "고급" if gv != null else "고급 설정", "build": build, "related": func():
 		return [["화면", func(): pages.push(gv.screen_page())], ["소리", func(): pages.push(gv.audio_page())],
-			["성능", func(): pages.push(gv.perf_page())]] if gv != null else []}
+			["기계", func(): pages.push(gv.machine_page())]] if gv != null else []}
 
 func build(body: VBoxContainer) -> void:
 	var list := all().filter(func(d): return not hidden(d))
@@ -302,19 +304,26 @@ func fill(body: VBoxContainer, list: Array) -> void:
 		for d in mine:
 			body.add_child(row(d))
 		body.add_child(UI.chips([UI.chip("모두 기본값으로", false, func(): reset_all(mine))]))
-	body.add_child(UI.section("분류"))
+	body.add_child(UI.section("openMSX 설정"))
+	var groups := Cells.even()
 	for g in data.groups:
 		var here := list.filter(func(d): return group_of(d) == g[0])
-		if g[0] == CHIPS and gv == null:
-			body.add_child(UI.row(g[1], "칩마다 음량, 좌우, 채널 끄기 · 게임 중 메뉴의 고급 설정에서"))
-			continue
 		if here.is_empty():
 			continue
 		var n := here.filter(is_changed).size()
-		body.add_child(UI.row(g[1], g[2], "%d개 바꿈" % n if n > 0 else "", func():
+		var sign: Array = SIGNS.get(g[0], ["tools", g[1]])
+		groups.add_child(UI.place(sign[0], sign[1], "%d개" % n if n > 0 else "", func():
 			pages.push(chips_page() if g[0] == CHIPS else group_page(g[0]))))
-	body.add_child(UI.row("앱이 맡은 설정", "openMSX에는 있지만 여기서 바꾸지 않는 것과 그 이유", "", func(): pages.push(managed_page())))
+	body.add_child(groups)
+	if gv == null:
+		body.add_child(UI.caption("소리 칩의 음량과 채널은 게임 중 메뉴의 고급에서 바꿉니다."))
+	body.add_child(UI.row("앱이 맡은 설정", "여기서 바꾸지 않는 것과 그 이유", "", func(): pages.push(managed_page())))
 	body.add_child(UI.caption("openMSX가 가진 설정입니다. 모든 게임에 적용되고 다음에도 기억합니다."))
+	if gv != null:
+		body.add_child(UI.section("상태 보기"))
+		body.add_child(UI.row("성능", gv.perf_summary(), "", func(): pages.push(gv.perf_page())))
+		body.add_child(UI.row("슬롯 보기", "어느 슬롯에 무엇이 있는지", "", func(): pages.push(gv.slots_page())))
+		body.add_child(UI.row("진단 기록", "코어가 남긴 기록 보기, logs 폴더에 저장", "", func(): gv.show_diagnostics("진단 기록")))
 
 func row(d: Dictionary) -> Button:
 	var title := title_of(d) + (" •" if is_changed(d) else "")

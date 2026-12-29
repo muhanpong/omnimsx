@@ -103,6 +103,22 @@
   "label": "전원 껐다 켜기",
   "replaces": ""
  },
+ "bookmark-save": {
+  "label": "빠른 저장",
+  "replaces": "게임 메뉴의 디스켓 (디스켓은 디스크에만)"
+ },
+ "bookmark-load": {
+  "label": "불러오기",
+  "replaces": "게임 메뉴"
+ },
+ "film": {
+  "label": "녹화 영상",
+  "replaces": "게임 메뉴"
+ },
+ "sliders": {
+  "label": "고급",
+  "replaces": "게임 메뉴"
+ },
  "save": {
   "label": "저장",
   "replaces": ""

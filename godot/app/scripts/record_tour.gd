@@ -38,7 +38,8 @@ func tile(text: String) -> Button:
 			var n: Node = l
 			while not n is Button:
 				n = n.get_parent()
-			return n
+			if not n.is_queued_for_deletion() and not n.has_meta("place"):
+				return n
 	return null
 
 func click(at: Vector2) -> void:
@@ -203,9 +204,9 @@ func run(r: Node, d: String) -> void:
 	tile("녹화").pressed.emit()
 	await record_for(0.6)
 	gv.set_paused(true)
-	tile("녹화 끝").pressed.emit()
+	tile("끝 ").pressed.emit()
 	await root.get_tree().process_frame
-	check("ended from the menu", not gv.recording.on and mine().size() == 2)
+	check("ended from the menu", not gv.recording.on and mine().size() == 2, [gv.recording.on, mine()])
 	await shot("r5-menu-saved")
 
 	# begun and ended with the menu open all the time: nothing to keep

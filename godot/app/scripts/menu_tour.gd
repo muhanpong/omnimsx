@@ -50,6 +50,7 @@ func run(main: Control, shot_dir: String) -> void:
 		print("menu skipped: a game on disks (no system ROMs)")
 	await start("rom", "C-BIOS_MSX2+")
 	await widths()
+	await places()
 	await holds()
 	await panels()
 	await undo()
@@ -65,8 +66,8 @@ func run(main: Control, shot_dir: String) -> void:
 func disk_chip() -> void:
 	gv.set_paused(true)
 	await wait(4)
-	var b := chip(gv.pages.related_row, "미디어")
-	check("the chip says which disk", b != null and b.text == "미디어 · 디스크 1/4", b.text if b != null else "")
+	var said := now_of("미디어")
+	check("the key says which disk", said in ["디스크 1/4", "1/4"], said)
 	check("menu of a disk game inside the screen", outside(gv.menu_layer).is_empty(), outside(gv.menu_layer))
 	await snap("0-disk-menu")
 	gv.set_paused(false)
@@ -145,6 +146,103 @@ func widths() -> void:
 	check("a short result on one line", l.get_line_count() == 1, l.get_line_count())
 	gv.set_paused(false)
 	await wait()
+
+func place_key(text: String) -> Button:
+	for c in gv.pages.body.find_children("*", "Button", true, false):
+		if c.get_meta("place", "") == text and not c.is_queued_for_deletion():
+			return c
+	return null
+
+func now_of(text: String) -> String:
+	var b := place_key(text)
+	return b.get_child(b.get_child_count() - 1).get_child(2).text if b != null else "-"
+
+# the texts on the screen that are cut or wider than their key
+func cut() -> Array:
+	var out := []
+	for l in gv.pages.body.find_children("*", "Label", true, false):
+		if l.is_visible_in_tree() and l.autowrap_mode == TextServer.AUTOWRAP_OFF:
+			var words: float = l.get_theme_font("font").get_string_size(l.text, HORIZONTAL_ALIGNMENT_LEFT, -1, l.get_theme_font_size("font_size")).x
+			var b: Node = l
+			while b != null and not b is Button:
+				b = b.get_parent()
+			if words > l.size.x + 1.0 or (b != null and not b.get_global_rect().grow(1).encloses(l.get_global_rect())):
+				out.append(l.text)
+	return out
+
+# the first page: keys of one width, every place at once; then each place
+func places() -> void:
+	gv.set_paused(true)
+	await wait(4)
+	var tiles := gv.pages.body.get_child(0) as Cells
+	var wide := {}
+	for c in tiles.get_children().slice(1):
+		wide[roundi(c.size.x)] = true
+	check("actions of one width", wide.size() <= 2 and wide.keys().max() - wide.keys().min() <= 1, wide.keys())
+	check("nothing cut on the first page", cut().is_empty(), cut())
+	var room: float = gv.pages.scroll.size.y - gv.pages.scroll.get_theme_stylebox("panel").get_minimum_size().y
+	print("menu height: %d of %d" % [gv.pages.body.size.y, room])
+	if gv.size.y >= 800 or gv.size.x > gv.size.y:
+		check("all of it without scrolling", gv.pages.body.size.y <= room + 1.0, "%d of %d" % [gv.pages.body.size.y, room])
+	for text in ["미디어", "저장 목록", "화면", "소리", "조작", "기계", "녹화 영상", "고급"]:
+		var b := place_key(text)
+		if b == null and text == "녹화 영상" and not gv.recording.possible():
+			continue
+		check("%s: high enough for a finger" % text, b != null and b.size.y >= 48)
+		b.pressed.emit()
+		await wait(3)
+		check("%s opens" % text, gv.pages.title_label.text == text and gv.pages.depth() == 2, gv.pages.title_label.text)
+		check("%s: inside the screen" % text, outside(gv.menu_layer).is_empty(), outside(gv.menu_layer))
+		if text in ["소리", "기계", "고급"]:
+			await snap("m-" + {"소리": "sound", "기계": "machine", "고급": "advanced"}[text])
+		gv.pages.back()
+		await wait(2)
+	await sound()
+	await models()
+	gv.set_paused(false)
+	await wait()
+
+func sound() -> void:
+	gv.pages.push(gv.audio_page())
+	await wait(2)
+	var bar: Slider = gv.pages.body.find_children("*", "Slider", true, false).filter(func(c): return not c.is_queued_for_deletion())[0]
+	bar.value = 40
+	check("the slider sets the volume", gv.cmd("set master_volume").result == "40", gv.cmd("set master_volume").result)
+	body_row("음소거").pressed.emit()
+	await wait(2)
+	check("mute", gv.is_muted() and GameView.muted)
+	gv.pages.back()
+	await wait(2)
+	check("the menu says muted", now_of("소리") == "음소거", now_of("소리"))
+	gv.set_muted(false)
+	gv.pages.refresh()
+	await wait(2)
+	check("the menu says how loud", now_of("소리") == "40%", now_of("소리"))
+	gv.pages.push(gv.audio_page())
+	gv.pages.push(gv.sound_check_page())
+	await wait(2)
+	await snap("m-check")
+	chip(gv.pages.body.get_children().filter(func(c): return c is HFlowContainer and not c.is_queued_for_deletion())[0], "게임기").pressed.emit()
+	await sec(1.6)
+	check("back on the page after the tone", gv.paused and gv.pages.title_label.text == "소리가 안 날 때" and gv.pages.depth() == 3, gv.pages.depth())
+	gv.pages.back()
+	gv.pages.back()
+	await wait(2)
+
+func models() -> void:
+	gv.pages.push(gv.game_machine_page())
+	await wait(3)
+	check("the machine now on top", body_row(Omni.machine_name("C-BIOS_MSX2+")) == gv.pages.body.get_children().filter(func(c): return not c.is_queued_for_deletion())[0])
+	await snap("m-models")
+	for c in gv.pages.body.get_children():
+		if c is HFlowContainer and not c.is_queued_for_deletion():
+			chip(c, "MSX2").pressed.emit()
+			await wait(3)
+			await snap("m-models-msx2")
+			check("only that generation", body_row("C-BIOS MSX2") != null and body_row("C-BIOS MSX1") == null)
+			break
+	gv.pages.back()
+	await wait(2)
 
 func holds() -> void:
 	var b := Button.new()
@@ -316,8 +414,8 @@ func by_keys() -> void:
 	check("the ring shows", nav.ring.visible and nav.target != null)
 	await snap("9-keys")
 	await press_key(KEY_TAB)
-	check("Tab: a related menu", nav.target in chips(gv.pages.related_row))
-	var name: String = nav.target.text
+	check("Tab: the first place", nav.target.get_meta("place", "") == "미디어")
+	var name: String = nav.target.get_meta("place", "")
 	await press_key(KEY_ENTER)
 	await wait(3)
 	check("Enter opens it", gv.pages.depth() == 2 and name.begins_with(gv.pages.title_label.text), gv.pages.title_label.text)
