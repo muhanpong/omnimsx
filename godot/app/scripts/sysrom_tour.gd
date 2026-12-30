@@ -8,14 +8,17 @@ extends Node
 
 class Phone extends RefCounted:
 	var linked := false
+	var makes := true
+	var refuse := false
 	var picked := 0
 	var give: Array = []    # what the picker hands out next
 	var inbox := PackedStringArray()
 	func hasFolder() -> bool: return linked
 	func folderPath() -> String: return "Documents/OmniMSX"
+	func canMakeFolder() -> bool: return makes
 	func requestFolder() -> void:
-		linked = true
-		Omni._on_folder_result(true)
+		linked = not refuse
+		Omni._on_folder_result(linked)
 	func pickFiles() -> void:
 		picked += 1
 		inbox = PackedStringArray(give)
@@ -30,6 +33,7 @@ class Phone extends RefCounted:
 	func moveVideos(_from: String) -> bool: return true
 	func deleteInFolder(_rel: String) -> bool: return true
 
+const LINK := "폴더 만들고 연결"
 const OPEN := "시스템 ROM 압축 파일 열기"
 
 var root: Control
@@ -112,11 +116,22 @@ func run(main: Control, shot_dir: String) -> void:
 	Omni.android = phone
 	pages.reset(root.launcher.library_page())
 	await snap("1-link")
-	check("first the folder", button("폴더 연결") != null and button(OPEN) == null)
+	check("first the folder", button(LINK) != null and button(OPEN) == null)
 	pages.push(root.launcher.sysrom_page())
-	check("시스템 ROM without a folder leads to it", button("폴더 연결") != null and button("압축 파일이나 ROM 열기") == null)
+	check("시스템 ROM without a folder leads to it", button(LINK) != null and button("압축 파일이나 ROM 열기") == null)
 	pages.back()
-	press("폴더 연결")
+	phone.makes = false   # Android 9 and older
+	pages.refresh()
+	check("an old phone: the user makes it", button("폴더 연결") != null)
+	await snap("1b-link-old")
+	phone.makes = true
+	pages.refresh()
+	phone.refuse = true
+	press(LINK)
+	check("the picker left: says what to press", root.launcher.notice.text.contains("이 폴더 사용") and button(LINK) != null)
+	phone.refuse = false
+	press(LINK)
+	check("linked: that word is gone", not root.launcher.notice.visible)
 	while Omni.syncing:
 		await wait()
 	await snap("2-first")

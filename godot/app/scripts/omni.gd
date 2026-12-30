@@ -11,6 +11,8 @@ extends Node
 signal library_changed
 signal storage_changed          # Android: folder linked, or a sync finished
 signal files_received(result: Dictionary)   # Android: "open with"/share
+signal folder_linked
+signal folder_refused      # Android: the folder picker was left without a folder
 signal receiving_started   # files_received follows when they are in place
 
 const LAYOUT_MARK := "OmniMSX layout 1"
@@ -140,8 +142,11 @@ func request_folder() -> void:
 
 func _on_folder_result(ok: bool) -> void:
 	if ok:
+		folder_linked.emit()
 		sync_down()
 	storage_changed.emit()
+	if not ok and not has_folder():
+		folder_refused.emit()
 
 # folder -> mirror, in a worker thread (it reads the whole folder)
 func sync_down() -> void:

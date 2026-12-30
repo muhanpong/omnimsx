@@ -33,6 +33,8 @@ func _ready() -> void:
 	pages.reset(library_page())
 	Omni.library_changed.connect(func(): if pages.depth() == 1: pages.refresh())
 	Omni.storage_changed.connect(func(): pages.refresh())
+	Omni.folder_linked.connect(func(): show_notice(""))
+	Omni.folder_refused.connect(func(): show_notice("폴더를 연결하지 않았습니다. 다음 화면에서 \"이 폴더 사용\"과 \"허용\"을 차례로 눌러 주세요."))
 	get_viewport().size_changed.connect(func():
 		column.custom_minimum_size.x = min(720, get_viewport_rect().size.x - 32))
 
@@ -530,8 +532,13 @@ func build_openmsx(body: VBoxContainer, pick: Dictionary) -> void:
 # Android, first start: one folder grant (Documents/OmniMSX), kept after.
 func build_link_folder(body: VBoxContainer) -> void:
 	body.add_child(UI.label("OmniMSX 폴더를 연결해 주세요.", 18))
-	body.add_child(UI.caption("게임, 시스템 ROM, 저장 상태는 Documents/OmniMSX 폴더에 둡니다. 다음 화면에서 이 폴더를 고르고 \"이 폴더 사용\"을 누르세요. 폴더가 없으면 그 화면에서 만들 수 있습니다. 앱은 이 폴더만 봅니다. 연결하면 바로 시스템 ROM 압축 파일과 게임을 열 수 있습니다."))
-	body.add_child(UI.primary("폴더 연결", func(): Omni.request_folder()))
+	var makes: bool = Omni.android != null and Omni.android.canMakeFolder()
+	body.add_child(UI.caption("게임, 시스템 ROM, 저장 상태는 Documents/OmniMSX 폴더에 둡니다. 앱은 이 폴더만 봅니다."))
+	if makes:
+		body.add_child(UI.label("폴더는 앱이 만듭니다. 다음 화면에서 맨 아래 \"이 폴더 사용\"을 누르고, 이어서 \"허용\"을 누르면 끝납니다.", 16))
+	else:
+		body.add_child(UI.label("다음 화면의 Documents에서 새 폴더 OmniMSX를 만들어 들어간 뒤 \"이 폴더 사용\"을 누르고, 이어서 \"허용\"을 누르세요.", 16))
+	body.add_child(UI.primary("폴더 만들고 연결" if makes else "폴더 연결", func(): Omni.request_folder()))
 	body.add_child(UI.row("C-BIOS로 시험 카트리지 실행", "게임 없이 화면, 소리, 메뉴 확인", "", func():
 		play.emit({"key": "hello", "title": "시험 카트리지", "files": [], "kind": "rom", "record": {}}, false)))
 

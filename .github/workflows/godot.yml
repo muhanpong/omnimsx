@@ -381,6 +381,7 @@ jobs:
             grep -E "openMSX|godot|OmniMSX|DEBUG|FATAL|libc|tour|cmd |load ok|autosave" logcat.txt | tail -300 || true
             adb shell am force-stop io.github.muhanpong.omnimsx.godot
             bash godot/scripts/record-on-emulator.sh
+            python3 godot/scripts/link-on-emulator.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
