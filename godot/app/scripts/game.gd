@@ -134,12 +134,7 @@ func quick_items() -> Array:
 			var r := save_quick()
 			show_toast("저장했습니다" if r.ok else "저장 실패")],
 		["빠른 불러오기", func():
-			if not has_state(quick_name()):
-				show_toast("저장된 상태가 없습니다")
-				return
-			cmd("savestate " + game.key + "_undo")
-			var r := cmd("loadstate " + quick_name())
-			show_toast(loaded("불러왔습니다 (메뉴에서 되돌리기)") if r.ok else "불러오지 못했습니다")],
+			load_quick("저장된 상태가 없습니다")],
 		["리셋", do_reset],
 		["나가기", exit_game]]
 
@@ -284,6 +279,9 @@ func start_core() -> void:
 		show_toast("기종을 켜지 못해 C-BIOS로 시작했습니다 (기계 > 진단 기록)")
 	elif not missing.is_empty():
 		show_toast("확장 %d개를 켜지 못했습니다: %s" % [missing.size(), ", ".join(missing.map(func(id): return Omni.extension_name(id)))])
+	elif game.get("kept_scene", false):
+		show_toast("하던 장면은 메뉴 › 저장 목록 › %s" % SavedStates.MACHINE_NAME, 5.0)
+	game.erase("kept_scene")
 	# the VDP output last chosen for this game, if the chips are there
 	show_source(rec.get("videosource", ""))
 	var resumed := false
@@ -601,7 +599,7 @@ func place_strip() -> void:
 	if strip == null:
 		return
 	strip.visible = strip_on() and strip.modulate.a > 0.0
-	menu_button.visible = not paused and not strip_on()
+	menu_button.visible = not paused and not strip_on() and not corners_away
 	docked = strip_on() and not strip_floats()
 	var bottom := -ControlStrip.HEIGHT if docked else 0.0
 	if touch == null:
@@ -641,19 +639,33 @@ func save_now() -> void:
 	show_toast("저장했습니다 · Shift+F6으로 불러오기" if r.ok else "저장 실패: " + str(r.result), 2.0)
 
 func load_now() -> void:
+	load_quick("저장된 상태가 없습니다 · F6으로 저장")
+
+# the quick state without the menu; the menu then offers the way back
+func load_quick(none: String) -> void:
 	if not has_state(quick_name()):
-		show_toast("저장된 상태가 없습니다 · F6으로 저장", 2.0)
+		show_toast(none, 2.0)
 		return
 	set_frozen(false)
 	release_input()
 	if jog != null:
-		jog.take_over()
-	cmd("savestate %s_undo" % game.key)
+		jog.take_over()   # in a replay openMSX would not listen
+	var kept: bool = cmd("savestate %s_undo" % game.key).ok
 	var r := cmd("loadstate " + quick_name())
 	if r.ok:
 		reset_pending = false
+		undo_until = Time.get_ticks_msec() + UNDO_OFFERED if kept else 0
+		game.erase("tried")
 	show_toast("불러오지 못했습니다: " + str(r.result) if not r.ok
-		else loaded("불러왔습니다 · 되돌리려면 메뉴 › 저장 목록"), 3.0)
+		else loaded("불러왔습니다 · 메뉴에서 되돌리기" if kept else "불러왔습니다"))
+
+const UNDO_OFFERED := 180000   # ms: after that it would cost more than it gives back
+var undo_until := 0
+
+# the menu was opened soon after a quick load
+func offer_undo() -> void:
+	if Time.get_ticks_msec() < undo_until:
+		pages.result("불러오기 전 장면이 남아 있습니다", [["되돌리기", func(): load_named(game.key + "_undo")]])
 
 func set_fast(on: bool) -> void:
 	set_frozen(false)
@@ -794,8 +806,25 @@ func update_controls() -> void:
 	if touch != null:
 		if touch.visible and not touch_shown():
 			touch.release_all()
-		touch.visible = touch_shown() and not paused
+		touch.visible = touch_shown() and not paused and not pad_away
 	handheld()
+
+# On a short phone the open keyboard or quick menu needs the pad's place: one
+# touch would press a key and a direction. The pad comes back when it closes.
+# The keyboard may need the corner keys' place too (전체 메뉴 is in 빠른 메뉴).
+var pad_away := false
+var corners_away := false
+
+func make_way(pad: bool, corners: bool) -> void:
+	if pad and not pad_away and touch != null:
+		touch.release_all()
+	pad_away = pad
+	corners_away = corners
+	if touch != null:
+		touch.visible = touch_shown() and not paused and not pad
+	menu_button.visible = not paused and not strip_on() and not corners
+	if rotate_button != null:
+		rotate_button.visible = not paused and not corners
 
 func _input(event: InputEvent) -> void:
 	if not running or paused or touch == null or touch_shown():
@@ -867,11 +896,21 @@ func root_page() -> Dictionary:
 			var exts := running_extensions().filter(func(id): return id != Omni.EXPANDER)
 			return [["저장 목록", func(): pages.push(SavedStates.page(self))],
 				["녹화 영상", func(): pages.push(Recording.list_page(pages))] if recording.possible() else null,
-				["미디어", func(): pages.push(media_page()), ("디스크 " + media.name_in("diska")) if media.has_slot("diska") else ""],
+				["미디어", func(): pages.push(media_page()), disk_now()],
 				["화면", func(): pages.push(screen_page()), screen_mode_name()],
 				["기계", func(): pages.push(machine_page()), ("확장 %d개" % exts.size()) if not exts.is_empty() else ""],
 				["조작", func(): pages.push(controls_page()), PAD_STYLES.get(Omni.settings.get("pad", "dpad"), "")],
 				["고급", func(): pages.push(advanced_page())]] + ([["단축키", func(): pages.push(Desktop.keys_page())]] if desktop != null else [])}
+
+# for the chip: which of the game's disks, or the name of another one
+func disk_now() -> String:
+	if not media.has_slot("diska"):
+		return ""
+	var list := Media.changing_disks(game, media.path_in("diska"))
+	for i in list.size():
+		if list.size() > 1 and list[i].path == media.path_in("diska") and (list[i].name as String).is_valid_int():
+			return "디스크 %s/%d" % [list[i].name, list.filter(func(d): return d.name.is_valid_int()).size()]
+	return "디스크 " + media.name_in("diska")
 
 # --- openMSX's own settings (advanced.gd) ------------------------------------
 
@@ -1104,17 +1143,17 @@ func set_paused(p: bool) -> void:
 	if p and core != null:
 		core.halt()
 	menu_layer.visible = p
-	menu_button.visible = not p
 	place_strip()
+	menu_button.visible = not p and not strip_on() and not corners_away
 	if rotate_button != null:
-		rotate_button.visible = not p
+		rotate_button.visible = not p and not corners_away
 	release_input()
 	if p:
 		fast = false
 	if gamepad != null:
 		gamepad.in_menu = p
 	if touch != null:
-		touch.visible = touch_shown() and not p
+		touch.visible = touch_shown() and not p and not pad_away
 	if jog != null:
 		jog.visible = not p and (touch == null or bezel.visible and jog_fits)
 	if console != null:
@@ -1125,6 +1164,7 @@ func set_paused(p: bool) -> void:
 	if p:
 		status_label.text = ""
 		pages.reset(root_page())
+		offer_undo()
 
 func quick_name() -> String:
 	return game.key + "_quick"
@@ -1147,7 +1187,11 @@ func watch_save(state: String) -> void:
 		var r := cmd("savestate_status " + state)
 		if not r.ok:
 			core.note("save failed: " + str(r.result))
-			show_toast("저장하지 못했습니다. 저장 공간을 확인해 주세요", 6.0)
+			var text := "저장하지 못했습니다. 저장 공간을 확인해 주세요"
+			if paused:
+				pages.result(text)   # in place of "저장했습니다", and it stays
+			else:
+				show_toast(text, 6.0)
 		if r.result != "writing":
 			return
 
@@ -1179,7 +1223,10 @@ func load_named(state: String, called := "") -> void:
 	var undo: String = game.key + "_undo"
 	if state != undo:
 		cmd("savestate " + undo)
+	undo_until = 0
 	var r := cmd("loadstate " + state)
+	if r.ok:
+		game.erase("tried")
 	if r.ok and state == undo:
 		reset_pending = false
 		pages.result("불러오기 전으로 되돌렸습니다", [["계속하기", func(): set_paused(false)]])
@@ -1218,6 +1265,7 @@ func show_toast(text: String, seconds := 3.0) -> void:
 	# back to the smallest size around the middle of the top edge
 	toast.offset_left = 0; toast.offset_right = 0
 	toast.offset_top = 16; toast.offset_bottom = 16
+	toast.move_to_front()   # over the open menu too
 	toast.visible = true
 	await get_tree().create_timer(seconds).timeout
 	if is_instance_valid(toast) and mine == toast_serial:   # a newer toast keeps its time
@@ -1551,9 +1599,8 @@ func game_machine_page(need := "") -> Dictionary:
 	return {"title": {"fdc": "디스크 있는 기종", "mapper": "메모리 넉넉한 기종"}.get(need, "기종 바꾸기"), "build": func(body): build_game_machine(body, need), "related": []}
 
 func build_game_machine(body: VBoxContainer, need := "") -> void:
-	var rec := Omni.game_record(game.key)
 	var current: String = cmd("machine_info config_name").result
-	body.add_child(UI.caption("고르면 게임을 그 기종으로 처음부터 다시 켭니다 (지금 상태는 이어 하기로 저장)."))
+	body.add_child(UI.caption("고르면 게임을 그 기종으로 처음부터 다시 켭니다. 하던 장면은 저장 목록에 \"%s\"으로 남습니다." % SavedStates.MACHINE_NAME))
 	var list := Omni.machines.filter(func(m): return Omni.machine_ready(m) and (need == "" or need in m.get("has", [])))
 	AzIndex.fill(body, list, func(m): return Omni.machine_name(m.id), func(m):
 		var sub: String = ("%s · %s" % [m.type, m.year]) if m.has("year") else str(m.type)
@@ -1561,10 +1608,26 @@ func build_game_machine(body: VBoxContainer, need := "") -> void:
 			if m.id == current:
 				pages.back()
 				return
-			rec["machine"] = m.id
-			Omni.save_game_record(game.key, rec)
-			cmd("savestate " + Omni.autosave_name(game.key))
-			restart()))
+			change_machine(m.id)))
+
+const TRIED := 30000   # ms: a machine only looked at leaves no state
+
+# Leaving the game writes the automatic state again, now of the new machine:
+# the scene so far needs a state of its own. Not when the player goes through
+# several machines in a row: those starts are worth nothing.
+func change_machine(id: String) -> void:
+	var tried: bool = game.get("tried", false) and Time.get_ticks_msec() - started_at < TRIED
+	if not tried:
+		var state := SavedStates.free_state(game.key, SavedStates.MACHINE)
+		if not cmd("savestate " + state).ok or not has_state(state):
+			pages.result("하던 장면을 저장하지 못해 기종을 바꾸지 않았습니다. 저장 공간을 확인해 주세요")
+			return
+	var rec := Omni.game_record(game.key)
+	rec["machine"] = id
+	Omni.save_game_record(game.key, rec)
+	game["tried"] = true
+	game["kept_scene"] = not tried
+	restart()
 
 func restart() -> void:
 	recording.stop()
@@ -1714,6 +1777,8 @@ func handheld() -> void:
 				c.anchor_top = top
 				c.anchor_bottom = top
 	var portrait := is_portrait()
+	if not portrait:
+		make_way(false, false)
 	# held sideways with a gamepad: nothing but the picture
 	var full := touch == null or (not portrait and not touch_shown())
 	body.visible = not full
@@ -1775,6 +1840,14 @@ func handheld() -> void:
 	touch.layout()
 	# without the touch pad the body reaches down to the menu button
 	var bottom := touch.top_y() if touch_shown() else size.y - 72.0
+	var crowded := console.panel.visible and not console.fits(m + h, bottom)
+	var pad := crowded and touch_shown()
+	if crowded:
+		bottom = size.y - 72.0
+	var corners := crowded and not console.fits(m + h, bottom)
+	if corners:
+		bottom = size.y
+	make_way(pad, corners)
 	if jog_fits:
 		# on a short phone the open keyboard needs the slider's place
 		var below := m + h + 10 + JogShuttle.HEIGHT

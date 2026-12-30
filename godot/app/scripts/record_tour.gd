@@ -150,6 +150,12 @@ func run(r: Node, d: String) -> void:
 	DirAccess.make_dir_recursive_absolute(dir)
 	DirAccess.make_dir_recursive_absolute(Recording.dir())
 	FileAccess.open(Recording.dir() + "/old.mp4.part", FileAccess.WRITE).store_string("cut off")
+	# a tour before this one may have been cut off with the GFX9000 plugged in
+	# and its (empty) output chosen: this film is of the MSX's own picture
+	var rec := Omni.game_record("hello")
+	for k in ["exts", "videosource", "state_sources"]:
+		rec.erase(k)
+	Omni.save_game_record("hello", rec)
 	root.start_game({"key": "hello", "title": "시험 카트리지", "files": [], "kind": "rom", "record": {}}, false)
 	gv = root.game_view
 	await started(gv)

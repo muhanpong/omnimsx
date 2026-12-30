@@ -19,7 +19,7 @@ var timer := 0.0
 var waiting := false
 var press_pos := Vector2.ZERO
 var layer: CanvasLayer
-var bar: HBoxContainer
+var bar: Control               # the buttons, on as many lines as they need
 var chosen := -1
 var ignore_synthetic := false
 
@@ -94,8 +94,8 @@ func open() -> void:
 	layer = CanvasLayer.new()
 	layer.layer = 100
 	get_tree().root.add_child(layer)
-	bar = HBoxContainer.new()
-	bar.add_theme_constant_override("separation", 8)
+	bar = Control.new()
+	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bar.set_meta("items", list)
 	for it in list:
 		var b := Button.new()
@@ -107,19 +107,53 @@ func open() -> void:
 		b.add_theme_stylebox_override("normal", UI.key(UI.SURFACE2, 999, UI.CHIP_LIP, 16, 3))
 		bar.add_child(b)
 	layer.add_child(bar)
+	var vp := get_viewport().get_visible_rect().size
+	var size := arrange(vp.x - 16.0)
 	# beside the button: above it if there is room, else below; never under
 	# the finger
 	var r := button.get_global_rect()
 	var xform := button.get_viewport().get_canvas_transform()
 	var top_left := xform * r.position
-	var size := bar.get_combined_minimum_size()
-	var vp := get_viewport().get_visible_rect().size
 	var x: float = clamp(press_pos.x - size.x / 2.0, 8.0, vp.x - size.x - 8.0)
 	var y := top_left.y - size.y - 12.0
-	if y < 8.0:
-		y = (xform * r.end).y + 12.0
+	var under := (xform * r.end).y + 12.0
+	if y < 8.0 and (under + size.y <= vp.y - 8.0 or vp.y - under > top_left.y):
+		y = under
+	y = maxf(y, 8.0)
 	bar.position = Vector2(x, y)
 	chosen = -1
+
+# side by side, on the next line where the screen ends
+func arrange(room: float) -> Vector2:
+	var gap := 8.0
+	var lines := [[]]
+	var wide := 0.0
+	var x := 0.0
+	for b: Button in bar.get_children():
+		var w := b.get_combined_minimum_size().x
+		if w > room:
+			b.clip_text = true
+			b.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+			w = room
+		if x > 0.0 and x + w > room:
+			lines.append([])
+			x = 0.0
+		b.size = Vector2(w, b.get_combined_minimum_size().y)
+		lines[-1].append(b)
+		x += w + gap
+		wide = maxf(wide, x - gap)
+	var y := 0.0
+	for line in lines:
+		var length: float = -gap
+		for b in line:
+			length += b.size.x + gap
+		x = floorf((wide - length) / 2.0)
+		for b in line:
+			b.position = Vector2(x, y)
+			x += b.size.x + gap
+		y += line[0].size.y + gap
+	bar.size = Vector2(wide, y - gap)
+	return bar.size
 
 func highlight(pos: Vector2) -> void:
 	var i := 0
