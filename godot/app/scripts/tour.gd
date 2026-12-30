@@ -673,6 +673,7 @@ func run(r: Node, d: String) -> void:
 	if drop != "":
 		var t0 := Time.get_ticks_msec()
 		root.on_drop(PackedStringArray(drop.split("|")))
+		await Omni.files_received
 		print("drop: ", launcher.notice.text, " (%d ms)" % (Time.get_ticks_msec() - t0))
 		launcher.pages.reset(launcher.library_page())
 	await shot("01-library")

@@ -477,7 +477,7 @@ func show_diagnostics(title: String) -> void:
 		if Omni.android.hasFolder():
 			# copied in a worker: the folder lock may be held by a sync
 			var android: Object = Omni.android
-			WorkerThreadPool.add_task(func(): android.syncUpFolder(dir, "logs"))
+			Omni.work(func(): android.syncUpFolder(dir, "logs"))
 			where = Omni.folder_label() + "/logs/omnimsx-last.txt"
 		else:
 			where = "앱 내부에만 (폴더가 연결되지 않아 Documents에 쓰지 못함)"

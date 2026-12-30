@@ -2,6 +2,10 @@ package io.github.muhanpong.omnimsx.godot;
 
 import android.content.ContentResolver;
 import android.content.Context;
+import android.provider.MediaStore;
+import android.os.Environment;
+import android.os.Build;
+import android.content.ContentValues;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.UriPermission;
@@ -99,6 +103,42 @@ public final class OmniStorage {
         c.getContentResolver().takePersistableUriPermission(treeUri,
                 Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
         prefs(c).edit().putString(KEY_TREE, treeUri.toString()).commit();
+    }
+
+    /** An app may make folders in Documents without a permission from
+      * Android 10 on; before that the user makes it in the picker. */
+    public static boolean canMakeFolder() {
+        return Build.VERSION.SDK_INT >= 29;
+    }
+
+    /** Makes Documents/OmniMSX (or finds it there), so that the picker opens
+      * inside it. The app still needs the grant: without it, it sees only the
+      * files it wrote itself since it was installed. */
+    @SuppressWarnings("deprecation")   // the path is right for the main storage
+    public static boolean makeFolder(Context c) {
+        if (!canMakeFolder()) return false;
+        File dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS), "OmniMSX");
+        try {
+            if (Build.VERSION.SDK_INT >= 30) return dir.isDirectory() || dir.mkdirs();
+            // Android 10 has no direct paths: a file made there brings its
+            // folder along, which stays when the file goes
+            ContentValues v = new ContentValues();
+            v.put(MediaStore.MediaColumns.DISPLAY_NAME, "omnimsx-folder.bin");
+            v.put(MediaStore.MediaColumns.MIME_TYPE, "application/octet-stream");
+            v.put(MediaStore.MediaColumns.RELATIVE_PATH, "Documents/OmniMSX");
+            ContentResolver r = c.getContentResolver();
+            Uri u = r.insert(MediaStore.Files.getContentUri("external"), v);
+            if (u == null) return false;
+            try (OutputStream out = r.openOutputStream(u)) {
+                if (out != null) out.write(0);
+            } finally {
+                r.delete(u, null, null);
+            }
+            return true;
+        } catch (Exception e) {   // the picker opens at Documents then
+            Log.w(TAG, "making the folder", e);
+            return false;
+        }
     }
 
     /** Where the picker opens: Documents/OmniMSX if it exists, else Documents. */
