@@ -12,6 +12,8 @@ extends Control
 var gv            # the running game (game.gd)
 var top_y := 0.0  # where the body starts (under the bezel)
 var bottom_y := 0.0  # where the touch controls start
+var left := 18.0     # the sides: the whole width, or the room between the pad and the buttons
+var right := 18.0
 var strip: VBoxContainer
 var panel: PanelContainer
 var toggles: HBoxContainer
@@ -34,6 +36,7 @@ const KEY_ROWS := [
 	[["GRAPH", KEY_ALT], ["HOME", KEY_HOME], ["INS", KEY_INSERT], ["SPACE", KEY_SPACE], ["←", KEY_LEFT], ["↑", KEY_UP], ["↓", KEY_DOWN], ["→", KEY_RIGHT]],
 ]
 const KEY_H := 38.0
+const KEY_H_MOST := 56.0   # with room to spare (a tablet)
 const KEY_H_LEAST := 28.0
 const MODIFIERS := [KEY_SHIFT, KEY_CTRL, KEY_ALT]
 
@@ -94,15 +97,13 @@ func fit_toggles() -> void:
 func place(top: float, bottom: float) -> void:
 	top_y = top
 	bottom_y = bottom
-	var m := 18.0
-	strip.position = Vector2(m, top + 12)
-	strip.size = Vector2(size.x - m * 2, 0)
+	strip.position = Vector2(left, top + 12)
+	strip.size = Vector2(size.x - left - right, 0)
 	strip.reset_size()
-	strip.size.x = size.x - m * 2
+	strip.size.x = size.x - left - right
 	layout_panel()
 
 func layout_panel() -> void:
-	var m := 18.0
 	var y := strip.position.y + strip.get_combined_minimum_size().y + 10
 	if Omni.settings.get("portrait_panel", "") == "keys" and panel.get_child_count() > 0:
 		# on a short phone the keys are as high as there is room for
@@ -110,9 +111,10 @@ func layout_panel() -> void:
 		var room := bottom_y - y - 8 - panel.get_theme_stylebox("panel").get_minimum_size().y - 6 * (rows.size() - 1)
 		for row in rows:
 			for b: Control in row.get_children():
-				b.custom_minimum_size.y = clampf(floorf(room / rows.size()), KEY_H_LEAST, KEY_H)
-	panel.position = Vector2(m, y)
-	panel.size = Vector2(size.x - m * 2, max(0.0, bottom_y - y - 8))
+				b.custom_minimum_size.y = clampf(floorf(room / rows.size()), KEY_H_LEAST, KEY_H_MOST if size.x >= 600 else KEY_H)
+	panel.position = Vector2(left, y)
+	# no higher than what is in it
+	panel.size = Vector2(size.x - left - right, minf(maxf(0.0, bottom_y - y - 8), panel.get_combined_minimum_size().y))
 
 func covers(p: Vector2) -> bool:
 	return strip.get_global_rect().has_point(p) or (panel.visible and panel.get_global_rect().has_point(p))
@@ -149,6 +151,10 @@ func key_button(text: String, code: int, wide := false) -> Button:
 	if text.length() >= 4 and text != "SPACE":
 		b.size_flags_stretch_ratio = 1.6
 	UI.keycap(b, UI.KEY_TOP, 6, UI.KEY_LIP, 2, 3)
+	for st in ["normal", "hover", "pressed", "hover_pressed"]:   # room for low keys (KEY_H_LEAST)
+		var s: StyleBox = b.get_theme_stylebox(st)
+		s.content_margin_top -= 5
+		s.content_margin_bottom -= 5
 	if code in MODIFIERS:
 		b.toggle_mode = true
 		b.toggled.connect(func(on: bool):
@@ -245,19 +251,20 @@ func show_panel(which: String) -> void:
 
 # would the keys, and the open keyboard, have room if the body started at this
 # height? (a Mega Drive pad reaches higher than A and B)
-func fits(top: float, bottom: float) -> bool:
+func fits(top: float, bottom: float, key := KEY_H) -> bool:
 	var y := top + 12 + strip.get_combined_minimum_size().y
 	if Omni.settings.get("portrait_panel", "") == "":
-		return y <= bottom + 8
+		return y <= bottom
 	y += 10
-	return bottom - y - 8 >= panel_height()
+	return bottom - y - 8 >= panel_height(key)
 
 # of the open panel, its keys as high as they like to be
-func panel_height() -> float:
+func panel_height(key := KEY_H) -> float:
 	var h := panel.get_combined_minimum_size().y
 	if Omni.settings.get("portrait_panel", "") == "keys" and panel.get_child_count() > 0:
 		var rows := panel.get_child(0).get_children()
-		h = panel.get_theme_stylebox("panel").get_minimum_size().y + rows.size() * KEY_H + (rows.size() - 1) * 6
+		key = maxf(key, (rows[0].get_child(0) as Control).get_minimum_size().y)   # what is written on it
+		h = panel.get_theme_stylebox("panel").get_minimum_size().y + rows.size() * key + (rows.size() - 1) * 6
 	return h
 
 func quick_menu() -> Control:

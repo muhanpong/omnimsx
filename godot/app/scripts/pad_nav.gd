@@ -205,7 +205,7 @@ func move(d: Vector2i) -> void:
 		if score < best_score:
 			best_score = score
 			best = a[0]
-	if best == null and d.x != 0 and in_body(from) and from.get_parent() == pages().body:
+	if best == null and d.x != 0 and in_body(from) and (from.get_parent() == pages().body or from.get_parent() is Cells):
 		best = pages().index.row_beside(from, d.x)
 	if best != null:
 		go_to(best, r)

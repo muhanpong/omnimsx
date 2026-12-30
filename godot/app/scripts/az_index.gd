@@ -47,24 +47,36 @@ static func letter_of(name: String) -> String:
 	return "#"
 
 # Rows for the items: name_of(item) is what the row is listed under,
-# row_of(item) makes it.
+# row_of(item) makes it. Side by side when the page has more "columns" (Launcher).
 static func fill(body: VBoxContainer, items: Array, name_of: Callable, row_of: Callable) -> void:
+	body.set_meta("listed", true)
 	if items.size() < LONG:
+		var all := holder(body)
 		for i in items:
-			body.add_child(row_of.call(i))
+			all.add_child(row_of.call(i))
 		return
 	var list := items.map(func(i):
 		var name: String = name_of.call(i)
 		return [ORDER.find(letter_of(name)), name, i])
 	list.sort_custom(func(a, b): return a[0] < b[0] if a[0] != b[0] else a[1].naturalnocasecmp_to(b[1]) < 0)
 	var last := -1
+	var into: Container = body
 	for e in list:
 		if e[0] != last:
 			last = e[0]
 			var line := UI.section(ORDER[last])
 			line.set_meta("az", ORDER[last])
 			body.add_child(line)
-		body.add_child(row_of.call(e[2]))
+			into = holder(body)
+		into.add_child(row_of.call(e[2]))
+
+static func holder(body: VBoxContainer) -> Container:
+	var columns: int = body.get_meta("columns", 1)
+	if columns < 2:
+		return body
+	var c := Cells.rows(columns)
+	body.add_child(c)
+	return c
 
 func _init(p: PageStack) -> void:
 	pages = p
@@ -112,17 +124,20 @@ func go(i: int) -> void:
 # gamepad left/right: the first row of the letter before or after a row
 func row_beside(row: Control, d: int) -> Control:
 	var found: Control = null
+	var here := row.global_position.y
 	for e in entries:
 		if e[1] == null:
 			continue
 		var first: Control = e[1].get_parent().get_child(e[1].get_index() + 1)
-		if d > 0 and first.position.y > row.position.y:
+		if first is Cells:
+			first = first.shown()[0]
+		if d > 0 and first.global_position.y > here:
 			go(entries.find(e))
 			return first
-		if d < 0 and first.position.y < row.position.y:
+		if d < 0 and first.global_position.y < here:
 			found = first
 	if found != null:
-		go(entry_at(found.position.y))
+		go(entry_at(found.global_position.y - pages.body.global_position.y))
 	return found
 
 func _process(_delta: float) -> void:

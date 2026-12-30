@@ -15,7 +15,8 @@ extends Control
 # with OMNIMSX_TOUR=saves those of what a saved state brings back in scripts/saves_tour.gd,
 # with OMNIMSX_TOUR=group those of what is one item of the library in scripts/group_tour.gd,
 # with OMNIMSX_TOUR=record those of 녹화 in scripts/record_tour.gd,
-# with OMNIMSX_TOUR=menu those of the in-game menu on small screens and by keys in scripts/menu_tour.gd.
+# with OMNIMSX_TOUR=menu those of the in-game menu on small screens and by keys in scripts/menu_tour.gd,
+# with OMNIMSX_TOUR=layout those of tablets, foldables and other sizes in scripts/layout_tour.gd.
 
 var launcher: Launcher
 var game_view: GameView
@@ -41,7 +42,7 @@ func _ready() -> void:
 	if shot_dir == "" and Omni.android != null and Omni.android.startExtra("omnimsx_tour") != "":
 		shot_dir = Omni.data_dir + "/tour"   # emulator test (adb pulls it)
 	if shot_dir != "":
-		var tour: Node = load("res://scripts/%s.gd" % {"media": "media_tour", "advanced": "advanced_tour", "state": "state_tour", "picture": "picture_tour", "controls": "controls_tour", "disks": "disk_tour", "desktop": "desktop_tour", "index": "index_tour", "swap": "swap_tour", "saves": "saves_tour", "group": "group_tour", "record": "record_tour", "menu": "menu_tour"}.get(tour_name(), "tour")).new()
+		var tour: Node = load("res://scripts/%s.gd" % {"media": "media_tour", "advanced": "advanced_tour", "state": "state_tour", "picture": "picture_tour", "controls": "controls_tour", "disks": "disk_tour", "desktop": "desktop_tour", "index": "index_tour", "swap": "swap_tour", "saves": "saves_tour", "group": "group_tour", "record": "record_tour", "menu": "menu_tour", "layout": "layout_tour"}.get(tour_name(), "tour")).new()
 		add_child(tour)
 		tour.run(self, shot_dir)
 
@@ -61,6 +62,9 @@ func setup_ui_scale() -> void:
 	var env := OS.get_environment("OMNIMSX_UI_SCALE")
 	if env != "":
 		ui_scale = env.to_float()
+	elif OS.has_feature("ios"):
+		# points: by the inch an iPad's would come out a fifth too small
+		ui_scale = maxf(1.0, DisplayServer.screen_get_scale())
 	elif OS.has_feature("mobile"):
 		ui_scale = clamp(DisplayServer.screen_get_dpi() / 160.0, 1.0, 4.0)
 	else:
@@ -76,6 +80,9 @@ func setup_ui_scale() -> void:
 
 func apply_ui_scale() -> void:
 	var win := get_window()
+	if OS.has_feature("android") and OS.get_environment("OMNIMSX_UI_SCALE") == "":
+		# the two screens of a foldable may differ
+		ui_scale = clamp(DisplayServer.screen_get_dpi() / 160.0, 1.0, 4.0)
 	win.content_scale_size = Vector2i((Vector2(win.size) / ui_scale).round())
 
 func _notification(what: int) -> void:

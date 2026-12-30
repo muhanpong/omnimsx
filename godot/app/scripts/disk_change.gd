@@ -212,10 +212,10 @@ func place(full: bool, side: float, below: float) -> void:
 		return
 	var s := gv.size
 	corner.size = Vector2(UI.HIT, UI.HIT)
-	corner.position = Vector2(s.x - 124, s.y - 64) if full else Vector2(16, below)
+	corner.position = Vector2(s.x - 124 - Omni.safe().z, s.y - 64 - Omni.safe().w) if full else Vector2(16 + Omni.safe().x, below)
 	corner_picks.alignment = FlowContainer.ALIGNMENT_END if full else FlowContainer.ALIGNMENT_BEGIN
 	var w := s.x - 32 if full else maxf(side - 24, 112)
-	corner_picks.position = Vector2(16, s.y - 64 - UI.HIT - 8) if full else Vector2(16, below + UI.HIT + 8)
+	corner_picks.position = Vector2(16, s.y - 64 - UI.HIT - 8) if full else Vector2(16 + Omni.safe().x, below + UI.HIT + 8)
 	corner_picks.size = Vector2(w, UI.HIT)
 	update()
 
