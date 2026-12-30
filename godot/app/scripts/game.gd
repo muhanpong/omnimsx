@@ -273,7 +273,9 @@ func start_core() -> void:
 	# an extension or the machine that would not start: the core then runs
 	# C-BIOS without extensions; say so instead of leaving it unnoticed
 	var running_exts := running_extensions()
-	var missing := exts.filter(func(id): return not id in running_exts)
+	var missing := exts.duplicate()   # one of them may be in there twice
+	for id in running_exts:
+		missing.erase(id)
 	var cfg := cmd("machine_info config_name")
 	if cfg.ok and cfg.result != machine:
 		show_toast("기종을 켜지 못해 C-BIOS로 시작했습니다 (기계 > 진단 기록)")
@@ -1522,8 +1524,13 @@ func set_picture(key: String, value: String) -> void:
 
 # Plugs an extension in or out while the game runs (openMSX "ext" and
 # "remove_extension"), and keeps the choice for the next start.
-func set_extension(id: String, on: bool) -> bool:
-	var r := cmd(("ext " + id) if on else ("remove_extension " + id))
+# instance: which one goes out, when there are two alike.
+func set_extension(id: String, on: bool, instance := "") -> bool:
+	if not on and instance == "":
+		for e in extension_instances():
+			if e[0] == id:
+				instance = e[1]
+	var r := cmd(("ext " + id) if on else ("remove_extension " + Media.tcl(instance if instance != "" else id)))
 	if not r.ok:
 		var text: String = r.result
 		if text.contains("free cartridge slots"):
@@ -1544,10 +1551,9 @@ func set_extension(id: String, on: bool) -> bool:
 		if Omni.is_hdd_extension(id):
 			# its hard disk goes with it, else the next start would plug
 			# the cartridge back in for it
-			var kept: Dictionary = rec.get("media", {})
-			for s in ["hda", "hdb", "hdc", "hdd"]:
-				kept.erase(s)
+			Media.forget_hard_disks(rec)
 	rec["exts"] = exts
+	media.plugged = media.extensions_in()
 	Omni.save_game_record(game.key, rec)
 	if on:
 		Advanced.apply(core)   # what was chosen for its chips
@@ -1711,27 +1717,35 @@ func machine_page() -> Dictionary:
 
 # extensions running now (ids; the game's own media are left out)
 func running_extensions() -> Array:
-	var r := cmd("list_extensions")
+	return extension_instances().map(func(e): return e[0])
+
+# [id, openMSX's name for this one]: the second of two alike is "scc+ (1)"
+func extension_instances() -> Array:
+	var r := cmd("join [list_extensions] \\n")
 	if not r.ok:
 		return []
+	var number := RegEx.create_from_string(" \\(\\d+\\)$")
 	var out := []
-	for name in r.result.split(" ", false):
-		if not Omni.extension_by_id(name).is_empty() or name == Omni.EXPANDER:
-			out.append(name)
+	for name in r.result.split("\n", false):
+		var id := number.sub(name, "")
+		if not Omni.extension_by_id(id).is_empty() or id == Omni.EXPANDER:
+			out.append([id, name])
 	return out
 
 func build_machine(body: VBoxContainer) -> void:
 	var name := cmd("machine_info config_name")
 	body.add_child(UI.row("기종", Omni.machine_name(name.result) if name.ok else "-", "바꾸기", func(): pages.push(game_machine_page())))
 	body.add_child(UI.section("확장 (지금 바로 켜고 끔)"))
-	var running_exts := running_extensions()
+	var running_exts := extension_instances()
 	if running_exts.is_empty():
 		body.add_child(UI.caption("켜진 확장이 없습니다."))
-	for id in running_exts:
+	var doubles := running_exts.map(func(e): return e[0])
+	for e in running_exts:
+		var id: String = e[0]
 		if id == Omni.EXPANDER:
 			body.add_child(UI.row(Omni.extension_name(id), "카트리지 슬롯을 늘리려고 앱이 끼운 것"))
 			continue
-		body.add_child(UI.row(Omni.extension_name(id), "누르면 뺍니다", "끄기", func(): set_extension(id, false)))
+		body.add_child(UI.row(Omni.extension_name(id), (media.slot_of(e[1]) + " · " if doubles.count(id) > 1 else "") + "누르면 뺍니다", "끄기", func(): set_extension(id, false, e[1])))
 	body.add_child(UI.row("확장 켜기", "자주 쓰는 확장, 모든 확장", "", func(): pages.push(add_extension_page())))
 	body.add_child(UI.row("소리", "상태, 시험음, 출력 장치 (" + AudioServer.output_device + ")", "", func(): pages.push(audio_page())))
 	body.add_child(UI.row("성능", perf_summary(), "", func(): pages.push(perf_page())))

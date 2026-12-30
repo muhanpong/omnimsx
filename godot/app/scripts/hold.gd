@@ -6,6 +6,10 @@ extends Node
 # cancels. A plain tap still does what the button does. No dropdown, no
 # window: the row is gone as soon as the finger lifts.
 #
+# With a mouse the right button shows the row at once: slide and let go as
+# above, or just click it, then click a key of the row. A click anywhere
+# else, or Esc, puts the row away.
+#
 #   Hold.attach(button, func(): return [["이어 하기", cb], ["처음부터", cb2]])
 
 const DELAY := 0.35            # s before the row shows
@@ -22,6 +26,9 @@ var layer: CanvasLayer
 var bar: Control               # the buttons, on as many lines as they need
 var chosen := -1
 var ignore_synthetic := false
+var clicked := false           # shown by the right button: stays for a click
+
+static var shown: Hold = null  # whose row that is
 
 static func attach(b: BaseButton, item_list: Callable) -> void:
 	var h := Hold.new()
@@ -29,6 +36,13 @@ static func attach(b: BaseButton, item_list: Callable) -> void:
 	h.items = item_list
 	b.add_child(h)
 	b.button_down.connect(h._on_down)
+	b.gui_input.connect(h._on_gui)
+
+func _on_gui(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT and not button.disabled and not active:
+		waiting = false
+		press_pos = button.get_global_transform() * event.position
+		open(true)
 
 func _on_down() -> void:
 	waiting = true
@@ -53,6 +67,9 @@ func _input(event: InputEvent) -> void:
 		waiting = false
 	if bar == null:
 		return
+	if clicked:
+		click_input(event)
+		return
 	if event is InputEventMouseMotion:
 		if ignore_synthetic and event.position.x < -5000:
 			return
@@ -70,12 +87,38 @@ func _input(event: InputEvent) -> void:
 		if pick >= 0:
 			(list[pick][1] as Callable).call_deferred()
 
-func open() -> void:
+# the row the right button brought: everything goes to it until it is gone
+func click_input(event: InputEvent) -> void:
+	if event is InputEventMouseMotion:
+		highlight(event.position)
+	elif event is InputEventMouseButton:
+		highlight(event.position)
+		if event.pressed:
+			if chosen < 0:
+				close()
+		elif chosen >= 0 and event.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
+			var cb: Callable = bar.get_meta("items")[chosen][1]
+			close()
+			cb.call_deferred()
+	elif event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
+		close()
+	else:
+		return
+	get_viewport().set_input_as_handled()
+
+func open(by_click := false) -> void:
 	var list: Array = items.call()
 	if list.is_empty():
 		return
 	active = true
+	shown = self
+	clicked = by_click
 	Input.vibrate_handheld(20)
+	if not by_click:
+		cancel_press()
+	show_row(list)
+
+func cancel_press() -> void:
 	# the button must not also fire its tap when the finger lifts: move the
 	# pointer away and let go (the same trick as the list scrolling)
 	ignore_synthetic = true
@@ -91,6 +134,7 @@ func open() -> void:
 	up.global_position = away.position
 	get_viewport().push_input(up)
 
+func show_row(list: Array) -> void:
 	layer = CanvasLayer.new()
 	layer.layer = 100
 	get_tree().root.add_child(layer)
@@ -171,7 +215,10 @@ func highlight(pos: Vector2) -> void:
 	chosen = found
 
 func close() -> void:
-	active = false
+	if shown == self:   # not the row of another button
+		active = false
+		shown = null
+	clicked = false
 	if layer != null:
 		layer.queue_free()
 	layer = null

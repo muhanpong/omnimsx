@@ -2,7 +2,8 @@ extends "res://scripts/desktop_tour.gd"
 # Check of cartridges and disks changing places and of each slot's own
 # mapper (OMNIMSX_TOUR=swap): the row dragged by the mouse and by a finger,
 # back again, the next start, a second ROM beside the game. The disk part
-# needs the system ROMs of a machine with two drives (not in CI). Prints
+# needs the system ROMs of a machine with two drives (not in CI). Also SCC+
+# put into a slot by its held or right-clicked row, twice too. Prints
 # "swap ok/FAIL: ..." lines.
 
 const Y8960 := "HRA_Y8960"
@@ -85,6 +86,7 @@ func run(r: Node, d: String) -> void:
 	Omni.scan_library()
 	await cart_test()
 	await mapper_test()
+	await scc_test()
 	await disk_test()
 	print("swap done")
 	root.get_tree().quit()
@@ -196,6 +198,140 @@ func mapper_test() -> void:
 	check("and at the next start", gv.cart_in("carta").get("mapper") == was and gv.cart_in("cartb").get("mapper") == "ASCII16", "%s %s" % [gv.cart_in("carta"), gv.cart_in("cartb")])
 	await leave()
 
+# the right button, or a finger that stays
+func call_row(b: Control, right: bool) -> void:
+	var p := b.get_global_rect().get_center()
+	if not right:
+		await touch(p, "down")
+		await pause(0.6)
+		return
+	for down in [true, false]:
+		var e := InputEventMouseButton.new()
+		e.button_index = MOUSE_BUTTON_RIGHT
+		e.pressed = down
+		e.position = root.get_viewport().get_final_transform() * p
+		e.global_position = e.position
+		Input.parse_input_event(e)
+		await root.get_tree().process_frame
+	await pause(0.1)
+
+func row_texts() -> Array:
+	return Hold.shown.bar.get_children().map(func(b): return b.text) if Hold.shown != null else []
+
+func pick(text: String, right: bool) -> void:
+	var at_row := row_texts().find(text)
+	if at_row == -1:
+		check("the row has " + text, false, row_texts())
+		return
+	var p: Vector2 = Hold.shown.bar.get_child(at_row).get_global_rect().get_center()
+	if right:
+		await mouse(p)
+		await mouse(p, "down")
+		await mouse(p, "up")
+	else:
+		await touch(p)
+		await touch(p, "up")
+	await pause(0.4)
+
+const SCC := "scc+"
+
+func scc_test() -> void:
+	var g := game("Swap")
+	var own: String = g.files[0]
+	Omni.save_game_record(g.key, {"exts": []})
+	await start(g)
+	await pause(0.5)
+	await open_media()
+	await shot("s1-media")
+	# the right button: the row stays, a click elsewhere or Esc puts it away
+	await call_row(grips().cartb.row, true)
+	check("right button: the keys stay", row_texts() == ["SCC+", "다른 확장"] and gv.pages.depth() == 2, row_texts())
+	await shot("s2-right")
+	await mouse(gv.pages.header.get_global_rect().get_center(), "down")
+	await mouse(gv.pages.header.get_global_rect().get_center(), "up")
+	check("a click elsewhere: gone, nothing done", row_texts() == [] and not Hold.active and at("cartb") == "" and gv.pages.depth() == 2)
+	await call_row(grips().cartb.row, true)
+	await key(KEY_ESCAPE)
+	check("Esc: gone, the page stays", row_texts() == [] and not Hold.active and gv.paused and gv.pages.depth() == 2)
+	await call_row(grips().cartb.row, true)
+	await pick("SCC+", true)
+	check("SCC+ in B", at("cartb") == SCC and at("carta") == own and said().contains("리셋"), said())
+	check("in the record", Omni.game_record(g.key).exts == [SCC] and Omni.game_record(g.key).slots == {"game": "carta", SCC: "cartb"}, Omni.game_record(g.key))
+	await shot("s3-in-b")
+	await press("되돌리기")
+	check("and back", at("cartb") == "" and Omni.game_record(g.key).get("exts", []) == [], Omni.game_record(g.key))
+	# held by a finger
+	await open_media()
+	await call_row(grips().cartb.row, false)
+	check("held: the keys too", row_texts() == ["SCC+", "다른 확장"], row_texts())
+	await shot("s4-held")
+	await pick("SCC+", false)
+	check("SCC+ in B by a finger", at("cartb") == SCC, said())
+	# the same one in A as well: the game itself is out, which is not kept
+	await call_row(grips().carta.row, true)
+	check("A can change places too", row_texts() == ["SCC+", "다른 확장", "B와 맞바꾸기"], row_texts())
+	var r: Rect2 = Hold.shown.bar.get_global_rect()
+	check("all of it on the screen", r.position.x >= 0 and r.end.x <= root.get_viewport().get_visible_rect().size.x, r)
+	await pick("SCC+", true)
+	check("SCC+ in A and B", at("carta") == SCC and at("cartb") == SCC, said())
+	check("two of them in the machine", gv.running_extensions() == [SCC, SCC], gv.cmd("list_extensions").result)
+	check("the game is out: its record stays", Omni.game_record(g.key).slots == {"game": "carta", SCC: "cartb"}, Omni.game_record(g.key))
+	await shot("s5-both")
+	gv.pages.push(gv.machine_page())
+	await pause(0.2)
+	await shot("s6-machine")
+	gv.pages.back()
+	gv.media.swap("carta", "cartb")
+	check("two alike change places", at("carta") == SCC and at("cartb") == SCC and said().contains("맞바꿨습니다"), said())
+	gv.media.insert("carta", own)
+	check("the game back in", at("carta") == own and at("cartb") == SCC and Omni.game_record(g.key).exts == [SCC], Omni.game_record(g.key))
+	await leave()
+	await start(g)
+	check("the next start has it", at("carta") == own and at("cartb") == SCC, gv.media.places())
+	await open_media()
+	gv.media.open_slot("cartb")
+	await pause(0.2)
+	await shot("s7-slot-b")
+	gv.pages.push(gv.media.plug_page("cartb"))
+	await pause(0.2)
+	await shot("s8-extensions")
+	gv.media.plug("cartb", "HRA_Y8960")
+	check("another one instead", at("cartb") == "HRA_Y8960" and Omni.game_record(g.key).exts == ["HRA_Y8960"], Omni.game_record(g.key))
+	gv.media.open_slot("cartb")
+	gv.media.eject("cartb")
+	check("out, and out of the record", at("cartb") == "" and Omni.game_record(g.key).exts == [], Omni.game_record(g.key))
+	await leave()
+	# two and the game: a slot expander
+	Omni.save_game_record(g.key, {"exts": [SCC, SCC]})
+	await start(g)
+	await pause(0.3)
+	var where: Dictionary = gv.media.places()
+	check("two from the start", where.size() == 3 and where.has(SCC + "#2") and not gv.toast.text.contains("못했습니다"), "%s %s" % [where, gv.toast.text])
+	await open_media()
+	gv.media.swap(where["game"], where[SCC])
+	var then: Dictionary = gv.media.places()
+	check("the game moved", then["game"] == where[SCC], then)
+	await leave()
+	await start(g)
+	check("each where it was", gv.media.places() == then, "%s %s" % [then, gv.media.places()])
+	gv.set_extension(SCC, false)
+	check("one of them off", gv.running_extensions().count(SCC) == 1 and Omni.game_record(g.key).exts == [SCC], Omni.game_record(g.key))
+	gv.set_extension(SCC, false)
+	check("and the other", gv.running_extensions().count(SCC) == 0 and Omni.game_record(g.key).exts == [], gv.cmd("list_extensions").result)
+	await leave()
+	# the row of keys under the picture
+	Omni.save_game_record(g.key, {"exts": []})
+	await start(g)
+	await pause(1.5)
+	if gv.strip != null and gv.strip.is_visible_in_tree():
+		await call_row(gv.strip.cart, true)
+		check("the key under the picture", row_texts() == ["B에 SCC+"], row_texts())
+		check("its row is beside it", absf(Hold.shown.bar.get_global_rect().position.x - gv.strip.cart.global_position.x) < 40.0, Hold.shown.bar.get_global_rect())
+		await shot("s9-strip")
+		await pick("B에 SCC+", true)
+		check("SCC+ from there", at("cartb") == SCC and gv.paused and gv.pages.title_label.text == "미디어", said())
+	await leave()
+
 func disk_test() -> void:
 	const MACHINE := "Philips_NMS_8255"
 	if not Omni.machine_ready(Omni.machine_by_id(MACHINE)):
@@ -230,6 +366,20 @@ func disk_test() -> void:
 	await leave()
 	await start(g)
 	check("the next start has them so", at("diska") == two and at("diskb") == one)
+	await leave()
+	# no cartridge of its own: SCC+ in both, at the next start too
+	var d := game("Two")
+	if d.is_empty():
+		d = {"key": "two-disk", "title": "Two", "kind": "disk", "files": [two]}
+	Omni.save_game_record(d.key, {"exts": [], "machine": MACHINE})
+	await start(d)
+	await pause(0.3)
+	gv.media.plug("carta", SCC)
+	gv.media.plug("cartb", SCC)
+	check("a disk with SCC+ twice", at("carta") == SCC and at("cartb") == SCC and Omni.game_record(d.key).exts == [SCC, SCC], Omni.game_record(d.key))
+	await leave()
+	await start(d)
+	check("twice at the next start", at("carta") == SCC and at("cartb") == SCC and at("diska") == two, gv.media.places())
 	await leave()
 	# a hard disk hangs on its cartridge
 	var ide := Omni.hdd_extension()
