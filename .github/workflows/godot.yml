@@ -84,7 +84,7 @@ jobs:
       - name: Tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb openbox squashfs-tools libgl1 libegl1 libopengl0 fonts-noto-cjk
+          sudo apt-get install -y --no-install-recommends xvfb openbox squashfs-tools nasm ffmpeg libgl1 libegl1 libopengl0 fonts-noto-cjk
           pip install scons
       - name: MinGW-w64
         if: matrix.target == 'windows'
@@ -119,6 +119,13 @@ jobs:
           esac
           curl -sfL -o t.tpz "$base/Godot_v${GODOT_VERSION}_export_templates.tpz"
           unzip -q -j t.tpz $want templates/version.txt -d "$t" && rm t.tpz
+      - name: Video encoder (cache)
+        if: matrix.target != 'android'
+        uses: actions/cache@v4
+        with:
+          path: |
+            godot/extension/ffmpeg/${{ matrix.target }}
+          key: ffmpeg-${{ matrix.target }}-${{ hashFiles('godot/scripts/build-ffmpeg.sh') }}
       - name: Extension
         run: |
           godot/scripts/build-extension.sh ${{ matrix.target }} template_release
@@ -155,7 +162,7 @@ jobs:
           timeout 300 xvfb-run -a -s '-screen 0 1280x800x24' ~/godot/godot --path godot/app --rendering-driver opengl3 --audio-driver Dummy | tee run-touch.log
           grep -q "own thread: goes on true .*halts true" run-touch.log
           grep -q "jog ok: history again after loading" run-touch.log
-          ! grep "jog FAIL" run-touch.log
+          if grep "jog FAIL" run-touch.log; then exit 1; fi
           grep -q "touch stick: lands from 0.0, redrawn true, border changes 0, 8 directions true, let go from 1.0 to 0.0, held 0" run-touch.log
           grep -q "dead zone: starts at \[15, 40\]" run-touch.log
           grep -q "floating stick: quiet true, left true, right true, back true, home true, held 0, clear of B true, dead zone 50 true" run-touch.log
@@ -165,19 +172,19 @@ jobs:
           mkdir -p shots/advanced home-advanced
           timeout 300 xvfb-run -a -s '-screen 0 1280x800x24' ~/godot/godot --path godot/app --rendering-driver opengl3 --audio-driver Dummy --resolution 412x780 | tee run-advanced.log
           grep -q "advanced ok: all back to default" run-advanced.log
-          ! grep "advanced FAIL" run-advanced.log
+          if grep "advanced FAIL" run-advanced.log; then exit 1; fi
           # saved states: the VDP output and the chips' settings come back
           export OMNIMSX_HOME=$PWD/home-state OMNIMSX_SHOT=$PWD/shots/state OMNIMSX_TOUR=state
           mkdir -p shots/state home-state
           timeout 300 xvfb-run -a -s '-screen 0 1280x800x24' ~/godot/godot --path godot/app --rendering-driver opengl3 --audio-driver Dummy | tee run-state.log
           grep -q "state ok: cartridge out" run-state.log
-          ! grep "state FAIL" run-state.log
+          if grep "state FAIL" run-state.log; then exit 1; fi
           # 화면 크기: 4:3 and whole multiples, as a phone
           export OMNIMSX_HOME=$PWD/home-picture OMNIMSX_SHOT=$PWD/shots/picture OMNIMSX_TOUR=picture OMNIMSX_UI_SCALE=2.625
           mkdir -p shots/picture home-picture
           timeout 300 xvfb-run -a -s '-screen 0 3100x3100x24' ~/godot/godot --path godot/app --rendering-driver opengl3 --audio-driver Dummy --resolution 1080x2340 | tee run-picture.log
           grep -q "picture done" run-picture.log
-          ! grep "picture FAIL" run-picture.log
+          if grep "picture FAIL" run-picture.log; then exit 1; fi
           # buttons, turbo and the Mega Drive pad, upright and sideways
           export OMNIMSX_TOUR=controls OMNIMSX_UI_SCALE=2
           for size in 824x1830 1830x824; do
@@ -185,14 +192,14 @@ jobs:
             mkdir -p "$OMNIMSX_HOME" "$OMNIMSX_SHOT"
             timeout 300 xvfb-run -a -s '-screen 0 1900x1900x24' ~/godot/godot --path godot/app --rendering-driver opengl3 --audio-driver Dummy --resolution $size | tee run-controls.log
             grep -q "controls ok: MSX joystick again" run-controls.log
-            ! grep "controls FAIL" run-controls.log
+            if grep "controls FAIL" run-controls.log; then exit 1; fi
           done
           # games on several disks: which files are one game (the drive itself needs system ROMs)
           export OMNIMSX_HOME=$PWD/home-disks OMNIMSX_SHOT=$PWD/shots/disks OMNIMSX_TOUR=disks
           mkdir -p shots/disks home-disks
           timeout 300 xvfb-run -a -s '-screen 0 1900x1900x24' ~/godot/godot --path godot/app --rendering-driver opengl3 --audio-driver Dummy --resolution 824x1830 | tee run-disks.log
           grep -q "disks done" run-disks.log
-          ! grep "disks FAIL" run-disks.log
+          if grep "disks FAIL" run-disks.log; then exit 1; fi
           # the letters in front of long lists, upright and sideways
           export OMNIMSX_TOUR=index OMNIMSX_UI_SCALE=2
           for size in 824x1830 1830x824; do
@@ -200,7 +207,7 @@ jobs:
             mkdir -p "$OMNIMSX_HOME" "$OMNIMSX_SHOT"
             timeout 300 xvfb-run -a -s '-screen 0 1900x1900x24' ~/godot/godot --path godot/app --rendering-driver opengl3 --audio-driver Dummy --resolution $size | tee run-index.log
             grep -q "index done" run-index.log
-            ! grep "index FAIL" run-index.log
+            if grep "index FAIL" run-index.log; then exit 1; fi
           done
           # a computer's own: window, keys, mouse, openMSX folder, the earlier app's records
           unset OMNIMSX_TOUCH OMNIMSX_UI_SCALE
@@ -208,32 +215,45 @@ jobs:
           mkdir -p shots/desktop desktop/home
           timeout 300 xvfb-run -a -s '-screen 0 1920x1080x24' sh -c 'openbox & sleep 2; exec ~/godot/godot --path godot/app --rendering-driver opengl3 --audio-driver Dummy' | tee run-desktop.log
           grep -q "desktop done" run-desktop.log
-          ! grep "desktop FAIL" run-desktop.log
+          if grep "desktop FAIL" run-desktop.log; then exit 1; fi
           # cartridges changing places by a drag, a mapper for each slot
           export OMNIMSX_HOME=$PWD/home-swap OMNIMSX_SHOT=$PWD/shots/swap OMNIMSX_TOUR=swap
           mkdir -p shots/swap home-swap
           timeout 300 xvfb-run -a -s '-screen 0 1920x1080x24' sh -c 'openbox & sleep 2; exec ~/godot/godot --path godot/app --rendering-driver opengl3 --audio-driver Dummy' | tee run-swap.log
           grep -q "swap done" run-swap.log
-          ! grep "swap FAIL" run-swap.log
+          if grep "swap FAIL" run-swap.log; then exit 1; fi
           # again at a phone's size and density, by touch
           export OMNIMSX_HOME=$PWD/home-swap-phone OMNIMSX_SHOT=$PWD/shots/swap-phone XDG_DATA_HOME=$PWD/data-swap-phone
           mkdir -p shots/swap-phone home-swap-phone data-swap-phone
           OMNIMSX_TOUCH=1 OMNIMSX_UI_SCALE=2.625 timeout 300 xvfb-run -a -s '-screen 0 2400x2400x24' ~/godot/godot --path godot/app --rendering-driver opengl3 --audio-driver Dummy --resolution 1080x2340 | tee run-swap-phone.log
           grep -q "swap done" run-swap-phone.log
-          ! grep "swap FAIL" run-swap-phone.log
+          if grep "swap FAIL" run-swap-phone.log; then exit 1; fi
           unset XDG_DATA_HOME
           # what a saved state brings back: the other slot's ROM, the disks' contents
           export OMNIMSX_HOME=$PWD/home-saves OMNIMSX_SHOT=$PWD/shots/saves OMNIMSX_TOUR=saves
           mkdir -p shots/saves home-saves
           timeout 300 xvfb-run -a -s '-screen 0 1920x1080x24' sh -c 'openbox & sleep 2; exec ~/godot/godot --path godot/app --rendering-driver opengl3 --audio-driver Dummy' | tee run-saves.log
           grep -q "saves done" run-saves.log
-          ! grep "saves FAIL" run-saves.log
+          if grep "saves FAIL" run-saves.log; then exit 1; fi
+          # 녹화: videos of the game, on a computer and at a phone's size, and what is in them
+          export OMNIMSX_HOME=$PWD/home-record OMNIMSX_SHOT=$PWD/shots/record OMNIMSX_TOUR=record
+          mkdir -p shots/record home-record
+          timeout 300 xvfb-run -a -s '-screen 0 1920x1080x24' sh -c 'openbox & sleep 2; exec ~/godot/godot --path godot/app --rendering-driver opengl3 --audio-driver Dummy' | tee run-record.log
+          grep -q "record done" run-record.log
+          if grep "record FAIL" run-record.log; then exit 1; fi
+          python3 godot/scripts/check-recording.py home-record/videos
+          export OMNIMSX_HOME=$PWD/home-record-phone OMNIMSX_SHOT=$PWD/shots/record-phone
+          mkdir -p shots/record-phone home-record-phone
+          OMNIMSX_TOUCH=1 OMNIMSX_UI_SCALE=2 timeout 300 xvfb-run -a -s '-screen 0 1900x1900x24' ~/godot/godot --path godot/app --rendering-driver opengl3 --audio-driver Dummy --resolution 824x1830 | tee run-record-phone.log
+          grep -q "record done" run-record-phone.log
+          if grep "record FAIL" run-record-phone.log; then exit 1; fi
+          python3 godot/scripts/check-recording.py home-record-phone/videos
           # what is one item of the library, at a phone's size
           export OMNIMSX_HOME=$PWD/home-group OMNIMSX_SHOT=$PWD/shots/group OMNIMSX_TOUR=group XDG_DATA_HOME=$PWD/data-group
           mkdir -p shots/group home-group data-group
           OMNIMSX_TOUCH=1 OMNIMSX_UI_SCALE=2.625 timeout 300 xvfb-run -a -s '-screen 0 2400x2400x24' ~/godot/godot --path godot/app --rendering-driver opengl3 --audio-driver Dummy --resolution 1080x2340 | tee run-group.log
           grep -q "group done" run-group.log
-          ! grep "group FAIL" run-group.log
+          if grep "group FAIL" run-group.log; then exit 1; fi
           unset XDG_DATA_HOME
       - uses: actions/upload-artifact@v4
         if: matrix.target == 'linux'
@@ -312,6 +332,9 @@ jobs:
     runs-on: ubuntu-24.04
     continue-on-error: true
     steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - uses: actions/download-artifact@v4
         with:
           name: omnimsx-godot-${{ github.sha }}-apk
@@ -337,6 +360,8 @@ jobs:
             adb exec-out screencap -p > screen.png || true
             adb logcat -d > logcat.txt
             grep -E "openMSX|godot|OmniMSX|DEBUG|FATAL|libc|tour|cmd |load ok|autosave" logcat.txt | tail -300 || true
+            adb shell am force-stop io.github.muhanpong.omnimsx.godot
+            bash godot/scripts/record-on-emulator.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -344,3 +369,6 @@ jobs:
           path: |
             logcat.txt
             screen.png
+            logcat-record.txt
+            screen-record.png
+            videos/

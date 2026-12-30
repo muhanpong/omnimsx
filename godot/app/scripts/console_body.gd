@@ -16,6 +16,7 @@ var strip: VBoxContainer
 var panel: PanelContainer
 var toggles: HBoxContainer
 var picks: HBoxContainer    # one key per disk, in the place of the toggles (DiskChange)
+var crowded := false        # all four of them
 var menu_toggle: Button
 var keys_toggle: Button
 var sticky := {}  # modifier keycode -> Button, held until the next key
@@ -56,12 +57,16 @@ func _ready() -> void:
 	toggles.add_child(keys_toggle)
 	var disk_key := toggle_look("floppy", "디스크")
 	toggles.add_child(disk_key)
+	var stop_key := toggle_look("stop", "")
+	stop_key.visible = false
+	toggles.add_child(stop_key)
 	strip.add_child(toggles)
 	picks = HBoxContainer.new()
 	picks.add_theme_constant_override("separation", 8)
 	picks.visible = false
 	strip.add_child(picks)
 	gv.disks.attach(disk_key, false)
+	gv.recording.attach(stop_key)
 	panel = PanelContainer.new()
 	panel.add_theme_stylebox_override("panel", UI.screen_box(14, 10))
 	add_child(panel)
@@ -69,10 +74,20 @@ func _ready() -> void:
 	gv.controls.changed.connect(mark_keys)
 	gv.disks.update()
 
-# three keys in the row: the disk's keeps its picture, the others their words
-func show_disk_key(on: bool) -> void:
-	menu_toggle.icon = null if on else UI.tex("more")
-	keys_toggle.icon = null if on else UI.tex("keyboard")
+# more than two keys in the row: the disk's and the recording's keep their
+# picture, the others their words
+func fit_toggles() -> void:
+	var there := toggles.get_children().filter(func(b): return b.visible).size()
+	menu_toggle.icon = null if there > 2 else UI.tex("more")
+	keys_toggle.icon = null if there > 2 else UI.tex("keyboard")
+	if there > 3 != crowded:
+		crowded = there > 3
+		for b: Button in toggles.get_children():
+			UI.keycap(b, UI.KEY_TOP, 12, UI.KEY_LIP, 6 if crowded else 12)
+			b.add_theme_font_size_override("font_size", 14 if crowded or b == gv.recording.key else 16)
+		if gv.recording.key != null:
+			gv.recording.key.custom_minimum_size.x = 74 if crowded else 86   # a phone 320 wide
+		gv.disks.update.call_deferred()   # its words are shorter then
 
 func place(top: float, bottom: float) -> void:
 	top_y = top
@@ -219,11 +234,13 @@ func show_panel(which: String) -> void:
 		layout_panel()
 		gv.handheld.call_deferred()   # the jog shuttle may have to make room
 
-# would the open keyboard have room if the body started at this height?
+# would the keys, and the open keyboard, have room if the body started at this
+# height? (a Mega Drive pad reaches higher than A and B)
 func fits(top: float, bottom: float) -> bool:
+	var y := top + 12 + strip.get_combined_minimum_size().y
 	if Omni.settings.get("portrait_panel", "") == "":
-		return true
-	var y := top + 12 + strip.get_combined_minimum_size().y + 10
+		return y <= bottom + 8
+	y += 10
 	return bottom - y - 8 >= panel.get_combined_minimum_size().y
 
 func quick_menu() -> Control:

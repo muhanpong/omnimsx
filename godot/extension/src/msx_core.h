@@ -61,6 +61,14 @@ public:
 	int64_t get_frame_count() const { return frames_played; }
 	Ref<ImageTexture> get_texture() const { return texture; }
 	void set_audio_playback(const Ref<AudioStreamGeneratorPlayback>& p);
+	// 녹화: the frames and the sound of play, into an MP4 (recorder.h). Not
+	// what run_frame(s) and start_job make. On Android the app starts
+	// OmniRecorder right after start_recording().
+	bool can_record() const;
+	bool start_recording(const String& path);
+	void fail_recording(const String& why);
+	Dictionary stop_recording(int timeout_ms);  // waits: {ok, error, seconds, frames, dropped}
+	Dictionary get_recording() const;           // {on, seconds, dropped}
 	double get_fps() const;
 	double get_sample_rate() const;
 	Dictionary get_audio_stats() const;
@@ -99,6 +107,7 @@ protected:
 	static void _bind_methods();
 
 private:
+	bool recording = false;  // this frame goes to the recorder; the core's thread only
 	// on the core's thread
 	bool do_start(const String& core_path, const String& content);
 	void do_stop();

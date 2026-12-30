@@ -13,6 +13,7 @@ const SCREEN_MODES := [["sharp", "선명"], ["smooth", "부드럽게"], ["scanli
 var game: Dictionary
 var media: GameMedia
 var disks: DiskChange
+var recording: Recording
 var core: MsxCore
 var screen: Picture
 var body: Control
@@ -51,6 +52,7 @@ func _init(g: Dictionary) -> void:
 	game = g
 	media = GameMedia.new(self)
 	disks = DiskChange.new(self)
+	recording = Recording.new(self)
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -98,6 +100,7 @@ func _ready() -> void:
 			["자동 회전", func(): pick_orientation("auto")]])
 		add_child(rotate_button)
 		place_rotate_button()
+	recording.build_button()
 
 	toast = UI.label("", 15, UI.FG)
 	var ts := UI.box(Color(UI.SURFACE2, 0.94), 12, UI.LINE_STRONG, 16)
@@ -159,6 +162,7 @@ func _exit_tree() -> void:
 		get_window().files_dropped.disconnect(on_drop)
 	if running:
 		# window closed or app quit with the game on: keep it like "나가기"
+		recording.stop()
 		cmd("savestate " + Omni.autosave_name(game.key))
 		core.stop()
 		running = false
@@ -177,6 +181,8 @@ func _notification(what: int) -> void:
 		# process ended out there is not shown as a crash
 		if not paused:
 			set_paused(true)
+		if recording.on:
+			recording.finish()   # the phone may take the encoder away
 		cmd("savestate " + Omni.autosave_name(game.key))
 		cmd("store_machine_status -wait")   # on disk before the copy
 		StateMedia.settle()
@@ -233,7 +239,7 @@ func start_core() -> void:
 	controls.changed.connect(func(): handheld.call_deferred())
 	if DisplayServer.is_touchscreen_available() or OS.get_environment("OMNIMSX_TOUCH") != "":
 		touch = TouchPad.new(controls)
-		touch.keep_clear = disks.covers
+		touch.keep_clear = func(p): return disks.covers(p) or recording.covers(p)
 		touch.flicking.connect(show_flick)
 		touch.flicked.connect(flicked)
 		add_child(touch)
@@ -356,6 +362,7 @@ func _process(delta: float) -> void:
 		gamepad.poll()
 		core.advance(delta * speed * (FAST if fast else 1.0))
 	disks.tick(delta)
+	recording.tick(delta)
 	autosave(delta)
 	core.update_texture()
 	if screen.texture == null and core.get_texture():
@@ -524,6 +531,11 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 			return
 	if event is InputEventKey and not event.echo:
+		if desktop != null and event.keycode == KEY_F10 and event.shift_pressed and event.pressed:
+			release_input()   # Shift was the MSX's until now
+			recording.toggle()
+			get_viewport().set_input_as_handled()
+			return
 		if event.keycode == KEY_F10 and event.pressed:
 			set_paused(not paused)
 			get_viewport().set_input_as_handled()
@@ -793,7 +805,7 @@ func _input(event: InputEvent) -> void:
 			return
 		if rotate_button != null and rotate_button.get_global_rect().has_point(event.position):
 			return
-		if disks.covers(event.position):
+		if disks.covers(event.position) or recording.covers(event.position):
 			return
 		if console != null and console.visible and console.covers(event.position):
 			return
@@ -854,6 +866,7 @@ func root_page() -> Dictionary:
 		"related": func():
 			var exts := running_extensions().filter(func(id): return id != Omni.EXPANDER)
 			return [["저장 목록", func(): pages.push(SavedStates.page(self))],
+				["녹화 영상", func(): pages.push(Recording.list_page(pages))] if recording.possible() else null,
 				["미디어", func(): pages.push(media_page()), ("디스크 " + media.name_in("diska")) if media.has_slot("diska") else ""],
 				["화면", func(): pages.push(screen_page()), screen_mode_name()],
 				["기계", func(): pages.push(machine_page()), ("확장 %d개" % exts.size()) if not exts.is_empty() else ""],
@@ -1011,6 +1024,8 @@ func build_root(body: VBoxContainer) -> void:
 			set_paused(false)
 			set_fast(true)))
 		row.add_child(UI.tile("camera", "스크린샷", false, screenshot))
+	if recording.possible():
+		row.add_child(UI.tile("stop" if recording.on else "record", "녹화 끝 " + Recording.clock(recording.seconds()) if recording.on else "녹화", false, recording.toggle))
 	row.add_child(UI.tile("exit", "나가기", false, exit_game))
 	body.add_child(row)
 	if desktop != null:
@@ -1106,6 +1121,7 @@ func set_paused(p: bool) -> void:
 		console.visible = not p and is_portrait()
 	disks.close()
 	disks.update()
+	recording.update()
 	if p:
 		status_label.text = ""
 		pages.reset(root_page())
@@ -1177,6 +1193,7 @@ func load_named(state: String, called := "") -> void:
 
 func exit_game() -> void:
 	if running:
+		recording.stop()
 		cmd("savestate " + Omni.autosave_name(game.key))
 		core.stop()
 		running = false
@@ -1550,6 +1567,7 @@ func build_game_machine(body: VBoxContainer, need := "") -> void:
 			restart()))
 
 func restart() -> void:
+	recording.stop()
 	core.stop()
 	running = false
 	Omni.game_running = false
@@ -1685,6 +1703,7 @@ func fit_height() -> void:
 	disks.place(false, side, JogShuttle.HEIGHT + 12.0 if jog_fits else 16.0)
 
 func handheld() -> void:
+	recording.settle.call_deferred()   # when all else has its place
 	# a short screen (phone held sideways) gets the menu at full height,
 	# else the tiles would be cut off under the picture
 	if sheet != null:

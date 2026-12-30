@@ -404,3 +404,16 @@ static func section(text: String) -> Label:
 	var l := label(text, 13, MUTE)
 	l.add_theme_constant_override("line_spacing", 0)
 	return l
+
+# a row that acts on the second press
+static func confirm_row(text: String, sub: String, act: Callable) -> Button:
+	var r := row(text, sub, "", Callable())
+	r.disabled = false
+	var armed := [false]
+	r.pressed.connect(func():
+		if not armed[0]:
+			armed[0] = true
+			(r.get_child(0).get_child(0).get_child(0) as Label).text = "한 번 더 누르면 지웁니다"
+			return
+		act.call())
+	return r

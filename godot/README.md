@@ -30,6 +30,16 @@ openMSX 코어는 포크 [`master`](https://github.com/muhanpong/openMSX-maxiwam
 - 창에서는 그림 아래에 자리를 따로 잡습니다(높이 40, 창 크기는 `Desktop.strip_px()`만큼 큼). 전체 화면에서는 그림 위에 겹치고 마우스와 함께 나왔다 사라집니다.
 - 끄기는 메뉴 › 화면 › 그림 아래 버튼 줄(`settings.json`의 `strip`). 끄면 예전처럼 오른쪽 아래 메뉴 버튼이 나옵니다.
 
+### 녹화
+
+게임의 그림과 소리를 MP4(H.264, AAC, 1280×960)로 만듭니다. 화면을 찍는 것이 아니라 코어가 만든 프레임과 소리를 그대로 받으므로 버튼, 메뉴, 화면 효과는 들어가지 않습니다.
+
+- `extension/src/recorder.h`: 코어 스레드가 `do_play_frame`에서 프레임과 소리를 줄에 넣고, 인코더가 자기 스레드에서 꺼내 씁니다. 시각은 MSX의 시계(프레임 수)라서 메뉴를 열거나 멈춘 동안은 영상에 없고, 휴대폰이 느려도 영상은 제 빠르기입니다. 조그로 되감는 중의 장면도 들어가지 않습니다. 인코더가 60장 넘게 밀리면 그림만 버리고 소리는 버리지 않습니다.
+- 컴퓨터: `recorder_ffmpeg.cpp`. x264와 FFmpeg의 필요한 부분만 `scripts/build-ffmpeg.sh`가 정적으로 만들어 확장에 넣습니다 (`build-extension.sh`가 부름, nasm 필요). 둘 다 GPL로 씁니다.
+- Android: `OmniRecorder.java`가 휴대폰의 인코더(MediaCodec)를 쓰고, `recorder_android.cpp`에서 프레임을 가져갑니다. 1280×960이 안 되면 640×480.
+- 앱: `app/scripts/recording.gd`. 파일은 사용자 폴더의 `videos/<게임>_<날짜>.mp4`이고, 만드는 동안은 `.part`입니다. Android는 앱 내부에서 만들어 끝나면 폴더로 옮깁니다.
+- 시험: `OMNIMSX_TOUR=record` (`scripts/record_tour.gd`)가 테두리를 번쩍이며 같은 순간에 소리를 내고, `scripts/check-recording.py <videos 폴더>`가 영상에서 둘의 시각을 비교합니다 (ffmpeg 필요). Android 인코더는 CI의 에뮬레이터에서 `scripts/record-on-emulator.sh`가 같은 시험을 합니다.
+
 ### 긴 목록의 글자 색인
 
 `scripts/az_index.gd`. 이름순 목록이 20줄 이상이면 목록 왼쪽에 `#` `0` `A`~`Z` `ㄱ`~`ㅎ` `あ` 중 목록에 있는 글자만 세로로 놓습니다. 누르면 그 글자로 가고, 누른 채 밀면 훑습니다. 맨 위 화살표는 페이지 처음입니다.
@@ -111,7 +121,7 @@ Tauri 앱과 같은 나눔입니다.
 0.4.34부터 데스크톱도 이 앱입니다 (예전 Tauri 앱은 openMSX를 다른 창으로 띄웠습니다). 데스크톱에만 있는 것은 `Desktop.on()`일 때만 켜집니다.
 
 - 창 (`scripts/desktop.gd`): 크기와 자리를 기억하고, 게임 중에는 제목줄을 숨깁니다 (Alt+끌기로 옮기고, 가장자리로 크기를 바꿈). 메뉴 › 화면에서 1.5~4배와 전체 화면을 고릅니다. 가만히 두면 포인터와 메뉴 버튼이 사라집니다. `settings.json`의 `window`, `titlebar`, `ui_size`.
-- 키 (목록은 `Desktop.KEYS`, 앱에서는 정보와 게임 메뉴의 "단축키"): openMSX의 기본 키를 따릅니다. Pause 일시정지, F9 빨리감기(4배), PageUp·PageDown 1초씩 되감기·앞으로, F12 음소거, PrtSc 스크린샷, F11·Alt+Enter 전체 화면, Alt+F8·Alt+F7 저장·불러오기. 앱이 더한 것은 F6·Shift+F6 저장·불러오기, Shift+F9 일시정지, Shift+F12 스크린샷, F10 메뉴(openMSX는 콘솔), Esc 메뉴 안에서 뒤로. 모두 MSX가 쓰지 않는 키입니다.
+- 키 (목록은 `Desktop.KEYS`, 앱에서는 정보와 게임 메뉴의 "단축키"): openMSX의 기본 키를 따릅니다. Pause 일시정지, F9 빨리감기(4배), PageUp·PageDown 1초씩 되감기·앞으로, F12 음소거, PrtSc 스크린샷, Shift+F10 녹화, F11·Alt+Enter 전체 화면, Alt+F8·Alt+F7 저장·불러오기. 앱이 더한 것은 F6·Shift+F6 저장·불러오기, Shift+F9 일시정지, Shift+F12 스크린샷, F10 메뉴(openMSX는 콘솔), Esc 메뉴 안에서 뒤로. 모두 MSX가 쓰지 않는 키입니다.
 - 저장: 2분마다 자동 저장, 메뉴의 "저장 목록"(`scripts/saved_states.gd`)에 여러 개 (`<게임>_1`, `_2`, …). 불러오기 직전 상태는 `_undo`.
 - MSX 마우스: 메뉴 › 조작에서 포트 1에 꽂습니다. 게임 화면을 누르면 포인터가 MSX로 들어가고 F10으로 나옵니다. 코어에 한 단계를 주면 MSX에서는 두 점을 움직입니다 (`MOUSE_PER_DOT`).
 - 기존 openMSX 폴더 (`scripts/openmsx_home.gd`, 정보 › 기존 openMSX 폴더): 시스템 ROM과 게임을 있는 자리에서 읽거나 복사합니다. 그 폴더에는 쓰지 않습니다.

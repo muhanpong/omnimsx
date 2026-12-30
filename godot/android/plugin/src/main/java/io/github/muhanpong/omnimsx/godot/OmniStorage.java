@@ -484,6 +484,74 @@ public final class OmniStorage {
         }
     }
 
+    // ---- recordings ------------------------------------------------------
+    // Videos are big, and only the user and other apps look at them: they
+    // are moved into the folder ("videos") and not kept in the mirror.
+
+    public static final String VIDEOS = "videos";
+
+    /** Moves the finished videos of 'local' into the folder; whether all went. */
+    public static boolean moveVideos(Context c, File local) {
+        File[] files = local.listFiles((d, name) -> name.endsWith(".mp4"));
+        if (files == null || files.length == 0) return true;
+        boolean all = true;
+        try (Held h = hold(c)) {
+            if (!hasAccess(c)) return false;
+            ContentResolver r = c.getContentResolver();
+            Uri t = tree(c);
+            String dir = dirId(r, t, VIDEOS, true);
+            if (dir == null) return false;
+            for (File f : files) {
+                Uri dst = null;
+                boolean ok = false;
+                try {
+                    dst = DocumentsContract.createDocument(r, DocumentsContract.buildDocumentUriUsingTree(t, dir), "video/mp4", f.getName());
+                    if (dst != null) {
+                        try (InputStream in = new FileInputStream(f); OutputStream out = r.openOutputStream(dst, "wt")) {
+                            copy(in, out);
+                        }
+                        ok = sizeOf(r, dst) == f.length();
+                    }
+                } catch (Exception ex) {
+                    Log.w(TAG, "video " + f.getName(), ex);
+                }
+                if (ok) {
+                    f.delete();
+                    continue;
+                }
+                all = false;   // stays here, for another try
+                if (dst != null) try { DocumentsContract.deleteDocument(r, dst); } catch (Exception ignored) { }
+            }
+        }
+        return all;
+    }
+
+    private static long sizeOf(ContentResolver r, Uri doc) {
+        try (Cursor cur = r.query(doc, new String[] { Document.COLUMN_SIZE }, null, null, null)) {
+            return cur != null && cur.moveToFirst() && !cur.isNull(0) ? cur.getLong(0) : -1;
+        } catch (Exception ex) {
+            return -1;
+        }
+    }
+
+    /** The folder's videos. */
+    public static List<Entry> videos(Context c) {
+        List<Entry> out = new ArrayList<>();
+        if (!hasAccess(c)) return out;
+        String id = dirId(c.getContentResolver(), tree(c), VIDEOS, false);
+        if (id != null) for (Entry e : children(c.getContentResolver(), tree(c), id)) {
+            if (!e.isDir() && e.name.endsWith(".mp4")) out.add(e);
+        }
+        return out;
+    }
+
+    public static Uri videoUri(Context c, String name) {
+        for (Entry e : videos(c)) {
+            if (e.name.equals(name)) return DocumentsContract.buildDocumentUriUsingTree(tree(c), e.id);
+        }
+        return null;
+    }
+
     // ---- software list ---------------------------------------------------
 
     public static final class Media {

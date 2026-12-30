@@ -1,3 +1,4 @@
 godot-cpp/
 *.os
 .sconsign.dblite
+ffmpeg/

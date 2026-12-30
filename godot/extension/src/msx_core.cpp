@@ -1,6 +1,7 @@
 #include "msx_core.h"
 #include "emu_thread.h"
 #include "libretro.h"
+#include "recorder.h"
 
 #include <string>
 #include <cstdio>
@@ -40,6 +41,7 @@ static const char* dlerror() {
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdarg>
 #include <cstdint>
 #include <deque>
@@ -458,7 +460,10 @@ static int64_t us_since(SteadyClock::time_point t0) {
 
 void MsxCore::do_play_frame() {
 	const auto t0 = SteadyClock::now();
+	recording = Recorder::get().is_on();
 	do_frame();
+	if (recording) Recorder::get().frame_done(fps);
+	recording = false;
 	const int64_t us = us_since(t0);
 	++frames_played;
 	++perf_count;
@@ -575,6 +580,34 @@ Dictionary MsxCore::command(const String& tcl) {
 	out["ok"] = ok;
 	out["result"] = String::utf8(result.c_str());
 	return out;
+}
+
+bool MsxCore::can_record() const { return Recorder::available(); }
+
+bool MsxCore::start_recording(const String& path) {
+	return loaded && Recorder::available()
+		&& Recorder::get().begin(path.utf8().get_data(), fps, (int)std::lround(sample_rate.load()));
+}
+
+void MsxCore::fail_recording(const String& why) { Recorder::get().fail(why.utf8().get_data()); }
+
+Dictionary MsxCore::stop_recording(int timeout_ms) {
+	const Recorder::Result r = Recorder::get().finish(timeout_ms);
+	Dictionary d;
+	d["ok"] = r.ok;
+	d["error"] = String::utf8(r.error.c_str());
+	d["seconds"] = r.seconds;
+	d["frames"] = r.frames;
+	d["dropped"] = r.dropped;
+	return d;
+}
+
+Dictionary MsxCore::get_recording() const {
+	Dictionary d;
+	d["on"] = Recorder::get().is_on();
+	d["seconds"] = Recorder::get().seconds();
+	d["dropped"] = Recorder::get().dropped();
+	return d;
 }
 
 double MsxCore::get_fps() const { return fps; }
@@ -739,6 +772,7 @@ void MsxCore::on_video(const void* data, unsigned w, unsigned h, size_t pitch) {
 			*dst++ = (p >> 16) & 0xff; *dst++ = (p >> 8) & 0xff; *dst++ = p & 0xff; *dst++ = 0xff;
 		}
 	}
+	if (recording) Recorder::get().picture(work.pixels, work.w, work.h);
 	std::lock_guard lock(frame_mutex);
 	std::swap(work, ready);
 	ready_new = true;
@@ -771,6 +805,7 @@ void MsxCore::set_audio_playback(const Ref<AudioStreamGeneratorPlayback>& p) {
 
 size_t MsxCore::on_audio(const int16_t* data, size_t frames) {
 	audio_in += (int64_t)frames;
+	if (recording) Recorder::get().sound(data, frames);
 	for (size_t i = 0; i < 2 * frames; ++i) {
 		int v = data[i] < 0 ? -(int)data[i] : data[i];
 		if (v > audio_peak) audio_peak = v;
@@ -838,6 +873,11 @@ void MsxCore::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("clear_options"), &MsxCore::clear_options);
 	ClassDB::bind_method(D_METHOD("get_texture"), &MsxCore::get_texture);
 	ClassDB::bind_method(D_METHOD("set_audio_playback", "playback"), &MsxCore::set_audio_playback);
+	ClassDB::bind_method(D_METHOD("can_record"), &MsxCore::can_record);
+	ClassDB::bind_method(D_METHOD("start_recording", "path"), &MsxCore::start_recording);
+	ClassDB::bind_method(D_METHOD("fail_recording", "why"), &MsxCore::fail_recording);
+	ClassDB::bind_method(D_METHOD("stop_recording", "timeout_ms"), &MsxCore::stop_recording);
+	ClassDB::bind_method(D_METHOD("get_recording"), &MsxCore::get_recording);
 	ClassDB::bind_method(D_METHOD("get_fps"), &MsxCore::get_fps);
 	ClassDB::bind_method(D_METHOD("get_sample_rate"), &MsxCore::get_sample_rate);
 	ClassDB::bind_method(D_METHOD("get_audio_stats"), &MsxCore::get_audio_stats);
