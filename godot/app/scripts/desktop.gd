@@ -11,7 +11,9 @@ extends Node
 
 const LINES := Vector2i(320, 240)   # the window at 1배
 const LEAST := Vector2i(480, 360)
-const EDGE := 6.0                   # of a window without a title bar, pixels
+const EDGE := 12.0                  # of a window without a title bar, app units
+const ROW_EDGE := 8.0               # and beside the row's keys, up to them
+const CORNER := 28.0                # so long at a corner
 const REST := 2.5                   # seconds until the pointer hides
 const UI_SIZES := [[0, "자동"], [100, "100%"], [125, "125%"], [150, "150%"], [200, "200%"]]
 
@@ -21,6 +23,8 @@ var still := 0.0            # seconds since the mouse moved
 var dirty := 0.0            # the window changed: seconds until it is written
 var windowed := Rect2i()    # its place while neither maximized nor full screen
 var before_full := Window.MODE_WINDOWED
+var frame: Control          # shows where the bare window ends (draw_frame)
+var hot := -1               # the edge the mouse is on
 
 static func on() -> bool:
 	return not OS.has_feature("mobile") and OS.get_environment("OMNIMSX_TOUCH") == "" and OS.get_environment("OMNIMSX_UI_SCALE") == ""
@@ -36,7 +40,30 @@ func _ready() -> void:
 	if remember:
 		restore()
 	windowed = Rect2i(win.position, win.size)
-	win.size_changed.connect(func(): dirty = 1.0)
+	win.size_changed.connect(resized)
+	var layer := CanvasLayer.new()
+	layer.layer = 80
+	add_child(layer)
+	frame = Control.new()
+	frame.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	frame.visible = false
+	frame.draw.connect(draw_frame)
+	layer.add_child(frame)
+
+# dragged by an edge: the row says how large the picture is now
+func resized() -> void:
+	dirty = 1.0
+	var gv: GameView = app.game_view
+	if hot == -1 or gv == null or not gv.running or not gv.strip_on():
+		return
+	await get_tree().process_frame   # the picture takes its place first
+	if is_instance_valid(gv) and gv.strip_on():
+		gv.strip.say("그림 %.1f배" % (gv.screen.drawn_px.size.y / float(maxi(1, gv.screen.plan_now.get("dots", Picture.DOTS).y))))
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_MOUSE_EXIT:
+		set_hot(-1)
 
 # --- place and size ----------------------------------------------------------
 
@@ -147,6 +174,7 @@ func apply_title() -> void:
 	if win.borderless != bare:
 		win.borderless = bare
 	if not bare:
+		set_hot(-1)
 		Input.set_default_cursor_shape(Input.CURSOR_ARROW)
 
 # which edge of the bare window the mouse is on, or -1
@@ -154,13 +182,56 @@ func edge_at(p: Vector2) -> int:
 	var win := get_window()
 	if not win.borderless or win.mode != Window.MODE_WINDOWED:
 		return -1
-	var l := p.x < EDGE
-	var r := p.x >= win.size.x - EDGE
-	if p.y < EDGE:
+	var row := strip_px()
+	var near: float = (ROW_EDGE if row > 0 and p.y >= win.size.y - row else EDGE) * app.ui_scale
+	var top := p.y < near
+	var low := p.y >= win.size.y - near
+	var l := p.x < near
+	var r := p.x >= win.size.x - near
+	# a corner is easier to hit than its few pixels: along both of its edges
+	var far: float = CORNER * app.ui_scale
+	if top or low:
+		l = p.x < far
+		r = p.x >= win.size.x - far
+	elif l or r:
+		top = p.y < far
+		low = p.y >= win.size.y - far
+	if top:
 		return DisplayServer.WINDOW_EDGE_TOP_LEFT if l else (DisplayServer.WINDOW_EDGE_TOP_RIGHT if r else DisplayServer.WINDOW_EDGE_TOP)
-	if p.y >= win.size.y - EDGE:
+	if low:
 		return DisplayServer.WINDOW_EDGE_BOTTOM_LEFT if l else (DisplayServer.WINDOW_EDGE_BOTTOM_RIGHT if r else DisplayServer.WINDOW_EDGE_BOTTOM)
 	return DisplayServer.WINDOW_EDGE_LEFT if l else (DisplayServer.WINDOW_EDGE_RIGHT if r else -1)
+
+func set_hot(edge: int) -> void:
+	if hot != edge:
+		hot = edge
+		if frame != null:
+			frame.queue_redraw()
+
+# A window without a title bar has nothing around it, and beside the picture
+# it is black: a thin line shows where it ends while the mouse moves, and the
+# edge or corner that a drag would take is bright.
+func draw_frame() -> void:
+	var s := frame.size
+	frame.draw_rect(Rect2(Vector2.ZERO, s).grow(-0.5), Color(UI.FG, 0.35), false, 1.0)
+	var thick := 3.0
+	var left := Rect2(0, 0, thick, s.y)
+	var right := Rect2(s.x - thick, 0, thick, s.y)
+	var top := Rect2(0, 0, s.x, thick)
+	var low := Rect2(0, s.y - thick, s.x, thick)
+	var short := Vector2(CORNER, CORNER)
+	var parts := []
+	match hot:
+		DisplayServer.WINDOW_EDGE_LEFT: parts = [left]
+		DisplayServer.WINDOW_EDGE_RIGHT: parts = [right]
+		DisplayServer.WINDOW_EDGE_TOP: parts = [top]
+		DisplayServer.WINDOW_EDGE_BOTTOM: parts = [low]
+		DisplayServer.WINDOW_EDGE_TOP_LEFT: parts = [left, top].map(func(r): return r.intersection(Rect2(Vector2.ZERO, short)))
+		DisplayServer.WINDOW_EDGE_TOP_RIGHT: parts = [right, top].map(func(r): return r.intersection(Rect2(Vector2(s.x - short.x, 0), short)))
+		DisplayServer.WINDOW_EDGE_BOTTOM_LEFT: parts = [left, low].map(func(r): return r.intersection(Rect2(Vector2(0, s.y - short.y), short)))
+		DisplayServer.WINDOW_EDGE_BOTTOM_RIGHT: parts = [right, low].map(func(r): return r.intersection(Rect2(s - short, short)))
+	for r in parts:
+		frame.draw_rect(r, UI.FG)
 
 static func edge_cursor(edge: int) -> Input.CursorShape:
 	match edge:
@@ -187,7 +258,8 @@ const KEYS := [
 		["PrtSc", "스크린샷 (Shift+F12도)"],
 		["Shift+F10", "녹화 시작, 끝내기"],
 		["F11", "전체 화면 (Alt+Enter도)"],
-		["Alt+끌기", "게임 창 옮기기"]]],
+		["Alt+끌기", "게임 창 옮기기"],
+		["창 가장자리 끌기", "게임 창을 아무 크기로나"]]],
 	["메뉴", [
 		["F10", "메뉴 열기, 닫기"],
 		["화살표, Enter", "메뉴에서 고르기, 누르기"],
@@ -238,6 +310,8 @@ func _input(event: InputEvent) -> void:
 	# window pixels: the event is in the app's units
 	var p := get_viewport().get_final_transform() * (event as InputEventMouse).position
 	var edge := edge_at(p)
+	if event is InputEventMouseMotion:
+		set_hot(edge)
 	if get_window().borderless and event is InputEventMouseMotion:
 		Input.set_default_cursor_shape(edge_cursor(edge))
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed and get_window().borderless:
@@ -270,6 +344,10 @@ func _unhandled_key_input(event: InputEvent) -> void:
 func rest(delta: float) -> void:
 	still += delta
 	var gv: GameView = app.game_view
+	var bare := get_window().borderless and get_window().mode == Window.MODE_WINDOWED
+	var line := 1.0 if bare and still < REST and Input.mouse_mode == Input.MOUSE_MODE_VISIBLE else 0.0
+	frame.modulate.a = move_toward(frame.modulate.a, line, delta * 5.0)
+	frame.visible = bare and frame.modulate.a > 0.0
 	if gv != null and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		gv.menu_button.modulate.a = 0.0
 		show_row(gv, 0.0 if gv.strip_floats() else 1.0)
