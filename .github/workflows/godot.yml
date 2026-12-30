@@ -259,6 +259,14 @@ jobs:
             grep -q "menu done" run-menu.log
             if grep "menu FAIL" run-menu.log; then exit 1; fi
           done
+          # first start without system ROMs, on a phone; it must also close cleanly
+          export OMNIMSX_HOME=$PWD/home-sysrom OMNIMSX_SHOT=$PWD/shots/sysrom OMNIMSX_TOUR=sysrom XDG_DATA_HOME=$PWD/data-sysrom
+          mkdir -p shots/sysrom home-sysrom data-sysrom
+          OMNIMSX_TOUCH=1 OMNIMSX_UI_SCALE=2 timeout 300 xvfb-run -a -s '-screen 0 1900x1900x24' ~/godot/godot --path godot/app --rendering-driver opengl3 --audio-driver Dummy --resolution 824x1784 > run-sysrom.log 2>&1 || { cat run-sysrom.log; exit 1; }
+          cat run-sysrom.log
+          grep -q "sysrom done" run-sysrom.log
+          if grep "sysrom FAIL" run-sysrom.log; then exit 1; fi
+          unset XDG_DATA_HOME
           # what is one item of the library, at a phone's size
           export OMNIMSX_HOME=$PWD/home-group OMNIMSX_SHOT=$PWD/shots/group OMNIMSX_TOUR=group XDG_DATA_HOME=$PWD/data-group
           mkdir -p shots/group home-group data-group

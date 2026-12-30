@@ -40,6 +40,15 @@ func show_notice(text: String) -> void:
 	notice.text = text
 	notice.visible = text != ""
 
+# files opened, shared or dropped are in their places now
+func received(r: Dictionary) -> void:
+	var text := Omni.describe_received(r)
+	if r.sysroms > 0:
+		text += " · 쓸 수 있는 실제 기종 %d개" % Omni.ready_machines()
+	show_notice(text)
+	if pages.stack.back().get("sysroms", false):
+		pages.refresh()
+
 # --- library ---------------------------------------------------------------
 
 const RECENT := 5   # games played last, on top of a long library
@@ -63,6 +72,13 @@ func build_library(body: VBoxContainer) -> void:
 			["살펴보기", func(): pages.push(openmsx_page())],
 			["나중에", func():
 				Omni.settings["openmsx_link_later"] = true   # 정보 keeps the way there
+				Omni.save_settings()
+				pages.refresh()]]))
+	elif Omni.sysrom_sha1.is_empty() and not Omni.syncing and Omni.can_pick_files() and not Omni.settings.has("sysroms_later"):
+		body.add_child(UI.reason("시스템 ROM이 아직 없습니다. 가지고 있는 시스템 ROM 압축 파일(zip)을 풀지 않고 그대로 열면 실제 MSX 기종을 쓸 수 있습니다. 없어도 C-BIOS로 카트리지 게임은 켜집니다.", [
+			["시스템 ROM 압축 파일 열기", func(): Omni.pick_files()],
+			["나중에", func():
+				Omni.settings["sysroms_later"] = true   # 시스템 ROM keeps the way there
 				Omni.save_settings()
 				pages.refresh()]]))
 	if Omni.library.is_empty():
@@ -514,7 +530,7 @@ func build_openmsx(body: VBoxContainer, pick: Dictionary) -> void:
 # Android, first start: one folder grant (Documents/OmniMSX), kept after.
 func build_link_folder(body: VBoxContainer) -> void:
 	body.add_child(UI.label("OmniMSX 폴더를 연결해 주세요.", 18))
-	body.add_child(UI.caption("게임, 시스템 ROM, 저장 상태는 Documents/OmniMSX 폴더에 둡니다. 다음 화면에서 이 폴더를 고르고 \"이 폴더 사용\"을 누르세요. 폴더가 없으면 그 화면에서 만들 수 있습니다. 앱은 이 폴더만 봅니다."))
+	body.add_child(UI.caption("게임, 시스템 ROM, 저장 상태는 Documents/OmniMSX 폴더에 둡니다. 다음 화면에서 이 폴더를 고르고 \"이 폴더 사용\"을 누르세요. 폴더가 없으면 그 화면에서 만들 수 있습니다. 앱은 이 폴더만 봅니다. 연결하면 바로 시스템 ROM 압축 파일과 게임을 열 수 있습니다."))
 	body.add_child(UI.primary("폴더 연결", func(): Omni.request_folder()))
 	body.add_child(UI.row("C-BIOS로 시험 카트리지 실행", "게임 없이 화면, 소리, 메뉴 확인", "", func():
 		play.emit({"key": "hello", "title": "시험 카트리지", "files": [], "kind": "rom", "record": {}}, false)))
@@ -549,16 +565,18 @@ func build_crash(body: VBoxContainer) -> void:
 	body.add_child(box)
 
 func sysrom_page() -> Dictionary:
-	return {"title": "시스템 ROM", "build": build_sysroms, "related": []}
+	return {"title": "시스템 ROM", "build": build_sysroms, "sysroms": true,
+		"related": func(): return [["기본 기종", func(): pages.push(machine_page(defaults_game())), Omni.machine_name(Omni.machine_of(Omni.game_record(Omni.DEFAULTS_KEY)))]] if Omni.ready_machines() > 0 else []}
 
 func build_sysroms(body: VBoxContainer) -> void:
-	var ready := 0
-	for m in Omni.machines:
-		if Omni.machine_ready(m) and not m.get("builtin", false):
-			ready += 1
-	body.add_child(UI.label("ROM 파일 %d개, 쓸 수 있는 실제 기종 %d개" % [Omni.sysrom_sha1.size(), ready], 18))
+	if not Omni.has_folder():
+		build_link_folder(body)
+		return
+	body.add_child(UI.label("ROM 파일 %d개, 쓸 수 있는 실제 기종 %d개" % [Omni.sysrom_sha1.size(), Omni.ready_machines()], 18))
+	if Omni.can_pick_files():
+		body.add_child(UI.primary("압축 파일이나 ROM 열기", func(): Omni.pick_files()))
 	if Omni.android != null:
-		body.add_child(UI.caption("C-BIOS 기종은 ROM 없이 늘 쓸 수 있습니다. 실제 기종의 ROM 파일이나 ROM zip을 OmniMSX로 열거나 공유하면 Documents/OmniMSX/share/systemroms로 정리됩니다."))
+		body.add_child(UI.caption("C-BIOS 기종은 ROM 없이 늘 쓸 수 있습니다. 실제 기종은 시스템 ROM이 있어야 켜집니다. 압축 파일(zip)은 풀지 않고 그대로 열면 Documents/OmniMSX/share/systemroms로 정리됩니다. 파일 앱에서 OmniMSX G로 열거나 공유해도 됩니다."))
 		body.add_child(UI.row("다시 확인", "폴더에 직접 넣은 파일을 읽습니다", "", func(): Omni.sync_down()))
 	else:
 		body.add_child(UI.caption("C-BIOS 기종은 ROM 없이 늘 쓸 수 있습니다. 실제 기종의 ROM 파일이나 ROM zip을 이 창에 끌어다 놓으면 share/systemroms로 정리됩니다."))
