@@ -367,7 +367,7 @@ jobs:
             adb install -r apk/omnimsx-godot.apk
             adb logcat -c
             adb shell am start -n io.github.muhanpong.omnimsx.godot/com.godot.game.GodotApp --es omnimsx_tour 1
-            sleep 90
+            for i in $(seq 48); do sleep 5; if adb logcat -d | grep -qE "blank media:|SCRIPT ERROR|F DEBUG"; then break; fi; done
             adb exec-out screencap -p > screen.png || true
             adb logcat -d > logcat.txt
             grep -E "openMSX|godot|OmniMSX|DEBUG|FATAL|libc|tour|cmd |load ok|autosave" logcat.txt | tail -300 || true
