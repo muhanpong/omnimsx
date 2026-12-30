@@ -558,7 +558,7 @@ func build(body: VBoxContainer) -> void:
 		body.add_child(UI.caption("카트리지 슬롯을 %s SCC+ 같은 확장을 바로 끼웁니다." % ("오른쪽 버튼으로 누르거나 길게 누르면" if Omni.android == null and not DisplayServer.is_touchscreen_available() else "길게 누르면")))
 	if not there.any(func(s): return s[2] == "disk"):
 		body.add_child(UI.reason("이 기종엔 디스크 드라이브가 없습니다.", [
-			["디스크 드라이브 확장 켜기", func(): gv.pages.push(gv.add_extension_page("fdd"))],
+			["디스크 드라이브 확장 끼우기", func(): gv.pages.push(gv.add_extension_page("fdd"))],
 			["디스크 있는 기종으로 다시 켜기", func(): gv.pages.push(gv.game_machine_page("fdc"))]]))
 	if not there.any(func(s): return s[2] == "hdd"):
 		body.add_child(UI.row("하드디스크: 없음", "카트리지를 끼우고 연결하기", "", func(): gv.pages.push(add_hdd_page())))

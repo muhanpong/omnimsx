@@ -266,10 +266,10 @@ func quick_menu() -> Control:
 	grid.add_theme_constant_override("h_separation", 8)
 	grid.add_theme_constant_override("v_separation", 8)
 	var items := [
-		["save", "상태 저장", func():
+		["bookmark-save", "빠른 저장", func():
 			var r: Dictionary = gv.save_quick()
 			gv.show_toast("저장했습니다" if r.ok else "저장 실패")],
-		["load", "불러오기", func():
+		["bookmark-load", "불러오기", func():
 			gv.load_quick("저장된 상태가 없습니다")],
 		["reset", "리셋", func():
 			gv.do_reset()

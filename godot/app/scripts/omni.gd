@@ -473,6 +473,24 @@ func frequent_extensions(limit := 8) -> Array:
 	ids.sort_custom(func(a, b): return count[a] > count[b])
 	return ids.slice(0, limit)
 
+# machines the games use, most first, then the default and the usual ones
+func frequent_machines(limit := 8) -> Array:
+	var count := {}
+	var dir := ui_path("game")
+	for f in DirAccess.get_files_at(dir):
+		if f.ends_with(".json"):
+			var id: String = load_json(dir + "/" + f, {}).get("machine", "")
+			if id != "":
+				count[id] = count.get(id, 0) + 1
+	var ids := count.keys()
+	ids.sort_custom(func(a, b): return count[a] > count[b])
+	for id in [game_record(DEFAULTS_KEY).get("machine", DEFAULT_MACHINE), DEFAULT_MACHINE] + REAL_MACHINES:
+		if not id in ids:
+			ids.append(id)
+	return ids.filter(func(id):
+		var m := machine_by_id(id)
+		return not m.is_empty() and machine_ready(m)).slice(0, limit)
+
 func extension_name(id: String) -> String:
 	for e in extensions:
 		if e.id == id:

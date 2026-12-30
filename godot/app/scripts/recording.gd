@@ -50,7 +50,7 @@ func start() -> bool:
 	if not ok:
 		gv.core.note("recording: cannot start: " + why)
 		DirAccess.remove_absolute(path + ".part")
-		tell("녹화를 시작하지 못했습니다 (기계 › 진단 기록)")
+		tell("녹화를 시작하지 못했습니다 (고급 › 진단 기록)")
 		return false
 	on = true
 	since_look = 0.0
@@ -87,7 +87,7 @@ func finish(why := "") -> void:
 	elif r.get("error", "") == "no pictures":
 		text = "녹화한 장면이 없습니다"
 	else:
-		text = "녹화를 저장하지 못했습니다 (기계 › 진단 기록)"
+		text = "녹화를 저장하지 못했습니다 (고급 › 진단 기록)"
 	if gv.paused:
 		gv.pages.refresh()
 		gv.pages.result(text, [

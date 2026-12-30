@@ -313,10 +313,10 @@ static func icon(name: String, size := 24, color := FG) -> TextureRect:
 	return r
 
 # a tile: icon over a label (in-game sheet actions)
-static func tile(icon_name: String, text: String, main: bool, cb: Callable) -> Button:
+static func tile(icon_name: String, text: String, main: bool, cb: Callable, height := 84.0) -> Button:
 	var b := Button.new()
 	b.focus_mode = Control.FOCUS_NONE
-	b.custom_minimum_size = Vector2(88, 84)
+	b.custom_minimum_size = Vector2(0, height)
 	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	# a big key cap; the main one is the amber face button
 	var depth := DEPTH + 2
@@ -335,9 +335,45 @@ static func tile(icon_name: String, text: String, main: bool, cb: Callable) -> B
 	var l := label(text, 15, ON_ACCENT if main else FG)
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	l.autowrap_mode = TextServer.AUTOWRAP_OFF
+	l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	v.add_child(l)
 	b.add_child(v)
+	b.pressed.connect(cb)
+	return b
+
+# a key to another page: icon, name and what is chosen there now. The name
+# is always whole; what is chosen gives way.
+static func place(icon_name: String, text: String, now: String, cb: Callable) -> Button:
+	var b := Button.new()
+	b.focus_mode = Control.FOCUS_NONE
+	b.custom_minimum_size = Vector2(0, HIT)
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b.set_meta("place", text)
+	keycap(b, KEY_TOP, 12, KEY_LIP, 12, 3)
+	sheen(b, 12)
+	var h := HBoxContainer.new()
+	h.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	h.offset_left = 12
+	h.offset_right = -12
+	h.offset_bottom = -3
+	b.button_down.connect(func(): h.offset_top = 2; h.offset_bottom = 0)
+	b.button_up.connect(func(): h.offset_top = 0; h.offset_bottom = -3)
+	h.add_theme_constant_override("separation", 8)
+	h.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	h.add_child(icon(icon_name, 20, FG2))
+	var l := label(text, 15, FG)
+	l.autowrap_mode = TextServer.AUTOWRAP_OFF
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	h.add_child(l)
+	var r := label(now, 13, MUTE)
+	r.autowrap_mode = TextServer.AUTOWRAP_OFF
+	r.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	r.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	r.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	r.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	h.add_child(r)
+	b.add_child(h)
 	b.pressed.connect(cb)
 	return b
 
