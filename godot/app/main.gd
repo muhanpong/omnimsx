@@ -15,7 +15,9 @@ extends Control
 # with OMNIMSX_TOUR=saves those of what a saved state brings back in scripts/saves_tour.gd,
 # with OMNIMSX_TOUR=group those of what is one item of the library in scripts/group_tour.gd,
 # with OMNIMSX_TOUR=record those of 녹화 in scripts/record_tour.gd,
-# with OMNIMSX_TOUR=menu those of the in-game menu on small screens and by keys in scripts/menu_tour.gd.
+# with OMNIMSX_TOUR=menu those of the in-game menu on small screens and by keys in scripts/menu_tour.gd,
+# with OMNIMSX_TOUR=sysrom those of the first start without system ROMs in scripts/sysrom_tour.gd,
+# with OMNIMSX_TOUR=link the real folder picker of an Android emulator (scripts/link-on-emulator.py answers it).
 
 var launcher: Launcher
 var game_view: GameView
@@ -36,12 +38,13 @@ func _ready() -> void:
 	if desktop != null:
 		add_child(desktop)
 	get_window().files_dropped.connect(on_drop)
-	Omni.files_received.connect(func(r): launcher.show_notice(Omni.describe_received(r)))
+	Omni.files_received.connect(func(r): launcher.received(r))
+	Omni.receiving_started.connect(func(): launcher.show_notice("파일을 정리하는 중입니다…"))
 	var shot_dir := OS.get_environment("OMNIMSX_SHOT")
 	if shot_dir == "" and Omni.android != null and Omni.android.startExtra("omnimsx_tour") != "":
 		shot_dir = Omni.data_dir + "/tour"   # emulator test (adb pulls it)
 	if shot_dir != "":
-		var tour: Node = load("res://scripts/%s.gd" % {"media": "media_tour", "advanced": "advanced_tour", "state": "state_tour", "picture": "picture_tour", "controls": "controls_tour", "disks": "disk_tour", "desktop": "desktop_tour", "index": "index_tour", "swap": "swap_tour", "saves": "saves_tour", "group": "group_tour", "record": "record_tour", "menu": "menu_tour"}.get(tour_name(), "tour")).new()
+		var tour: Node = load("res://scripts/%s.gd" % {"media": "media_tour", "advanced": "advanced_tour", "state": "state_tour", "picture": "picture_tour", "controls": "controls_tour", "disks": "disk_tour", "desktop": "desktop_tour", "index": "index_tour", "swap": "swap_tour", "saves": "saves_tour", "group": "group_tour", "record": "record_tour", "menu": "menu_tour", "sysrom": "sysrom_tour", "link": "link_tour"}.get(tour_name(), "tour")).new()
 		add_child(tour)
 		tour.run(self, shot_dir)
 
@@ -90,7 +93,7 @@ func _notification(what: int) -> void:
 func on_drop(paths: PackedStringArray) -> void:
 	if game_view != null:
 		return   # the game view inserts media itself
-	launcher.show_notice(Omni.describe_received(Omni.receive(paths)))
+	Omni.receive_later(paths)
 
 func start_game(g: Dictionary, resume: bool) -> void:
 	if Omni.syncing:

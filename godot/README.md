@@ -99,6 +99,8 @@ Tauri 앱과 같은 나눔입니다.
 ## 화면
 
 - 런처: 라이브러리 → 게임 (이어 하기/시작, 기종, 확장, 파일) → 기종, 확장 고르기. 관련 메뉴는 페이지 아래 한 줄, 뒤로 가기는 페이지 스택.
+- Android 첫 시작: "폴더 만들고 연결"이 `Documents/OmniMSX`를 만들고 (Android 10부터 권한 없이 됨) 폴더 선택 창을 그 안에서 엽니다. 남는 것은 "이 폴더 사용"과 "허용"뿐입니다. 시험: 에뮬레이터에서 `godot/scripts/link-on-emulator.py`.
+- 시스템 ROM이 하나도 없으면 라이브러리 맨 위에 "시스템 ROM 압축 파일 열기" 카드가 나옵니다 ("나중에"로 치울 수 있음). 시스템 ROM 페이지에도 여는 버튼이 있습니다. 정리는 작업 스레드에서 합니다 (`Omni.receive_later`). 스레드 작업은 꼭 `Omni.work`로 (회수하지 않으면 앱을 닫을 때 죽음). 시험: `OMNIMSX_TOUR=sysrom` (`scripts/sysrom_tour.gd`, 실제 zip은 `OMNIMSX_SYSROM_ZIP`).
 - 창에 파일을 끌어다 놓으면 분류됩니다: 아는 시스템 ROM과 BIOS 묶음 zip → `share/systemroms`, 게임 → `share/software/roms|disks|tapes`, 게임 zip → `share/software/<zip 이름>/`. 같은 내용은 건너뛰고, 같은 이름은 `이름-2.ext`.
 - 게임 중: 오른쪽 아래 버튼이나 F10 → 하단 시트. 위는 할 일(계속하기, 빠른 저장, 불러오기, 리셋, 화면 돌리기, 녹화, 나가기), 아래는 갈 곳과 그 지금 값(미디어, 저장 목록, 화면, 소리, 조작, 기계, 녹화 영상, 고급). 같은 폭의 칸(`scripts/cells.gd`)이라 보통 크기의 폰에서는 스크롤 없이 다 보입니다. 소리는 음량과 음소거, 기계는 기종과 확장, 고급은 openMSX 설정과 성능·슬롯·진단 기록입니다. 기종 목록(`scripts/machine_list.gd`)은 자주 쓰는 기종과 세대별로 나뉘고 런처와 같이 씁니다. 화면 효과는 선명, 부드럽게, 스캔라인.
 - 디스크·테이프·하드디스크 (`scripts/media.gd`, `game_media.gd`): 게임 페이지와 게임 중 미디어 메뉴에서 넣고, 게임마다 기억합니다. 빈 디스크(720KB, 360KB)와 하드디스크(32MB, 96MB)는 포맷된 채로 `share/software/my-media`에 만듭니다. 테이프는 게임 중에 녹음을 시작하면 만들어집니다. 3MB 이상의 `.dsk`/`.img`와 `.hdd`, `.sdc`는 하드디스크로 보고 `share/software/harddisks`에 둡니다.
