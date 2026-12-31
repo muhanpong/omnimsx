@@ -16,12 +16,9 @@ func _ready() -> void:
 	add_child(UI.body())   # the molded console body
 	var center := MarginContainer.new()
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	for side in ["left", "right", "top", "bottom"]:
-		center.add_theme_constant_override("margin_" + side, 16)
 	add_child(center)
 	var column := VBoxContainer.new()
 	column.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	column.custom_minimum_size = Vector2(min(720, get_viewport_rect().size.x - 32), 0)
 	column.add_theme_constant_override("separation", 8)
 	center.add_child(column)
 	notice = UI.label("", 14, UI.FG2)
@@ -30,13 +27,29 @@ func _ready() -> void:
 	pages = PageStack.new()
 	pages.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	column.add_child(pages)
+	fit(center, column)
 	pages.reset(library_page())
 	Omni.library_changed.connect(func(): if pages.depth() == 1: pages.refresh())
 	Omni.storage_changed.connect(func(): pages.refresh())
 	Omni.folder_linked.connect(func(): show_notice(""))
 	Omni.folder_refused.connect(func(): show_notice("폴더를 연결하지 않았습니다. 다음 화면에서 \"이 폴더 사용\"과 \"허용\"을 차례로 눌러 주세요."))
-	get_viewport().size_changed.connect(func():
-		column.custom_minimum_size.x = min(720, get_viewport_rect().size.x - 32))
+	get_viewport().size_changed.connect(func(): fit(center, column))
+
+# The column in the middle: on a wide touch screen (a tablet held sideways, a
+# foldable opened) wider, with long lists in two columns. Again at each turn
+# or fold; clear of the camera and the home bar.
+func fit(center: MarginContainer, column: Control) -> void:
+	var s := get_viewport_rect().size
+	var safe := Omni.safe()
+	for m in [["left", safe.x], ["top", safe.y], ["right", safe.z], ["bottom", safe.w]]:
+		center.add_theme_constant_override("margin_" + m[0], maxi(16, int(m[1]) + 8))
+	var room := s.x - maxf(16, safe.x + 8) - maxf(16, safe.z + 8)
+	var columns := 2 if desktop == null and room >= 860.0 else 1
+	column.custom_minimum_size.x = minf(1080 if columns > 1 else 720, room)
+	if columns != pages.body.get_meta("columns", 1):
+		pages.body.set_meta("columns", columns)
+		if pages.body.get_meta("listed", false):
+			pages.refresh()
 
 func show_notice(text: String) -> void:
 	notice.text = text

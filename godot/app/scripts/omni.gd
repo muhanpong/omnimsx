@@ -346,6 +346,21 @@ func set_orientation(mode: String) -> void:
 	if game_open:
 		apply_orientation(mode)
 
+# What the camera, the rounded corners and the home bar take from the edges:
+# left, top, right, bottom in the app's units. OMNIMSX_SAFE=<l,t,r,b> tries it.
+func safe() -> Vector4:
+	var env := OS.get_environment("OMNIMSX_SAFE").split_floats(",", false)
+	if env.size() == 4:
+		return Vector4(env[0], env[1], env[2], env[3])
+	if not OS.has_feature("mobile"):
+		return Vector4.ZERO
+	var all := Rect2(Vector2.ZERO, Vector2(DisplayServer.window_get_size()))
+	var free := all.intersection(Rect2(DisplayServer.get_display_safe_area()))
+	if not free.has_area():
+		return Vector4.ZERO
+	var unit := maxf(0.1, get_viewport().get_final_transform().get_scale().x)
+	return Vector4(free.position.x, free.position.y, all.end.x - free.end.x, all.end.y - free.end.y) / unit
+
 func apply_orientation(mode: String) -> void:
 	if OS.has_feature("mobile"):
 		DisplayServer.screen_set_orientation({
@@ -368,7 +383,7 @@ func build_orientation(body: VBoxContainer, changed: Callable) -> void:
 			set_orientation(o[0])
 			changed.call()))
 	body.add_child(UI.chips(list))
-	body.add_child(UI.caption("자동: 휴대폰을 돌리는 대로 (휴대폰의 회전 잠금을 따름) · 가로, 세로: 게임 중에는 그 방향으로 고정"))
+	body.add_child(UI.caption("자동: 기기를 돌리는 대로 (기기의 회전 잠금을 따름) · 가로, 세로: 게임 중에는 그 방향으로 고정"))
 
 func save_settings() -> void:
 	save_json(ui_path("settings.json"), settings)

@@ -259,6 +259,14 @@ jobs:
             grep -q "menu done" run-menu.log
             if grep "menu FAIL" run-menu.log; then exit 1; fi
           done
+          # tablets, foldables and large phones, the size changing during a game
+          export OMNIMSX_HOME=$PWD/home-layout OMNIMSX_SHOT=$PWD/shots/layout OMNIMSX_TOUR=layout
+          mkdir -p shots/layout home-layout/share/software/roms
+          for i in $(seq 1 25); do cp godot/app/content/hello.rom "home-layout/share/software/roms/Game $i.rom"; printf $i >> "home-layout/share/software/roms/Game $i.rom"; done
+          for pad in "" mega6; do
+            LAYOUT_PAD=$pad OMNIMSX_TOUCH=1 OMNIMSX_UI_SCALE=1 timeout 300 xvfb-run -a -s '-screen 0 1900x1900x24' ~/godot/godot --path godot/app --rendering-driver opengl3 --audio-driver Dummy | tee run-layout.log
+            grep -q "layout done, .* 0 failed" run-layout.log
+          done
           # first start without system ROMs, on a phone; it must also close cleanly
           export OMNIMSX_HOME=$PWD/home-sysrom OMNIMSX_SHOT=$PWD/shots/sysrom OMNIMSX_TOUR=sysrom XDG_DATA_HOME=$PWD/data-sysrom
           mkdir -p shots/sysrom home-sysrom data-sysrom

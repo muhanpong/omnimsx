@@ -36,6 +36,10 @@ var center := Vector2.ZERO  # of the pad now: pad_center, or where the thumb lan
 var base_slip := Vector2.ZERO  # the same glide for the floating stick's base
 var tight := false  # the picture takes the full height: keep to the sides
 var keep_clear := Callable()  # (point) -> bool: a key of the app lies there
+var most := 0.0      # the unit all sizes come from, when the layout wants them smaller (0: by the screen)
+var lift := 0.0      # held sideways on a tablet: higher up, where the thumbs are
+var room := 0.0      # for the buttons on the right, 0: all there is
+var inset := Vector4.ZERO  # Omni.safe()
 var side_width := 0.0  # held sideways: how much room there is left of the picture
 
 const GLIDE := 45.0  # per second: the knob arrives in about 0.06 s
@@ -73,7 +77,7 @@ func float_zone() -> Rect2:
 
 # the top of the controls, so the portrait console body ends above them
 func top_y() -> float:
-	return buttons.reduce(func(y, b): return minf(y, b.at.y - b.r), pad_center.y - pad_radius) - 16.0
+	return buttons.reduce(func(y, b): return minf(y, b.at.y - b.r * 1.2), pad_center.y - pad_radius * 1.25) - 2.0
 
 # where the buttons' touch areas begin
 func buttons_left() -> float:
@@ -96,17 +100,31 @@ func _ready() -> void:
 	resized.connect(layout)
 	layout()
 
+# a thumb is as large on a tablet as on a phone: above a phone's size the
+# controls stop growing with the screen
+const UNIT_MOST := 64.0
+const UNIT_LEAST := 40.0
+
+static func unit_for(s: Vector2) -> float:
+	return clampf(minf(s.x, s.y) / 8.0, UNIT_LEAST, UNIT_MOST)
+
+# where the pad's touch area ends
+func pad_right() -> float:
+	return pad_center.x + pad_radius * 1.25
+
 func layout() -> void:
 	var s := size
-	var unit: float = clamp(min(s.x, s.y) / 8.0, 40.0, 110.0)
+	var unit := most if most > 0.0 else unit_for(s)
+	# all of it above the lower edge and between the sides that are free
+	s -= Vector2(inset.z, inset.w + lift)
 	pad_radius = unit * 1.6
 	button_radius = unit * 0.75
 	var margin := unit * 0.5
-	pad_center = Vector2(margin + pad_radius, s.y - margin - pad_radius)
+	pad_center = Vector2(inset.x + margin + pad_radius, s.y - margin - pad_radius)
 	if tight:   # close to the edges
-		pad_center.x = clampf(side_width - pad_radius - 4.0, pad_radius, pad_center.x)
+		pad_center.x = clampf(side_width - pad_radius - 8.0, inset.x + pad_radius, pad_center.x)
 	if controls.mega():
-		mega_buttons(unit, 0.0 if tight else margin)
+		mega_buttons(s, unit, 0.0 if tight else margin)
 	else:
 		# room under A for the menu button (bottom right corner)
 		var a := Vector2(s.x - margin - button_radius, s.y - margin - pad_radius - button_radius * 0.2 - unit * 0.9)
@@ -114,7 +132,7 @@ func layout() -> void:
 		if tight:
 			# B more under A than beside it
 			a.x = s.x - 6.0 - button_radius
-			to_b = Vector2(-minf(button_radius * 2.4, maxf(button_radius * 1.6, side_width - 12.0 - button_radius * 2.0)), button_radius * 1.6)
+			to_b = Vector2(-minf(button_radius * 2.4, maxf(button_radius * 1.6, side_width - inset.z - 12.0 - button_radius * 2.0)), button_radius * 1.6)
 		buttons = [{"id": A, "at": a, "r": button_radius, "name": "A"}, {"id": B, "at": a + to_b, "r": button_radius, "name": "B"}]
 	if not "pad" in touches.values():
 		center = pad_center
@@ -123,17 +141,19 @@ func layout() -> void:
 
 # A B C in a row rising to the right, X Y Z above them, START (and MODE)
 # on top, in the room right of the pad or of the picture
-func mega_buttons(unit: float, margin: float) -> void:
+func mega_buttons(s: Vector2, unit: float, margin: float) -> void:
 	var six := controls.type == Controls.MEGA6
-	var room := side_width if side_width > 1.0 else size.x - pad_center.x - pad_radius * 1.25
-	var r: float = clampf((room - margin * 0.6) / 6.6, 24.0, unit * (0.62 if six else 0.7))
+	var free := side_width - inset.z if side_width > 1.0 else s.x - pad_center.x - pad_radius * 1.25
+	if room > 0.0:
+		free = minf(free, room)
+	var r: float = clampf((free - margin * 0.6) / 6.6, 24.0, unit * (0.62 if six else 0.7))
 	button_radius = r
 	var step := r * 2.2
-	var c := Vector2(size.x - margin * 0.5 - r - 2.0, size.y - unit * 0.5 - pad_radius - unit * 0.9)
+	var c := Vector2(s.x - margin * 0.5 - r - 2.0, s.y - unit * 0.5 - pad_radius - unit * 0.9)
 	if six:
 		c.y += r * 0.9
 		if side_width == 0.0:   # upright: as low as the menu button allows, the keys of the body are above
-			c.y = maxf(c.y, size.y - 64.0 - 12.0 - r * 1.2)
+			c.y = maxf(c.y, s.y - 64.0 - 12.0 - r * 1.2)
 	var low := [1, 0, 8]
 	var high := [10, 9, 11]
 	buttons = []

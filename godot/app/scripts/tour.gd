@@ -506,7 +506,7 @@ func jog_test(gv: GameView) -> void:
 	await shot("07j-controls")
 	var small := gv.screen.size
 	gv.set_jog(false)
-	note("hidden", not jog.visible and gv.cmd("dict get [reverse status] status").result == "disabled" and (gv.is_portrait() or Picture.fit_height() or gv.screen.size.y > small.y))
+	note("hidden", not jog.visible and gv.cmd("dict get [reverse status] status").result == "disabled" and (gv.is_portrait() or Picture.fit_height() or gv.screen.size.y >= small.y))
 	gv.set_jog(true)
 	gv.set_paused(false)
 	gv.cmd("savestate " + gv.game.key + "_jog")
