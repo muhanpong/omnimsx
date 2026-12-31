@@ -15,6 +15,7 @@ extends VBoxContainer
 # stays until the next page change or result.
 
 signal emptied   # back on the first page
+signal shown     # another page, or this one built again
 
 var stack: Array = []
 var header: HBoxContainer
@@ -252,6 +253,15 @@ func refresh() -> void:
 func depth() -> int:
 	return stack.size()
 
+# how high all of it is without scrolling
+func full_height() -> float:
+	var gap := float(get_theme_constant("separation"))
+	var h := scroll.get_theme_stylebox("panel").get_minimum_size().y + body.get_combined_minimum_size().y
+	for c: Control in [header, result_row, related_row, pad_hint]:
+		if c.visible:
+			h += c.get_combined_minimum_size().y + gap
+	return h
+
 static func text_of(t) -> String:
 	return t.call() if t is Callable else t
 
@@ -265,6 +275,7 @@ func _show(scroll_to: int) -> void:
 		c.queue_free()
 	for c in related_row.get_children():
 		c.queue_free()
+	body.set_meta("listed", false)
 	page.build.call(body)
 	index.read(body)
 	var rel = page.get("related", [])
@@ -283,5 +294,6 @@ func _show(scroll_to: int) -> void:
 				text += " · " + str(r[2])
 			var b := UI.chip(text, false, r[1])
 			related_row.add_child(b)
+	shown.emit()
 	await get_tree().process_frame
 	scroll.scroll_vertical = scroll_to

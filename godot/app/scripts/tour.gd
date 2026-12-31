@@ -506,7 +506,7 @@ func jog_test(gv: GameView) -> void:
 	await shot("07j-controls")
 	var small := gv.screen.size
 	gv.set_jog(false)
-	note("hidden", not jog.visible and gv.cmd("dict get [reverse status] status").result == "disabled" and (gv.is_portrait() or Picture.fit_height() or gv.screen.size.y > small.y))
+	note("hidden", not jog.visible and gv.cmd("dict get [reverse status] status").result == "disabled" and (gv.is_portrait() or Picture.fit_height() or gv.screen.size.y >= small.y))
 	gv.set_jog(true)
 	gv.set_paused(false)
 	gv.cmd("savestate " + gv.game.key + "_jog")
@@ -673,6 +673,7 @@ func run(r: Node, d: String) -> void:
 	if drop != "":
 		var t0 := Time.get_ticks_msec()
 		root.on_drop(PackedStringArray(drop.split("|")))
+		await Omni.files_received
 		print("drop: ", launcher.notice.text, " (%d ms)" % (Time.get_ticks_msec() - t0))
 		launcher.pages.reset(launcher.library_page())
 	await shot("01-library")

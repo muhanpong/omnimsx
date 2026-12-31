@@ -39,10 +39,18 @@ func touch(ps: PageStack, letter: String, how: String) -> void:
 	Input.parse_input_event(e)
 	await settle()
 
+# the rows of the list, in two columns too (Cells)
+func rows(ps: PageStack) -> Array:
+	var out := []
+	for c in ps.body.get_children():
+		if not c.is_queued_for_deletion():
+			out.append_array(c.shown() if c is Cells else [c])
+	return out.filter(func(c): return c is Button)
+
 # the first row wholly in view
 func first_row(ps: PageStack) -> String:
-	for c in ps.body.get_children():
-		if c is Button and c.position.y >= ps.scroll.scroll_vertical:
+	for c in rows(ps):
+		if c.global_position.y - ps.body.global_position.y >= ps.scroll.scroll_vertical:
 			return c.find_children("*", "Label", true, false)[0].text
 	return ""
 
@@ -76,7 +84,7 @@ func run(r: Node, d: String) -> void:
 	Omni.scan_library()
 	await settle()
 	check("letters", letters(ps) == "#0ABCDEFGHIJKLMNOPQRSTUVWXYZㄱㄷㅅㅇあ", letters(ps))
-	var listed := ps.body.get_children().filter(func(c): return c is Button and not c.is_queued_for_deletion()).size()
+	var listed := rows(ps).size()
 	check("all games listed", listed == NAMES.size(), listed)
 	# two games played: on top too, and an arrow back there
 	for g in Omni.library:
@@ -114,7 +122,7 @@ func run(r: Node, d: String) -> void:
 	await touch(ps, "G", "down")
 	await touch(ps, "G", "up")
 	await tap(JOY_BUTTON_DPAD_DOWN)
-	root.pad_nav.go_to(ps.index.entries[8][1].get_parent().get_child(ps.index.entries[8][1].get_index() + 1), root.pad_nav.regions())
+	root.pad_nav.go_to(rows(ps).filter(func(c): return c.global_position.y > ps.index.entries[8][1].global_position.y)[0], root.pad_nav.regions())
 	var seen := []
 	for b in [JOY_BUTTON_DPAD_RIGHT, JOY_BUTTON_DPAD_RIGHT, JOY_BUTTON_DPAD_LEFT]:
 		await tap(b)

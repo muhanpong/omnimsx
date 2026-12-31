@@ -15,6 +15,10 @@ func _init(how: Callable) -> void:
 static func even() -> Cells:
 	return Cells.new(func(w: float, n: int): return [clampi(int((w + GAP) / (150.0 + GAP)), 2, clampi(ceili(n / 2.0), 2, 5)) if w >= 600.0 else 2, 1])
 
+# the rows of a list side by side, on a wide screen
+static func rows(columns: int) -> Cells:
+	return Cells.new(func(_w: float, _n: int): return [columns, 1])
+
 # The main action first, twice as wide, all in one line; where there is no
 # room for that, four columns that the main action fills up.
 static func actions() -> Cells:

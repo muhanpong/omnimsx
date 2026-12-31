@@ -80,12 +80,20 @@ public class OmniPlugin extends GodotPlugin {
         return a != null ? OmniStorage.displayPath(a) : "";
     }
 
-    /** Opens the system folder picker at Documents/OmniMSX; the answer comes
-      * as the signal folder_result(granted). */
+    /** Whether requestFolder() makes the folder itself. */
+    @UsedByGodot
+    public boolean canMakeFolder() {
+        return OmniStorage.canMakeFolder();
+    }
+
+    /** Makes Documents/OmniMSX where it is missing and opens the system
+      * folder picker in it; the answer comes as the signal
+      * folder_result(granted). */
     @UsedByGodot
     public void requestFolder() {
         Activity a = getActivity();
         if (a == null) return;
+        if (!OmniStorage.hasAccess(a)) Log.i(TAG, "folder made or there: " + OmniStorage.makeFolder(a));
         a.runOnUiThread(() -> {
             Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
             i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION

@@ -22,6 +22,7 @@ var console: ConsoleBody
 var menu_button: Button
 var rotate_button: Button   # phones only
 var was_portrait := false
+var sheet_grip: Panel   # on the menu's top edge
 var menu_layer: Control
 var sheet: PanelContainer
 var pages: PageStack
@@ -476,7 +477,7 @@ func show_diagnostics(title: String) -> void:
 		if Omni.android.hasFolder():
 			# copied in a worker: the folder lock may be held by a sync
 			var android: Object = Omni.android
-			WorkerThreadPool.add_task(func(): android.syncUpFolder(dir, "logs"))
+			Omni.work(func(): android.syncUpFolder(dir, "logs"))
 			where = Omni.folder_label() + "/logs/omnimsx-last.txt"
 		else:
 			where = "앱 내부에만 (폴더가 연결되지 않아 Documents에 쓰지 못함)"
@@ -755,10 +756,14 @@ func touch_shown() -> bool:
 	if touch == null or not pad_in_use:
 		return touch != null
 	var mode: String = Omni.settings.get("gamepad_view", "auto")
-	return mode == "show" or (mode == "auto" and is_portrait())
+	return mode == "show" or (mode == "auto" and is_upright())
 
+func is_upright() -> bool:
+	return size.y > size.x * 1.2
+
+# the console body with its keys is on the screen (stack and wide, see handheld())
 func is_portrait() -> bool:
-	return touch != null and size.y > size.x * 1.2
+	return touch != null and shape in ["stack", "wide"]
 
 # --- turning the screen ----------------------------------------------------
 
@@ -772,11 +777,15 @@ func pick_orientation(mode: String) -> void:
 # portrait: beside the menu button, under A/B; sideways: the top right
 # corner, clear of the thumb
 func place_rotate_button() -> void:
+	# out of the way of the rounded corners and the home bar
+	var safe := Omni.safe()
+	menu_button.offset_left = -64 - safe.z; menu_button.offset_right = -16 - safe.z
+	menu_button.offset_top = -64 - safe.w; menu_button.offset_bottom = -16 - safe.w
 	if rotate_button == null:
 		return
-	var up := size.y > size.x
-	var x := -124.0 if up else -64.0
-	var y := -64.0 if up else 16.0
+	var up := size.y > size.x or shape in ["stack", "wide"]
+	var x := (-124.0 if up else -64.0) - safe.z
+	var y := -64.0 - safe.w if up else 16.0 + safe.y
 	rotate_button.anchor_left = 1; rotate_button.anchor_right = 1
 	rotate_button.anchor_top = 1 if up else 0
 	rotate_button.anchor_bottom = rotate_button.anchor_top
@@ -784,14 +793,15 @@ func place_rotate_button() -> void:
 	rotate_button.offset_top = y; rotate_button.offset_bottom = y + 48
 
 func on_resized() -> void:
+	# turned, folded or unfolded: the controls move away from under the
+	# fingers, so let go of all keys
+	if touch != null:
+		touch.release_all()
+	if console != null:
+		console.release_sticky()
 	var up := size.y > size.x
 	if up != was_portrait:
 		was_portrait = up
-		# the controls move away from under the fingers: let go of all keys
-		if touch != null:
-			touch.release_all()
-		if console != null:
-			console.release_sticky()
 		if paused and pages.depth() == 1:
 			pages.refresh()   # the 가로로/세로로 tile
 	place_rotate_button()
@@ -882,10 +892,13 @@ func build_sheet() -> void:
 	grip.anchor_left = 0.5; grip.anchor_right = 0.5; grip.anchor_top = 0.42; grip.anchor_bottom = 0.42
 	grip.offset_left = -24; grip.offset_right = 24; grip.offset_top = 6; grip.offset_bottom = 11
 	menu_layer.add_child(grip)
+	sheet_grip = grip
 	handheld.call_deferred()
 	pages = PageStack.new()
 	pages.allow_back_on_root = true
 	pages.emptied.connect(func(): set_paused(false))
+	pages.shown.connect(func(): place_sheet.call_deferred())
+	pages.body.minimum_size_changed.connect(func(): place_sheet.call_deferred())
 	status_label = UI.caption("")
 	status_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	status_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -1479,7 +1492,7 @@ func apply_screen_mode() -> void:
 func build_picture_size(body: VBoxContainer) -> void:
 	var mode := Picture.mode()
 	var border := Picture.border()
-	if not is_portrait():
+	if size.x > size.y:
 		build_landscape(body)
 	body.add_child(UI.section("화면 크기"))
 	body.add_child(UI.chips(Picture.MODES.map(func(m): return UI.chip(m[1], m[0] == mode, func(): set_picture("picture_size", m[0])))))
@@ -1495,7 +1508,7 @@ func build_picture_size(body: VBoxContainer) -> void:
 		list.append(UI.chip(b[1], border == b[0], func(): set_picture("picture_border", b[0])))
 	body.add_child(UI.chips(list))
 	var area := screen.area_px().size
-	if is_portrait():
+	if shape == "stack" and full_width:
 		area.y = 1 << 16   # the bezel grows with the picture (handheld())
 	var plan := Picture.plan(mode, border, area)
 	var text := "지금 %d×%d 픽셀에 MSX %d×%d점" % [plan.size.x, plan.size.y, plan.dots.x, plan.dots.y]
@@ -1505,7 +1518,7 @@ func build_picture_size(body: VBoxContainer) -> void:
 		if fit.times > plan.times:
 			text += ". '배율에 맞춰'를 고르면 테두리를 줄여 %d배로 커집니다" % fit.times
 	body.add_child(UI.caption(text + ". 게임 화면은 256×212점까지이고 그 바깥이 테두리입니다."))
-	if is_portrait():
+	if size.x <= size.y:
 		build_landscape(body)
 
 # first while the phone is held that way
@@ -1808,7 +1821,7 @@ var jog_fits := false   # the slider has its place in this layout
 
 # held sideways, 세로에 꽉 차게: the picture takes the whole height of the
 # screen, the pad and the buttons move out to the sides, and the jog shuttle
-# shrinks to a strip above the pad. On a phone not wide enough for all that
+# shrinks to a strip above the pad. On a screen not wide enough for all that
 # the (translucent) controls lie over the picture's edges.
 func fit_height() -> void:
 	# a little wider than 4:3, so that rounding does not cost the height a pixel
@@ -1823,99 +1836,270 @@ func fit_height() -> void:
 	touch.layout()
 	if jog_fits:
 		jog.small = true
-		jog.place(Rect2(8, 8, clampf(side - 16, JogShuttle.SMALL_MIN, JogShuttle.SMALL_MAX), JogShuttle.HEIGHT - 8))
+		jog.place(Rect2(8 + Omni.safe().x, 8, clampf(side - 16, JogShuttle.SMALL_MIN, JogShuttle.SMALL_MAX), JogShuttle.HEIGHT - 8))
 	disks.place(false, side, JogShuttle.HEIGHT + 12.0 if jog_fits else 16.0)
+
+# --- where everything goes --------------------------------------------------
+# By the room there is, not by the device: a phone, a tablet, a foldable open
+# or closed, half a screen. The controls keep a thumb's size (TouchPad.unit_for)
+# and never lie over the picture, except in 세로에 꽉 차게 where that was chosen.
+#
+#   full   nothing but the picture (a computer, or a gamepad held sideways)
+#   fit    세로에 꽉 차게
+#   side   the picture in the middle, the controls left and right of it
+#   stack  the picture on top, then the console body, then the controls
+#   wide   the picture on top, below it the console body between the pad and
+#          the buttons (an iPad held sideways, a foldable opened)
+
+const EDGE := 18.0         # from the edge of the screen to the bezel
+const FRAME := 14.0        # of the bezel around the picture
+const BODY_LEAST := 284.0  # the console body needs this width (a phone 320 wide)
+var shape := "side"
+var full_width := true     # stack: the picture is as wide as the screen allows
+
+# the bezel starts here: the picture itself clear of the camera
+func edge_top() -> float:
+	return maxf(EDGE, Omni.safe().y - FRAME + 2.0)
+
+func panel_open() -> bool:
+	return Omni.settings.get("portrait_panel", "") != ""
+
+func pick_shape() -> String:
+	if touch == null or (not is_upright() and not touch_shown()):
+		return "full"
+	if size.x > size.y and Picture.fit_height():
+		return "fit"
+	if is_upright():
+		return "stack"
+	var side: Dictionary = plan_side()
+	var wide := plan_wide()
+	# the console body's keys are worth a slightly smaller picture
+	if wide.is_empty() or (size.x > size.y and wide.width < side.width * (0.9 if size.y >= 600 else 1.0)):
+		return "side"
+	return "stack" if panel_open() else "wide"
+
+# the sizes of the controls to try, the largest first
+func units() -> Array:
+	var most := TouchPad.unit_for(size)
+	var out := [most]
+	for x in [0.95, 0.9, 0.85, 0.8]:
+		out.append(maxf(TouchPad.UNIT_LEAST, most * x))
+	return out
+
+func plan_side() -> Dictionary:
+	var safe := Omni.safe()
+	var edge := maxf(safe.x, safe.z)
+	var top := 10.0 if jog_fits else FRAME
+	var under := JogShuttle.HEIGHT if jog_fits else FRAME
+	var high := size.y - maxf(EDGE, safe.y + safe.w) - top - under
+	var best := {}
+	for u: float in units():
+		var w := minf(high * 4.0 / 3.0, size.x - 2.0 * (edge + u * 3.2 + 16.0) - FRAME * 2)
+		if best.is_empty() or w > best.width + 0.5:
+			best = {"width": w, "unit": u, "top": top, "under": under}
+	return best
+
+func place_side(p: Dictionary) -> void:
+	# landscape (theme 4, wide): picture in a bezel in the middle,
+	# the pad on the left and A/B on the right side of the body; the jog
+	# shuttle sits in the bezel's lower edge
+	var ph: float = p.width * 0.75
+	var box := Vector2(p.width + FRAME * 2, ph + p.top + p.under)
+	bezel.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+	var safe := Omni.safe()
+	bezel.position = Vector2((size.x - box.x) / 2.0, safe.y + (size.y - safe.y - safe.w - box.y) / 2.0)
+	bezel.size = box
+	touch.most = p.unit
+	touch.lift = clampf((size.y - 480.0) * 0.15, 0.0, 110.0)
+	touch.side_width = maxf(1.0, bezel.position.x)
+	touch.tight = bezel.position.x - maxf(touch.inset.x, touch.inset.z) < p.unit * 3.9
+	touch.layout()
+	screen.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+	screen.position = bezel.position + Vector2(FRAME, p.top)
+	screen.size = Vector2(p.width, ph)
+	if jog_fits:
+		jog.place(Rect2(screen.position.x, screen.position.y + ph + 4, p.width, JogShuttle.HEIGHT - 8))
+	disks.place(false, bezel.position.x, 16.0)
+
+# where the controls are with this unit when they stand below the picture
+func try_below(unit: float, wide: bool) -> void:
+	touch.most = unit
+	touch.lift = 0.0
+	touch.side_width = 0.0
+	touch.tight = false
+	touch.room = unit * 4.6 if wide else 0.0
+	touch.layout()
+
+func plan_wide() -> Dictionary:
+	ensure_console()
+	var out := {}
+	for u: float in units():
+		try_below(u, true)
+		var room := touch.buttons_left() - touch.pad_right() - 16.0
+		if room < BODY_LEAST:
+			continue
+		var body_high := console.strip.get_combined_minimum_size().y + 24.0 + (JogShuttle.HEIGHT if jog_fits else 0.0)
+		var under := maxf(size.y - touch.top_y(), body_high + 8.0 + Omni.safe().w)
+		var high := size.y - under - edge_top() - FRAME * 2 - 8.0
+		var w := minf(high * 4.0 / 3.0, size.x - EDGE * 2 - FRAME * 2)
+		if out.is_empty() or w > out.width + 0.5:
+			out = {"width": w, "unit": u, "body": body_high}
+	return out
+
+func place_wide(p: Dictionary) -> void:
+	try_below(p.unit, true)
+	frame_top(p.width, p.width * 0.75)
+	console.left = touch.pad_right() + 8.0
+	console.right = size.x - touch.buttons_left() + 8.0
+	var end := bezel.position.y + bezel.size.y
+	# in the middle of the height that is left
+	var y: float = end + maxf(0.0, (size.y - Omni.safe().w - end - p.body) / 2.0)
+	if jog_fits:
+		jog.place(Rect2(console.left, y + 6, size.x - console.left - console.right, JogShuttle.HEIGHT))
+		y += JogShuttle.HEIGHT
+	make_way(false, false)
+	console.place.call_deferred(y, size.y)
+
+# the bezel at the top with the picture in it
+func frame_top(w: float, h: float) -> void:
+	bezel.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+	bezel.size = Vector2(w, h) + Vector2(FRAME, FRAME) * 2
+	bezel.position = Vector2(roundf((size.x - bezel.size.x) / 2.0), edge_top())
+	screen.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+	screen.position = bezel.position + Vector2(FRAME, FRAME)
+	screen.size = Vector2(w, h)
+
+# The first way that has room, from the best to the least: with everything;
+# smaller controls; a slightly smaller picture. The jog shuttle goes before
+# much of the picture does, and an open keyboard takes the place of the pad,
+# then of the corner keys. {unit, picture, jog, pad, corners, key}
+func plan_stack(full_high: float) -> Dictionary:
+	var from := edge_top() + FRAME * 2
+	var floor_y := size.y - Omni.safe().w
+	var ways := []   # [pad, corners, jog, how small the picture may get, height of the keys]
+	var jogs := [true, false] if jog_fits else [false]
+	if not panel_open():
+		for j in jogs:
+			ways.append([touch_shown(), true, j, 0.85, ConsoleBody.KEY_H])
+		ways.append([touch_shown(), true, false, 0.4, ConsoleBody.KEY_H])
+	else:
+		if touch_shown():
+			for j in jogs:
+				ways.append([true, true, j, 1.0, ConsoleBody.KEY_H])
+			ways.append([true, true, false, 0.9, ConsoleBody.KEY_H])
+		for corners in [true, false]:
+			for j in jogs:
+				ways.append([false, corners, j, 1.0, ConsoleBody.KEY_H])
+		ways.append([false, false, false, 1.0, ConsoleBody.KEY_H_LEAST])
+		ways.append([false, true, false, 0.7, ConsoleBody.KEY_H])
+		ways.append([false, true, false, 0.55, 32.0])
+		ways.append([false, false, false, 0.4, ConsoleBody.KEY_H_LEAST])
+	var last := {}
+	for w in ways:
+		var part := 1.0
+		while part >= w[3] - 0.001:
+			for u: float in (units() if w[0] else [TouchPad.unit_for(size)]):
+				try_below(u, false)
+				var bottom := touch.top_y() if w[0] else (floor_y - 72.0 if w[1] else floor_y)
+				var top: float = from + full_high * part + (10 + JogShuttle.HEIGHT if w[2] else 0.0)
+				last = {"unit": u, "part": part, "jog": w[2], "pad": w[0], "corners": w[1], "bottom": bottom, "top": top}
+				if console.fits(top, bottom, w[4]):
+					return last
+			part -= 0.05
+	return last
+
+func place_stack() -> void:
+	ensure_console()
+	var w := size.x - (EDGE + FRAME) * 2
+	# as high as the picture gets at this width
+	var high := ceilf(screen.height_for(EDGE + FRAME, w))
+	var p := plan_stack(high)
+	full_width = p.part > 0.999
+	try_below(p.unit, false)
+	if p.pad and size.x >= 600:
+		# a tall tablet: not in the very corners, but where the thumbs are
+		touch.lift = clampf((p.bottom - p.top - 12.0 - console.strip.get_combined_minimum_size().y - (console.panel_height() + 18.0 if panel_open() else 0.0)) * 0.3, 0.0, 110.0)
+		touch.layout()
+		p.bottom = touch.top_y()
+	frame_top(w if full_width else minf(w, ceilf(high * p.part * 4.0 / 3.0)), high * p.part)
+	console.left = maxf(EDGE, Omni.safe().x + 8.0)
+	console.right = maxf(EDGE, Omni.safe().z + 8.0)
+	make_way(touch_shown() and not p.pad, not p.corners)
+	jog_fits = p.jog
+	if jog != null:
+		jog.visible = jog_fits and not paused
+		if jog_fits:
+			jog.place(Rect2(console.left, bezel.position.y + bezel.size.y + 10, size.x - console.left - console.right, JogShuttle.HEIGHT))
+	console.place.call_deferred(p.top, p.bottom)
+
+func ensure_console() -> void:
+	if console != null:
+		return
+	console = ConsoleBody.new(self)
+	console.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(console)
+	move_child(console, touch.get_index())
+	console.visible = false
 
 func handheld() -> void:
 	recording.settle.call_deferred()   # when all else has its place
-	# a short screen (phone held sideways) gets the menu at full height,
-	# else the tiles would be cut off under the picture
-	if sheet != null:
-		var top := 0.42 if size.y >= 600 else 0.03
-		sheet.anchor_top = top
-		for c in menu_layer.get_children():
-			if c is Panel and c.anchor_top == c.anchor_bottom:
-				c.anchor_top = top
-				c.anchor_bottom = top
-	var portrait := is_portrait()
-	if not portrait:
-		make_way(false, false)
-	# held sideways with a gamepad: nothing but the picture
-	var full := touch == null or (not portrait and not touch_shown())
+	place_sheet()
+	jog_fits = jog != null and JogShuttle.enabled()
+	if touch != null:
+		touch.inset = Omni.safe()
+		touch.most = 0.0
+		touch.lift = 0.0
+		touch.room = 0.0
+	shape = pick_shape()
+	var full := shape == "full"
+	jog_fits = jog_fits and not full
 	body.visible = not full
 	bezel.visible = not full
-	jog_fits = jog != null and JogShuttle.enabled() and not full
 	if jog != null:
+		jog.small = false
 		jog.visible = (jog_fits or touch == null) and not paused
 	if console != null:
-		console.visible = portrait and not paused
-	var m := 18.0
-	var frame := 14.0
-	if full:
-		screen.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-		disks.place(true, 0.0, 0.0)
-		place_strip()
+		console.visible = is_portrait() and not paused
+	if not is_portrait():
+		make_way(false, false)
+	place_rotate_button()
+	disks.update()   # its key: in the corner or on the body
+	match shape:
+		"full":
+			screen.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+			disks.place(true, 0.0, 0.0)
+			place_strip()
+		"fit":
+			fit_height()
+		"side":
+			place_side(plan_side())
+		"wide":
+			place_wide(plan_wide())
+		"stack":
+			place_stack()
+
+# The menu: as wide as is good to read, and on the first page as high as what
+# is on it, so that nothing is cut off and no empty half is left. The other
+# pages get the full height of a short screen (phone held sideways).
+const SHEET_MOST := 760.0
+
+func place_sheet() -> void:
+	if sheet == null or size.y <= 0.0:
 		return
-	touch.side_width = 0.0 if portrait else 1.0
-	touch.tight = false
-	jog.small = false
-	if not portrait and Picture.fit_height():
-		fit_height()
-		return
-	if not portrait:
-		# landscape (theme 4, wide): picture in a bezel in the middle,
-		# the pad on the left and A/B on the right side of the body
-		var lh := size.y - m
-		# the jog shuttle sits in the bezel's lower edge
-		var top := 10.0 if jog_fits else frame
-		var ph := lh - (top + JogShuttle.HEIGHT if jog_fits else frame * 2)
-		var lw := ph * 4.0 / 3.0 + frame * 2
-		bezel.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
-		bezel.position = Vector2((size.x - lw) / 2.0, m / 2.0)
-		bezel.size = Vector2(lw, lh)
-		touch.side_width = maxf(1.0, bezel.position.x)
-		touch.layout()
-		screen.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
-		screen.position = bezel.position + Vector2(frame, top)
-		screen.size = Vector2(lw - frame * 2, ph)
-		if jog_fits:
-			jog.place(Rect2(screen.position.x, screen.position.y + ph + 4, screen.size.x, JogShuttle.HEIGHT - 8))
-		disks.place(false, bezel.position.x, 16.0)
-		return
-	var w := size.x - m * 2
-	# as high as the picture gets at this width
-	var h := ceilf(screen.height_for(m + frame, w - frame * 2)) + frame * 2
-	bezel.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
-	bezel.position = Vector2(m, m)
-	bezel.size = Vector2(w, h)
-	screen.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
-	screen.position = Vector2(m + frame, m + frame)
-	screen.size = Vector2(w - frame * 2, h - frame * 2)
-	if console == null:
-		console = ConsoleBody.new(self)
-		console.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-		add_child(console)
-		move_child(console, touch.get_index())
-	console.visible = not paused
-	disks.update()
-	touch.layout()
-	# without the touch pad the body reaches down to the menu button
-	var bottom := touch.top_y() if touch_shown() else size.y - 72.0
-	var crowded := console.panel.visible and not console.fits(m + h, bottom)
-	var pad := crowded and touch_shown()
-	if crowded:
-		bottom = size.y - 72.0
-	var corners := crowded and not console.fits(m + h, bottom)
-	if corners:
-		bottom = size.y
-	make_way(pad, corners)
-	if jog_fits:
-		# on a short phone the open keyboard needs the slider's place
-		var below := m + h + 10 + JogShuttle.HEIGHT
-		jog_fits = console.fits(below, bottom)
-		jog.visible = jog_fits and not paused
-		if jog_fits:
-			jog.place(Rect2(m, m + h + 10, w, JogShuttle.HEIGHT))
-			console.place.call_deferred(below, bottom)
-			return
-	console.place.call_deferred(m + h, bottom)
+	var safe := Omni.safe()
+	var st := sheet.get_theme_stylebox("panel") as StyleBoxFlat
+	if st.content_margin_bottom != 16 + safe.w:
+		st.content_margin_bottom = 16 + safe.w
+	var high := size.y * 0.97 - safe.y
+	if pages.depth() <= 1:
+		high = minf(high, pages.full_height() + sheet.get_theme_stylebox("panel").get_minimum_size().y)
+	elif size.y >= 600:
+		# another page's list scrolls anyway: the same height for all of them
+		high = minf(high, maxf(size.y * 0.58, 520.0))
+	var wide := size.x if size.x < 900.0 or size.y < 600.0 else SHEET_MOST
+	sheet.anchor_left = 0.5; sheet.anchor_right = 0.5
+	sheet.offset_left = -wide / 2.0; sheet.offset_right = wide / 2.0
+	sheet.anchor_top = 1; sheet.anchor_bottom = 1
+	sheet.offset_top = -high; sheet.offset_bottom = 0
+	sheet_grip.anchor_top = 1; sheet_grip.anchor_bottom = 1
+	sheet_grip.offset_top = 6 - high; sheet_grip.offset_bottom = 11 - high

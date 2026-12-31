@@ -11,6 +11,9 @@ extends Node
 signal library_changed
 signal storage_changed          # Android: folder linked, or a sync finished
 signal files_received(result: Dictionary)   # Android: "open with"/share
+signal folder_linked
+signal folder_refused      # Android: the folder picker was left without a folder
+signal receiving_started   # files_received follows when they are in place
 
 const LAYOUT_MARK := "OmniMSX layout 1"
 const CART_EXT := ["rom", "ri", "mx1", "mx2", "col", "sg", "sc"]
@@ -105,6 +108,23 @@ static func documents_dir() -> String:
 func is_outside(path: String) -> bool:
 	return not path.begins_with(user_dir + "/")
 
+# --- work in other threads ---------------------------------------------------
+
+# Godot wants every task waited for: with one that was not, the app crashed
+# when it closed (heap corruption, Godot 4.5).
+var tasks: Array[int] = []
+
+func work(what: Callable) -> void:
+	for id in tasks.filter(WorkerThreadPool.is_task_completed):
+		WorkerThreadPool.wait_for_task_completion(id)
+		tasks.erase(id)
+	tasks.append(WorkerThreadPool.add_task(what))
+
+func _exit_tree() -> void:
+	for id in tasks:
+		WorkerThreadPool.wait_for_task_completion(id)
+	tasks.clear()
+
 # --- Android user folder ----------------------------------------------------
 
 func has_folder() -> bool:
@@ -122,8 +142,11 @@ func request_folder() -> void:
 
 func _on_folder_result(ok: bool) -> void:
 	if ok:
+		folder_linked.emit()
 		sync_down()
 	storage_changed.emit()
+	if not ok and not has_folder():
+		folder_refused.emit()
 
 # folder -> mirror, in a worker thread (it reads the whole folder)
 func sync_down() -> void:
@@ -136,7 +159,7 @@ func sync_down() -> void:
 	storage_changed.emit()
 	var gone := forget_later
 	forget_later = []
-	WorkerThreadPool.add_task(func():
+	work(func():
 		for rel in gone:
 			android.deleteInFolder(rel)
 		android.syncDown(user_dir)
@@ -150,7 +173,7 @@ func sync_up() -> void:
 		sync_up_pending = true
 		return
 	syncing = true
-	WorkerThreadPool.add_task(func():
+	work(func():
 		android.syncUp(user_dir)
 		android.syncUpFolder(user_dir + "/share/systemroms", "share/systemroms")
 		android.syncUpFolder(user_dir + "/logs", "logs")
@@ -163,7 +186,7 @@ func move_videos() -> void:
 	if android == null:
 		return
 	var a: Object = android
-	WorkerThreadPool.add_task(func():
+	work(func():
 		a.moveVideos(user_dir + "/" + Recording.DIR)
 		storage_changed.emit.call_deferred())
 
@@ -221,7 +244,7 @@ func pick_files() -> void:
 		DisplayServer.file_dialog_show("파일 고르기", "", "", false, DisplayServer.FILE_DIALOG_MODE_OPEN_FILES, PackedStringArray(),
 			func(ok: bool, paths: PackedStringArray, _filter: int):
 				if ok and not paths.is_empty():
-					files_received.emit(receive(paths)))
+					receive_later(paths))
 
 func take_received() -> void:
 	if android == null:
@@ -229,14 +252,7 @@ func take_received() -> void:
 	var paths: PackedStringArray = android.received()
 	if paths.is_empty():
 		return
-	var r := receive(paths, true)
-	for p in paths:
-		DirAccess.remove_absolute(p)
-	if game_running:
-		sync_up_pending = true   # openMSX may be writing; after the game
-	else:
-		sync_up()
-	files_received.emit(r)
+	receive_later(paths, true)
 
 static func describe_received(r: Dictionary) -> String:
 	var parts := []
@@ -244,6 +260,7 @@ static func describe_received(r: Dictionary) -> String:
 	if r.sysroms > 0: parts.append("시스템 ROM %d개" % r.sysroms)
 	if r.same > 0: parts.append("이미 있는 파일 %d개" % r.same)
 	if r.skipped > 0: parts.append("모르는 파일 %d개 건너뜀" % r.skipped)
+	if r.get("archives", 0) > 0: parts.append("열 수 없는 압축 파일 %d개 (zip만 됩니다)" % r.archives)
 	return "받음: " + ", ".join(parts) if not parts.is_empty() else ""
 
 # --- folders ---------------------------------------------------------------
@@ -329,6 +346,21 @@ func set_orientation(mode: String) -> void:
 	if game_open:
 		apply_orientation(mode)
 
+# What the camera, the rounded corners and the home bar take from the edges:
+# left, top, right, bottom in the app's units. OMNIMSX_SAFE=<l,t,r,b> tries it.
+func safe() -> Vector4:
+	var env := OS.get_environment("OMNIMSX_SAFE").split_floats(",", false)
+	if env.size() == 4:
+		return Vector4(env[0], env[1], env[2], env[3])
+	if not OS.has_feature("mobile"):
+		return Vector4.ZERO
+	var all := Rect2(Vector2.ZERO, Vector2(DisplayServer.window_get_size()))
+	var free := all.intersection(Rect2(DisplayServer.get_display_safe_area()))
+	if not free.has_area():
+		return Vector4.ZERO
+	var unit := maxf(0.1, get_viewport().get_final_transform().get_scale().x)
+	return Vector4(free.position.x, free.position.y, all.end.x - free.end.x, all.end.y - free.end.y) / unit
+
 func apply_orientation(mode: String) -> void:
 	if OS.has_feature("mobile"):
 		DisplayServer.screen_set_orientation({
@@ -351,7 +383,7 @@ func build_orientation(body: VBoxContainer, changed: Callable) -> void:
 			set_orientation(o[0])
 			changed.call()))
 	body.add_child(UI.chips(list))
-	body.add_child(UI.caption("자동: 휴대폰을 돌리는 대로 (휴대폰의 회전 잠금을 따름) · 가로, 세로: 게임 중에는 그 방향으로 고정"))
+	body.add_child(UI.caption("자동: 기기를 돌리는 대로 (기기의 회전 잠금을 따름) · 가로, 세로: 게임 중에는 그 방향으로 고정"))
 
 func save_settings() -> void:
 	save_json(ui_path("settings.json"), settings)
@@ -369,7 +401,8 @@ static func sha1_of(path: String) -> String:
 	return ctx.finish().hex_encode()
 
 # sha1 of every file under share/systemroms, cached by path + size + time
-func scan_sysroms() -> void:
+# known: path -> sha1 of files just written, not read again for it
+func scan_sysroms(known := {}) -> void:
 	var cache: Dictionary = load_json(ui_path("sysrom-cache.json"), {})
 	var fresh := {}
 	sysrom_sha1.clear()
@@ -380,10 +413,14 @@ func scan_sysroms() -> void:
 		var stamp := "%d:%d" % [FileAccess.get_size(path), FileAccess.get_modified_time(path)]
 		var sha: String = cache.get(path, {}).get("sha1", "") if cache.get(path, {}).get("stamp", "") == stamp else ""
 		if sha == "":
-			sha = sha1_of(path)
+			sha = known[path] if known.has(path) else sha1_of(path)
 		fresh[path] = {"stamp": stamp, "sha1": sha}
 		sysrom_sha1[sha] = path
 	save_json(ui_path("sysrom-cache.json"), fresh)
+
+# real machines that have all their ROMs
+func ready_machines() -> int:
+	return machines.filter(func(m): return not m.get("builtin", false) and machine_ready(m)).size()
 
 func machine_ready(m: Dictionary) -> bool:
 	for rom in m.get("roms", []):
@@ -829,7 +866,7 @@ func forget_in_folder(rels: Array) -> void:
 			forget_later.append_array(rels)
 	elif not rels.is_empty():
 		var a: Object = android
-		WorkerThreadPool.add_task(func():
+		work(func():
 			for rel in rels:
 				a.deleteInFolder(rel))
 
@@ -956,15 +993,71 @@ func has_autosave(key: String) -> bool:
 # "paths" in the result: where the media ended up (also those that were
 # there already). move: the files are ours to take (Android's inbox).
 func receive(paths: PackedStringArray, move := false) -> Dictionary:
+	var result := sort_in(paths, move)
+	scan_sysroms(take_placed())
+	scan_library()
+	return result
+
+# The same in a worker thread, for what the user opens in the launcher or on
+# the phone: a full set of system ROMs takes long enough to look like a hang.
+# One batch after another; files_received tells of each.
+var receiving := false
+var receive_queue: Array = []
+
+func receive_later(paths: PackedStringArray, move := false) -> void:
+	receive_queue.append([paths, move])
+	if not receiving:
+		_receive_next()
+
+func _receive_next() -> void:
+	receiving = true
+	receiving_started.emit()
+	var batch: Array = receive_queue.pop_front()
+	work(func():
+		var result := sort_in(batch[0], batch[1])
+		_received.call_deferred(batch, result))
+
+func _received(batch: Array, result: Dictionary) -> void:
+	scan_sysroms(take_placed())
+	scan_library()
+	if batch[1]:   # Android's inbox: nothing of it stays there
+		for p in batch[0]:
+			DirAccess.remove_absolute(p)
+	if game_running:
+		sync_up_pending = true   # openMSX may be writing; after the game
+	else:
+		sync_up()
+	receiving = false
+	files_received.emit(result)
+	if not receive_queue.is_empty() and not receiving:
+		_receive_next()
+
+# the sorting itself, one at a time; touches files only, no list of the app
+var sorting := Mutex.new()
+
+func sort_in(paths: PackedStringArray, move := false) -> Dictionary:
+	sorting.lock()
+	var result := _sort_in(paths, move)
+	sorting.unlock()
+	return result
+
+func take_placed() -> Dictionary:
+	sorting.lock()
+	var known := placed_sha1
+	placed_sha1 = {}
+	sorting.unlock()
+	return known
+
+func _sort_in(paths: PackedStringArray, move: bool) -> Dictionary:
 	var known_sysroms := {}
 	for m in machines + extensions:
 		for rom in m.get("roms", []):
 			for sha in rom[1]:
 				known_sysroms[sha] = true
-	var result := {"games": 0, "sysroms": 0, "same": 0, "skipped": 0, "zips": 0, "paths": []}
+	var result := {"games": 0, "sysroms": 0, "same": 0, "skipped": 0, "archives": 0, "zips": 0, "paths": []}
 	for path in paths:
 		if DirAccess.dir_exists_absolute(path):
-			result = add_counts(result, receive(list_files(path, true), move))
+			result = add_counts(result, _sort_in(list_files(path, true), move))
 			continue
 		var ext := path.get_extension().to_lower()
 		if ext == "zip":
@@ -972,6 +1065,9 @@ func receive(paths: PackedStringArray, move := false) -> Dictionary:
 			var r := receive_zip(path, known_sysroms)
 			for k in r:
 				result[k] += r[k]
+			continue
+		if ext in ["7z", "rar", "lzh", "tar", "tgz", "xz"]:
+			result.archives += 1
 			continue
 		# no system ROM is that large: a hard disk image is not read for it
 		var sha := sha1_of(path) if FileAccess.get_size(path) <= 16 << 20 else ""
@@ -998,8 +1094,6 @@ func receive(paths: PackedStringArray, move := false) -> Dictionary:
 			result.sysroms += 1
 		else:
 			result.games += 1
-	scan_sysroms()
-	scan_library()
 	return result
 
 static func add_counts(a: Dictionary, b: Dictionary) -> Dictionary:
@@ -1057,6 +1151,7 @@ func receive_zip(path: String, known_sysroms: Dictionary) -> Dictionary:
 	return r
 
 var last_placed := ""   # the path place() or place_file() used
+var placed_sha1 := {}   # path -> sha1 of files just placed, for scan_sysroms
 
 # "" + a free name for the file, or "same" when it is there already
 func free_name(sha: String, dest_dir: String, file_name: String) -> Array:
@@ -1075,6 +1170,7 @@ func place(bytes: PackedByteArray, sha: String, dest_dir: String, file_name: Str
 	last_placed = found[1]
 	if found[0] == "same":
 		return "same"
+	placed_sha1[last_placed] = sha
 	var f := FileAccess.open(last_placed, FileAccess.WRITE)
 	if f == null:
 		return "skipped"
