@@ -230,7 +230,7 @@ func run(r: Node, d: String) -> void:
 	check("ended by leaving", mine().size() == 3)
 
 	var ps: PageStack = root.launcher.pages
-	ps.push(Recording.list_page(ps))
+	ps.push(root.launcher.menu().page("videos"))
 	await shot("r6-list")
 	ps.push(Recording.video_page(ps, mine()[0]))
 	await shot("r7-video")

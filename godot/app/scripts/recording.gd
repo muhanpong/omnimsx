@@ -93,7 +93,7 @@ func finish(why := "") -> void:
 		gv.pages.result(text, [
 			["보기", func(): Recording.open(r.name)],
 			["공유", func(): Recording.open(r.name, true)] if Omni.android != null else null,
-			["녹화 영상", func(): gv.pages.push(list_page(gv.pages))]] if r.ok else [])
+			["녹화 영상", func(): gv.pages.push(gv.menu.page("videos"))]] if r.ok else [])
 	else:
 		gv.say(text + (" · 메뉴 › 녹화 영상" if r.ok else ""), 4.0)
 
@@ -263,22 +263,20 @@ static func remove(name: String) -> void:
 static func size_text(bytes: int) -> String:
 	return "%.1f GB" % (bytes / 1e9) if bytes >= 1e9 else ("%.1f MB" % (bytes / 1e6) if bytes < 1e7 else "%d MB" % int(bytes / 1e6))
 
-static func list_page(pages: PageStack) -> Dictionary:
-	return {"title": "녹화 영상", "build": func(body: VBoxContainer):
-		var videos := list()
-		if videos.is_empty():
-			body.add_child(UI.label("아직 녹화한 영상이 없습니다.", 18))
-		for v in videos:
-			var moving: bool = v.here and Omni.android != null
-			var row := UI.row(title_of(v.name), SavedStates.when(v.time) + " · " + size_text(v.size) + (" · 폴더로 옮기는 중" if moving else ""), "", func(): pages.push(video_page(pages, v)))
-			row.disabled = moving
-			body.add_child(row)
-		body.add_child(UI.caption("게임 중 메뉴의 \"녹화\"%s로 시작하고 끝냅니다. 게임 화면과 소리만 담기고 버튼과 메뉴는 들어가지 않습니다. 메뉴를 열거나 일시정지한 동안은 건너뜁니다. 음소거하면 소리 없이 녹화됩니다.%s" % (["나 Shift+F10으", " 빨리감기한 부분은 보통 빠르기로 담깁니다."] if Desktop.on() else ["", ""])))
-		body.add_child(UI.row("저장하는 곳", (Omni.folder_label() + "/" + DIR), "", (func(): OS.shell_open(dir())) if Omni.android == null else Callable())),
-		"related": []}
+static func build_list(body: VBoxContainer, pages: PageStack) -> void:
+	var videos := list()
+	if videos.is_empty():
+		body.add_child(UI.label("아직 녹화한 영상이 없습니다.", 18))
+	for v in videos:
+		var moving: bool = v.here and Omni.android != null
+		var row := UI.row(title_of(v.name), SavedStates.when(v.time) + " · " + size_text(v.size) + (" · 폴더로 옮기는 중" if moving else ""), "", func(): pages.push(video_page(pages, v)))
+		row.disabled = moving
+		body.add_child(row)
+	body.add_child(UI.caption("게임 중 메뉴의 \"녹화\"%s로 시작하고 끝냅니다. 게임 화면과 소리만 담기고 버튼과 메뉴는 들어가지 않습니다. 메뉴를 열거나 일시정지한 동안은 건너뜁니다. 음소거하면 소리 없이 녹화됩니다.%s" % (["나 Shift+F10으", " 빨리감기한 부분은 보통 빠르기로 담깁니다."] if Desktop.on() else ["", ""])))
+	body.add_child(UI.row("저장하는 곳", (Omni.folder_label() + "/" + DIR), "", (func(): OS.shell_open(dir())) if Omni.android == null else Callable()))
 
 static func video_page(pages: PageStack, v: Dictionary) -> Dictionary:
-	return {"title": title_of(v.name), "build": func(body: VBoxContainer):
+	return {"title": title_of(v.name), "id": "video", "build": func(body: VBoxContainer):
 		body.add_child(UI.caption("%s · %s\n%s" % [SavedStates.when(v.time), size_text(v.size), v.name]))
 		body.add_child(UI.primary("보기", func(): open(v.name)))
 		if Omni.android != null:

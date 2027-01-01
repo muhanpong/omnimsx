@@ -265,6 +265,18 @@ jobs:
             grep -q "menu done" run-menu.log
             if grep "menu FAIL" run-menu.log; then exit 1; fi
           done
+          # the layout of the menus (data/menu.json): nothing lost, no dead end, and a player's own file
+          python3 godot/scripts/mk_menu_map.py --check
+          export OMNIMSX_TOUR=map
+          for size in 824x1784 1280x840; do
+            export OMNIMSX_HOME=$PWD/home-map-$size OMNIMSX_SHOT=$PWD/shots/map-$size XDG_DATA_HOME=$PWD/data-map-$size
+            mkdir -p "$OMNIMSX_HOME" "$OMNIMSX_SHOT" "$XDG_DATA_HOME"
+            phone="OMNIMSX_TOUCH=1 OMNIMSX_UI_SCALE=2"
+            if [ $size = 1280x840 ]; then phone=; fi
+            env $phone timeout 300 xvfb-run -a -s '-screen 0 1900x1900x24' ~/godot/godot --path godot/app --rendering-driver opengl3 --audio-driver Dummy --resolution $size | tee run-map.log
+            grep -q "map done, 0 failed" run-map.log
+          done
+          unset XDG_DATA_HOME
           # tablets, foldables and large phones, the size changing during a game
           export OMNIMSX_HOME=$PWD/home-layout OMNIMSX_SHOT=$PWD/shots/layout OMNIMSX_TOUR=layout
           mkdir -p shots/layout home-layout/share/software/roms

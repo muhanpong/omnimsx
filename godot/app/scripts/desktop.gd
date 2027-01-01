@@ -274,25 +274,23 @@ const KEYS := [
 		["Home", "HOME, Shift와 함께 CLS"],
 		["Insert, Delete", "INS, DEL"]]]]
 
-static func keys_page() -> Dictionary:
-	return {"title": "단축키", "build": func(body: VBoxContainer):
-		for part in KEYS:
-			body.add_child(UI.section(part[0]))
-			var grid := GridContainer.new()
-			grid.columns = 2
-			grid.add_theme_constant_override("h_separation", 16)
-			grid.add_theme_constant_override("v_separation", 6)
-			for k in part[1]:
-				var name := UI.label(k[0], 15)
-				name.custom_minimum_size.x = 120
-				grid.add_child(name)
-				var what := UI.label(k[1], 15, UI.FG2)
-				what.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-				what.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-				grid.add_child(what)
-			body.add_child(grid)
-		body.add_child(UI.caption("PrtSc나 Alt 조합은 데스크톱 환경이 먼저 가져갈 수 있습니다. 그때는 Shift+F12, F6, Shift+F6을 쓰세요. 단축키를 MSX 버튼으로 배정하면 (메뉴 › 조작 › 버튼 배정) 그 키는 게임이 받습니다.")),
-		"related": []}
+static func build_keys(body: VBoxContainer) -> void:
+	for part in KEYS:
+		body.add_child(UI.section(part[0]))
+		var grid := GridContainer.new()
+		grid.columns = 2
+		grid.add_theme_constant_override("h_separation", 16)
+		grid.add_theme_constant_override("v_separation", 6)
+		for k in part[1]:
+			var name := UI.label(k[0], 15)
+			name.custom_minimum_size.x = 120
+			grid.add_child(name)
+			var what := UI.label(k[1], 15, UI.FG2)
+			what.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			what.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			grid.add_child(what)
+		body.add_child(grid)
+	body.add_child(UI.caption("PrtSc나 Alt 조합은 데스크톱 환경이 먼저 가져갈 수 있습니다. 그때는 Shift+F12, F6, Shift+F6을 쓰세요. 단축키를 MSX 버튼으로 배정하면 (메뉴 › 조작 › 버튼 배정) 그 키는 게임이 받습니다."))
 
 func _input(event: InputEvent) -> void:
 	if event is InputEventKey:
@@ -385,39 +383,45 @@ static func times_text(t: float) -> String:
 	return ("%d배" % int(t)) if t == floorf(t) else "%.1f배" % t
 
 # 게임 창, for the in-game screen page
-func build_window(body: VBoxContainer, changed: Callable) -> void:
+# the window manager answers a moment later
+func tell_later(changed: Callable) -> void:
+	await get_tree().create_timer(0.25).timeout
+	changed.call()
+
+func build_window(body: VBoxContainer, title: String, changed: Callable) -> void:
 	var win := get_window()
-	# the window manager answers a moment later
-	var later := func():
-		await get_tree().create_timer(0.25).timeout
-		changed.call()
-	body.add_child(UI.section("게임 창"))
+	body.add_child(UI.section(title))
 	var list := []
 	for t in times():
 		var size := Vector2i(Vector2(LINES) * t) + Vector2i(0, strip_px())
 		list.append(UI.chip(times_text(t), win.mode == Window.MODE_WINDOWED and win.size == size, func():
 			set_window_size(size)
-			later.call()))
+			tell_later(changed)))
 	list.append(UI.chip("전체 화면", is_full(), func():
 		toggle_full()
-		later.call()))
+		tell_later(changed)))
 	body.add_child(UI.chips(list))
 	body.add_child(UI.caption("창 가장자리를 끌면 아무 크기로나 바뀌고, 그림도 그만큼 커집니다. 전체 화면은 F11이나 Alt+Enter로도 켜고 끕니다."))
-	if not DisplayServer.is_touchscreen_available():
-		var set_strip := func(on: bool):
-			show_strip(on)
-			later.call()
-		body.add_child(UI.section("그림 아래 버튼 줄"))
-		body.add_child(UI.chips([
-			UI.chip("보이기", ControlStrip.enabled(), func(): set_strip.call(true)),
-			UI.chip("숨기기", not ControlStrip.enabled(), func(): set_strip.call(false))]))
-		body.add_child(UI.caption("전체 화면에서는 마우스를 움직일 때만 나옵니다."))
-	body.add_child(UI.section("게임 중 창 제목줄"))
+
+func build_strip(body: VBoxContainer, title: String, changed: Callable) -> void:
+	if DisplayServer.is_touchscreen_available():
+		return
+	var set_strip := func(on: bool):
+		show_strip(on)
+		tell_later(changed)
+	body.add_child(UI.section(title))
+	body.add_child(UI.chips([
+		UI.chip("보이기", ControlStrip.enabled(), func(): set_strip.call(true)),
+		UI.chip("숨기기", not ControlStrip.enabled(), func(): set_strip.call(false))]))
+	body.add_child(UI.caption("전체 화면에서는 마우스를 움직일 때만 나옵니다."))
+
+func build_titlebar(body: VBoxContainer, title: String, changed: Callable) -> void:
+	body.add_child(UI.section(title))
 	var set_title := func(value: String):
 		Omni.settings["titlebar"] = value
 		Omni.save_settings()
 		apply_title()
-		later.call()
+		tell_later(changed)
 	body.add_child(UI.chips([
 		UI.chip("숨기기", hides_title(), func(): set_title.call("hide")),
 		UI.chip("보이기", not hides_title(), func(): set_title.call("show"))]))
@@ -425,8 +429,8 @@ func build_window(body: VBoxContainer, changed: Callable) -> void:
 		body.add_child(UI.caption("Alt를 누른 채 끌거나 버튼 줄의 빈 곳을 끌면 창이 움직이고, 가장자리를 끌면 크기가 바뀝니다."))
 
 # 글자와 버튼 크기, for the launcher's defaults
-func build_ui_size(body: VBoxContainer, changed: Callable) -> void:
-	body.add_child(UI.section("글자와 버튼 크기"))
+func build_ui_size(body: VBoxContainer, changed: Callable, title: String) -> void:
+	body.add_child(UI.section(title))
 	var now := int(Omni.settings.get("ui_size", 0))
 	body.add_child(UI.chips(UI_SIZES.map(func(s): return UI.chip(s[1], now == s[0], func():
 		Omni.settings["ui_size"] = s[0]

@@ -253,7 +253,7 @@ func plug(id: String, ext: String) -> void:
 	if not gv.paused:   # asked for from the row under the picture
 		gv.set_paused(true)
 	gv.pages.reset(gv.root_page())
-	gv.pages.push(page())
+	gv.pages.push(gv.media_page())
 	var own_out := gv.own_cart() != "" and path_in(id) == gv.own_cart()
 	change_carts(func(): return plug_in(id, ext), func():
 		return "%s → %s%s" % [Omni.extension_name(ext), Media.slot(id)[1], " · 이 게임의 카트리지를 뺐습니다" if own_out else ""])
@@ -288,7 +288,7 @@ func scc_items() -> Array:
 		.slice(0, 3).map(func(s): return ["%s에 SCC+" % letter(s[0]), func(): plug(s[0], SCC_PLUS)])
 
 func plug_page(id: String) -> Dictionary:
-	return {"title": "%s에 확장" % Media.slot(id)[1], "build": func(body): build_plug(body, id), "related": []}
+	return gv.menu.page("slot-extension", {"title": "%s에 확장" % Media.slot(id)[1], "build": func(body): build_plug(body, id)})
 
 func build_plug(body: VBoxContainer, id: String) -> void:
 	body.add_child(UI.caption("누르면 이 슬롯에 끼우고 리셋합니다. 들어 있던 것은 빠집니다. 다른 슬롯에 있는 확장도 하나 더 끼울 수 있습니다."))
@@ -516,20 +516,21 @@ func create(id: String, template: String) -> void:
 
 # --- pages ------------------------------------------------------------------
 
-func page() -> Dictionary:
-	return {"title": "미디어", "build": build,
-		"related": [["기계", func(): gv.pages.push(gv.machine_page())]]}
-
 func open_slot(id: String) -> void:
 	gv.pages.push(slot_page(Media.slot(id)))
 
-func build(body: VBoxContainer) -> void:
-	var there := slots()
-	# the other disks of the inserted disk's set: one tap to swap
+func has_kind(kind: String) -> bool:
+	return slots().any(func(s): return s[2] == kind)
+
+# the other disks of the inserted disk's set: one tap to swap
+func build_disks(body: VBoxContainer, title: String) -> void:
 	gv.disks.refresh()
 	if gv.disks.choice():
-		body.add_child(UI.section("디스크 바꾸기 (드라이브 A)"))
+		body.add_child(UI.section(title))
 		body.add_child(UI.chips(gv.disks.disks.map(func(d): return UI.chip(gv.disks.name_of(d.path), d.path == gv.disks.now, func(): insert("diska", d.path)))))
+
+func build_slots(body: VBoxContainer) -> void:
+	var there := slots()
 	var can_swap := false
 	for s in there:
 		var name := name_in(s[0])
@@ -556,14 +557,12 @@ func build(body: VBoxContainer) -> void:
 		body.add_child(UI.caption("왼쪽 점 손잡이를 끌어 다른 슬롯에 놓으면 서로 바뀝니다. 카트리지를 바꾸면 리셋됩니다."))
 	if there.any(func(s): return s[2] == "rom" and path_in(s[0]) != Omni.EXPANDER):
 		body.add_child(UI.caption("카트리지 슬롯을 %s SCC+ 같은 확장을 바로 끼웁니다." % ("오른쪽 버튼으로 누르거나 길게 누르면" if Omni.android == null and not DisplayServer.is_touchscreen_available() else "길게 누르면")))
-	if not there.any(func(s): return s[2] == "disk"):
+
+func build_no_drive(body: VBoxContainer) -> void:
+	if not has_kind("disk"):
 		body.add_child(UI.reason("이 기종엔 디스크 드라이브가 없습니다.", [
 			["디스크 드라이브 확장 끼우기", func(): gv.pages.push(gv.add_extension_page("fdd"))],
 			["디스크 있는 기종으로 다시 켜기", func(): gv.pages.push(gv.game_machine_page("fdc"))]]))
-	if not there.any(func(s): return s[2] == "hdd"):
-		body.add_child(UI.row("하드디스크: 없음", "카트리지를 끼우고 연결하기", "", func(): gv.pages.push(add_hdd_page())))
-	if Omni.android == null:
-		body.add_child(UI.caption("디스크, 테이프, 하드디스크 파일을 게임 창에 끌어다 놓아도 바로 넣습니다."))
 
 # hold a slot's row: an extension, the next disk, a blank one, out
 func hold_items(s: Array) -> Array:
@@ -591,9 +590,7 @@ func hold_items(s: Array) -> Array:
 	return items
 
 func slot_page(s: Array) -> Dictionary:
-	return {"title": s[1], "build": func(body): build_slot(body, s),
-		"related": func(): return [["미디어", func(): gv.pages.back()],
-			["확장", func(): gv.pages.push(gv.machine_page())] if s[2] == "hdd" else null]}
+	return gv.menu.page("media-slot", {"title": s[1], "slot": s, "build": func(body): build_slot(body, s)})
 
 func build_slot(body: VBoxContainer, s: Array) -> void:
 	var id: String = s[0]
@@ -744,8 +741,7 @@ func build_hdd_notes(body: VBoxContainer, id: String, now: String) -> void:
 
 # no hard disk yet: pick or make one, the cartridge goes in with it
 func add_hdd_page() -> Dictionary:
-	return {"title": "하드디스크", "build": build_add_hdd,
-		"related": [["확장", func(): gv.pages.push(gv.machine_page())]]}
+	return gv.menu.page("add-hdd", {"build": build_add_hdd})
 
 func build_add_hdd(body: VBoxContainer) -> void:
 	var id := Omni.hdd_extension()
@@ -807,7 +803,7 @@ func received(result: Dictionary) -> void:
 		if not gv.paused:
 			gv.set_paused(true)
 		gv.pages.reset(gv.root_page())
-		gv.pages.push(page())
+		gv.pages.push(gv.media_page())
 		gv.pages.result("받았습니다: " + f.get_file(), [["지금 넣기", func():
 			if kind == "hdd":
 				attach(f)
@@ -821,6 +817,8 @@ func received(result: Dictionary) -> void:
 func dropped(paths: PackedStringArray) -> void:
 	var r := Omni.receive(paths)
 	picking = ""
+	if MenuLayout.received(gv.menu, r):
+		return
 	for f in r.paths:
 		var kind := Omni.kind_of(f)
 		if kind == "hdd":
