@@ -80,6 +80,12 @@ static func page(gv: GameView) -> Dictionary:
 				gv.cmd("savestate_status " + state + " -wait")   # to be listed below
 			gv.pages.refresh()
 			gv.pages.result("저장했습니다: 저장 " + state.get_slice("_", state.get_slice_count("_") - 1) if r.ok else "저장 실패")))
+		# as in openMSX's own menu: states and replays together (above the
+		# list, which may be long)
+		var on := Advanced.is_on(str(Advanced.store().get("auto_save_replay", "off")))
+		body.add_child(UI.row("플레이 기록", "되감기가 꺼져 있어 저장되지 않습니다" if Advanced.replay_idle() else "플레이를 리플레이 파일로 자동 저장",
+			"켬" if on else "끔", func(): gv.pages.push(Advanced.new(gv.pages, gv).group_page("replay"))))
+		body.add_child(UI.section("저장한 상태"))
 		var list := of(gv.game.key)
 		if list.is_empty():
 			body.add_child(UI.caption("아직 저장한 상태가 없습니다."))

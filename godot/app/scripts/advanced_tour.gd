@@ -85,7 +85,7 @@ func run(r: Node, d: String) -> void:
 	ps.push(a.page())
 	await wait(2)
 	await shot("a04-advanced")
-	for g2 in ["picture", "speed", "sound", "input", "media", "machine"]:
+	for g2 in ["picture", "speed", "sound", "input", "media", "replay", "machine"]:
 		ps.push(a.group_page(g2))
 		await wait(2)
 		await shot("a05-" + g2)

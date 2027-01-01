@@ -20,7 +20,8 @@ GROUPS = [
     ["chips", "소리 칩", "칩마다 음량, 좌우, 채널 끄기"],
     ["speed", "속도", "게임 속도, CPU 클럭"],
     ["input", "입력", "입력 지연, 키보드 방식, 연사"],
-    ["media", "디스크 · 테이프 · 기록", "테이프 자동 실행, 리플레이 저장"],
+    ["media", "디스크 · 테이프", "테이프 자동 실행, CAS 빨리 읽기"],
+    ["replay", "플레이 기록", "플레이 자동 기록(리플레이), 파일 이름, 간격"],
     ["machine", "기계 호환성", "VDP 타이밍, 시계, 내장 펌웨어"],
     ["dev", "개발자용", "이상 동작을 알리는 Tcl 콜백"],
     ["other", "그 밖", "이름을 아직 옮기지 않은 설정"],
@@ -73,9 +74,9 @@ SETTINGS = {
     # media
     "autoruncassettes": ("media", "테이프 자동 실행", "테이프를 넣고 켜면 읽기 명령을 스스로 입력합니다.", {}),
     "fast_cas_load_hack_enabled": ("media", "CAS 빨리 읽기", "CAS 테이프를 순식간에 읽습니다. 녹음과 되감기, 위치 표시는 되지 않으니 필요할 때만 켜세요.", {}),
-    "auto_save_replay": ("media", "플레이 자동 기록", "플레이를 replays 폴더에 openMSX 리플레이(.omr)로 계속 저장합니다. 조그 셔틀을 켜 둔 동안에만 됩니다.", {}),
-    "auto_save_replay_filename": ("media", "기록 파일 이름", "같은 이름에 덮어씁니다.", {}),
-    "auto_save_replay_interval": ("media", "기록 간격", "이 시간마다 저장합니다. 짧으면 배터리를 더 씁니다.", {"unit": "초", "app_min": 5, "app_max": 600,
+    "auto_save_replay": ("replay", "플레이 자동 기록", "플레이를 replays 폴더에 openMSX 리플레이(.omr)로 계속 저장합니다. 조그 셔틀을 켜 둔 동안에만 됩니다.", {}),
+    "auto_save_replay_filename": ("replay", "기록 파일 이름", "같은 이름에 덮어씁니다.", {}),
+    "auto_save_replay_interval": ("replay", "기록 간격", "이 시간마다 저장합니다. 짧으면 배터리를 더 씁니다.", {"unit": "초", "app_min": 5, "app_max": 600,
         "presets": [["10", "10초"], ["30", "30초"], ["60", "1분"], ["300", "5분"]]}),
     "autorunlaserdisc": ("media", "레이저디스크 자동 실행", "Palcom 레이저디스크를 넣으면 스스로 실행합니다.", {}),
     # machine

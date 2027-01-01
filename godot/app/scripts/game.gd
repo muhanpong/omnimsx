@@ -981,7 +981,7 @@ func controls_page() -> Dictionary:
 				UI.chip("숨기기" if touch != null else "끄기", not JogShuttle.enabled(), func(): set_jog(false))]))
 			body.add_child(UI.caption("PageUp을 누를 때마다 1초씩, 최근 1분 안에서 되돌립니다. PageDown은 앞으로. 되돌린 뒤 아무것도 누르지 않으면 아까의 플레이가 다시 나오고, 누르면 거기서부터 새로 플레이합니다." if touch == null else "화면 아래 휠을 왼쪽으로 굴리면 최근 1분 안에서 되돌립니다. 되돌린 뒤 아무것도 누르지 않으면 아까의 플레이가 다시 나오고, 누르면 거기서부터 새로 플레이합니다. 숨기면 가로 화면이 조금 커집니다."))
 			if Advanced.replay_idle():
-				body.add_child(UI.caption("되감기가 꺼진 동안에는 플레이 자동 기록(고급 › 미디어·기록)도 저장하지 않습니다."))
+				body.add_child(UI.caption("되감기가 꺼진 동안에는 플레이 자동 기록(저장 목록 › 플레이 기록)도 저장하지 않습니다."))
 		body.add_child(UI.section("게임패드 (블루투스 · USB)"))
 		var pads := gamepad.summary() if gamepad != null else ""
 		body.add_child(UI.caption(("연결됨: " + pads) if pads != "" else "연결된 게임패드가 없습니다. 휴대폰이나 PC의 블루투스 설정에서 먼저 연결해 주세요."))

@@ -16,7 +16,7 @@ const FIELD := "\u001f"
 const RECORD := "\u001e"
 const CHIPS := "chips"        # the group of the sound chips' own settings
 const SIGNS := {"picture": ["monitor", "화면 설정"], "sound": ["sound", "소리 설정"], "chips": ["chip", "소리 칩"], "speed": ["speed", "속도"],
-	"input": ["gamepad", "입력"], "media": ["tape", "미디어·기록"], "machine": ["cart", "기계 호환성"], "dev": ["tools", "개발자용"]}
+	"input": ["gamepad", "입력"], "media": ["tape", "디스크·테이프"], "replay": ["rewind", "플레이 기록"], "machine": ["cart", "기계 호환성"], "dev": ["tools", "개발자용"]}
 
 static var data: Dictionary = {}
 
@@ -308,7 +308,8 @@ func fill(body: VBoxContainer, list: Array) -> void:
 	var groups := Cells.even()
 	for g in data.groups:
 		var here := list.filter(func(d): return group_of(d) == g[0])
-		if here.is_empty():
+		# in a game the replays are with the saved states (saved_states.gd)
+		if here.is_empty() or g[0] == "replay" and gv != null:
 			continue
 		var n := here.filter(is_changed).size()
 		var sign: Array = SIGNS.get(g[0], ["tools", g[1]])
@@ -341,7 +342,7 @@ static func replay_idle() -> bool:
 # named as the key that leads here
 func group_page(id: String) -> Dictionary:
 	return {"title": SIGNS[id][1] if SIGNS.has(id) else group_name(id), "build": func(body: VBoxContainer):
-		if id == "media" and replay_idle():
+		if id == "replay" and replay_idle():
 			body.add_child(UI.reason("되감기(조그 셔틀)가 꺼져 있어 플레이 자동 기록이 저장되지 않습니다.", [["되감기 켜기", func():
 				if gv != null and gv.jog != null:
 					gv.set_jog(true)

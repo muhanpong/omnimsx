@@ -27,8 +27,13 @@
 		],
 		[
 			"media",
-			"디스크 · 테이프 · 기록",
-			"테이프 자동 실행, 리플레이 저장"
+			"디스크 · 테이프",
+			"테이프 자동 실행, CAS 빨리 읽기"
+		],
+		[
+			"replay",
+			"플레이 기록",
+			"플레이 자동 기록(리플레이), 파일 이름, 간격"
 		],
 		[
 			"machine",
@@ -503,7 +508,7 @@
 			"help": "Whether you want to enable a hack that enables you to quickly load CAS files\nwith the cassetteplayer, without converting them to WAV first. This is not\nrecommended and several cassetteplayer functions will not work anymore (motor\ncontrol, position indication, size indication). Also note that this hack only\nworks when inserting cassettes when the MSX is already started up, not when\ninserting them via the openMSX command line."
 		},
 		"auto_save_replay": {
-			"group": "media",
+			"group": "replay",
 			"title": "플레이 자동 기록",
 			"note": "플레이를 replays 폴더에 openMSX 리플레이(.omr)로 계속 저장합니다. 조그 셔틀을 켜 둔 동안에만 됩니다.",
 			"type": "boolean",
@@ -511,7 +516,7 @@
 			"help": "Enables automatically saving the current replay to filename specified  in the setting \"auto_save_replay_filename\" with the interval specified  in the setting \"auto_save_replay_interval\".\nThe file will keep being overwritten until you disable the auto save again. "
 		},
 		"auto_save_replay_filename": {
-			"group": "media",
+			"group": "replay",
 			"title": "기록 파일 이름",
 			"note": "같은 이름에 덮어씁니다.",
 			"type": "string",
@@ -519,7 +524,7 @@
 			"help": "Filename of the replay file that will be saved to when auto_save_replay is  enabled.\n"
 		},
 		"auto_save_replay_interval": {
-			"group": "media",
+			"group": "replay",
 			"title": "기록 간격",
 			"note": "이 시간마다 저장합니다. 짧으면 배터리를 더 씁니다.",
 			"unit": "초",
