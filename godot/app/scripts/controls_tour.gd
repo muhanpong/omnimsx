@@ -216,7 +216,7 @@ func run(r: Node, d: String) -> void:
 	gv.set_paused(true)
 	gv.pages.push(gv.controls_page())
 	await shot("06-controls")
-	gv.pages.push(ButtonPages.list_page(gv))
+	gv.pages.push(gv.menu.page("buttons"))
 	await shot("07-list")
 	gv.set_paused(false)
 	gv.core.halt()

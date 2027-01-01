@@ -26,6 +26,7 @@ var sheet_grip: Panel   # on the menu's top edge
 var menu_layer: Control
 var sheet: PanelContainer
 var pages: PageStack
+var menu: MenuItems   # what the items of data/menu.json do here
 var status_label: Label
 var toast: Label
 var playback: AudioStreamGeneratorPlayback
@@ -393,25 +394,28 @@ func perf_summary() -> String:
 		avg, p.worst_us / 1000.0, budget, int(avg / budget * 100.0), p.slow, p.count, Engine.get_frames_per_second()]
 
 func perf_page() -> Dictionary:
-	return {"title": "성능", "build": func(body: VBoxContainer):
-		var name := cmd("machine_info config_name")
-		body.add_child(UI.caption("기종 %s · 확장 %s" % [Omni.machine_name(name.result) if name.ok else "-", ", ".join(running_extensions().map(func(id): return Omni.extension_name(id))) if not running_extensions().is_empty() else "없음"]))
-		var l := UI.label(perf_summary(), 15, UI.FG)
-		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		body.add_child(l)
-		body.add_child(UI.caption("코어가 MSX 한 프레임을 만드는 데 걸린 시간입니다. 100%를 넘으면 게임이 느려지거나 소리가 끊깁니다. 터치와 메뉴는 따로 돌아서 그대로입니다."))
-		body.add_child(UI.chips([UI.chip("게임하며 10초 재기", false, perf_run)]))
-		body.add_child(UI.section("소리 계산 (시험)"))
-		body.add_child(UI.chips([
-			UI.chip("화면과 함께", not sound_thread(), func(): set_sound_thread(false)),
-			UI.chip("따로 (스레드)", sound_thread(), func(): set_sound_thread(true))]))
-		body.add_child(UI.caption("따로 계산하면 한 프레임이 빨리 끝나지만 배터리를 더 쓸 수 있습니다. 소리는 같습니다. 바꿔 가며 같은 장면을 재 보세요."))
-		for on in [false, true]:
-			if perf_by_sound.has(on):
-				var m := UI.label("%s: %s" % ["따로" if on else "화면과 함께", perf_by_sound[on]], 14, UI.FG2)
-				m.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-				body.add_child(m),
-		"related": [["소리", func(): pages.push(audio_page())], ["진단 기록", func(): show_diagnostics("진단 기록")]]}
+	return menu.page("performance")
+
+func build_perf(body: VBoxContainer) -> void:
+	var name := cmd("machine_info config_name")
+	body.add_child(UI.caption("기종 %s · 확장 %s" % [Omni.machine_name(name.result) if name.ok else "-", Omni.extension_names(running_extensions())]))
+	var l := UI.label(perf_summary(), 15, UI.FG)
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	body.add_child(l)
+	body.add_child(UI.caption("코어가 MSX 한 프레임을 만드는 데 걸린 시간입니다. 100%를 넘으면 게임이 느려지거나 소리가 끊깁니다. 터치와 메뉴는 따로 돌아서 그대로입니다."))
+	body.add_child(UI.chips([UI.chip("게임하며 10초 재기", false, perf_run)]))
+
+func build_sound_thread(body: VBoxContainer, title: String) -> void:
+	body.add_child(UI.section(title))
+	body.add_child(UI.chips([
+		UI.chip("화면과 함께", not sound_thread(), func(): set_sound_thread(false)),
+		UI.chip("따로 (스레드)", sound_thread(), func(): set_sound_thread(true))]))
+	body.add_child(UI.caption("따로 계산하면 한 프레임이 빨리 끝나지만 배터리를 더 쓸 수 있습니다. 소리는 같습니다. 바꿔 가며 같은 장면을 재 보세요."))
+	for on in [false, true]:
+		if perf_by_sound.has(on):
+			var m := UI.label("%s: %s" % ["따로" if on else "화면과 함께", perf_by_sound[on]], 14, UI.FG2)
+			m.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			body.add_child(m)
 
 # last measurement of each way to calculate the sound, to compare them
 var perf_by_sound := {}
@@ -908,6 +912,7 @@ func build_sheet() -> void:
 	sheet_grip = grip
 	handheld.call_deferred()
 	pages = PageStack.new()
+	menu = MenuItems.of_game(self)
 	pages.allow_back_on_root = true
 	pages.emptied.connect(func(): set_paused(false))
 	pages.shown.connect(func(): place_sheet.call_deferred())
@@ -919,7 +924,7 @@ func build_sheet() -> void:
 	sheet.add_child(pages)
 
 func root_page() -> Dictionary:
-	return {"title": game.title, "build": build_root}
+	return menu.page("game", {"title": game.title})
 
 func disk_now() -> String:
 	if not media.has_slot("diska"):
@@ -933,7 +938,7 @@ func disk_now() -> String:
 # --- openMSX's own settings (advanced.gd) ------------------------------------
 
 func advanced_page() -> Dictionary:
-	return Advanced.new(pages, self).page()
+	return menu.page("advanced")
 
 func setting_changed(d: Dictionary) -> void:
 	if d.name == "speed":
@@ -967,47 +972,56 @@ func dead_zone_slider(body: VBoxContainer, title: String, key: String, now: floa
 # Touch controls: the left pad as a D-pad (cross or round) or a stick (fixed
 # or floating); all give the MSX joystick its 8 directions
 func controls_page() -> Dictionary:
-	return {"title": "조작", "build": func(body: VBoxContainer):
-		if touch != null:
-			build_touch_pad(body)
-		ButtonPages.port_section(self, body)
-		body.add_child(UI.section("버튼 배정과 터보"))
-		body.add_child(UI.row("버튼 배정", "화면 버튼, 게임패드, 키보드" if touch != null else "게임패드, 키보드", "", func(): pages.push(ButtonPages.list_page(self))))
-		ButtonPages.flick_section(self, body)
-		if jog != null:
-			body.add_child(UI.section("조그 셔틀 (되돌리기 · 앞으로)" if touch != null else "되감기"))
-			body.add_child(UI.chips([
-				UI.chip("표시" if touch != null else "켜기", JogShuttle.enabled(), func(): set_jog(true)),
-				UI.chip("숨기기" if touch != null else "끄기", not JogShuttle.enabled(), func(): set_jog(false))]))
-			body.add_child(UI.caption("PageUp을 누를 때마다 1초씩, 최근 1분 안에서 되돌립니다. PageDown은 앞으로. 되돌린 뒤 아무것도 누르지 않으면 아까의 플레이가 다시 나오고, 누르면 거기서부터 새로 플레이합니다." if touch == null else "화면 아래 휠을 왼쪽으로 굴리면 최근 1분 안에서 되돌립니다. 되돌린 뒤 아무것도 누르지 않으면 아까의 플레이가 다시 나오고, 누르면 거기서부터 새로 플레이합니다. 숨기면 가로 화면이 조금 커집니다."))
-			if Advanced.replay_idle():
-				body.add_child(UI.caption("되감기가 꺼진 동안에는 플레이 자동 기록(저장 목록 › 플레이 기록)도 저장하지 않습니다."))
-		body.add_child(UI.section("게임패드 (블루투스 · USB)"))
-		var pads := gamepad.summary() if gamepad != null else ""
-		body.add_child(UI.caption(("연결됨: " + pads) if pads != "" else "연결된 게임패드가 없습니다. 휴대폰이나 PC의 블루투스 설정에서 먼저 연결해 주세요."))
-		body.add_child(UI.caption("방향키나 왼쪽 스틱 = 방향, %s = 메뉴. 나머지 버튼은 버튼 배정에서 봅니다." % ("SELECT" if controls.mega() else "START")))
-		body.add_child(UI.caption("메뉴에서: " + PadNav.HINT))
-		dead_zone_slider(body, "게임패드 스틱 데드존", "gamepad_dead", Gamepad.dead_zone(), 10, 80)
-		body.add_child(UI.caption("손을 뗐는데도 저절로 움직이면 크게, 더 빨리 반응하게 하려면 작게 해 주세요. 처음 값은 50%입니다."))
-		if touch != null:
-			var view: String = Omni.settings.get("gamepad_view", "auto")
-			body.add_child(UI.section("게임패드를 쓸 때 화면 패드"))
-			body.add_child(UI.chips([
-				UI.chip("세로만 표시", view == "auto", func(): set_gamepad_view("auto")),
-				UI.chip("항상 표시", view == "show", func(): set_gamepad_view("show")),
-				UI.chip("숨기기", view == "hide", func(): set_gamepad_view("hide"))]))
-			body.add_child(UI.caption("표시하면 게임패드로 누른 방향과 버튼에 불이 들어옵니다. 숨겨도 게임 화면을 누르면 다시 나옵니다."))
-		if touch != null:
-			body.add_child(UI.section("세로 화면 몸체"))
-			var panel_now: String = Omni.settings.get("portrait_panel", "")
-			body.add_child(UI.chips([
-				UI.chip("접어 두기", panel_now == "", func(): set_portrait_panel("")),
-				UI.chip("빠른 메뉴 펼침", panel_now == "menu", func(): set_portrait_panel("menu")),
-				UI.chip("키보드 펼침", panel_now == "keys", func(): set_portrait_panel("keys"))])),
-		"related": [["화면", func(): pages.push(screen_page())], ["소리", func(): pages.push(audio_page())]] + ([["단축키", func(): pages.push(Desktop.keys_page())]] if desktop != null else [])}
+	return menu.page("controls")
 
-func build_touch_pad(body: VBoxContainer) -> void:
-	body.add_child(UI.section("왼쪽 패드"))
+func pad_style_name() -> String:
+	return PAD_STYLES.get(Omni.settings.get("pad", "dpad"), "") if touch != null else ""
+
+func build_jog(body: VBoxContainer, title: String) -> void:
+	if jog == null:
+		return
+	body.add_child(UI.section(title))
+	body.add_child(UI.chips([
+		UI.chip("표시" if touch != null else "켜기", JogShuttle.enabled(), func(): set_jog(true)),
+		UI.chip("숨기기" if touch != null else "끄기", not JogShuttle.enabled(), func(): set_jog(false))]))
+	body.add_child(UI.caption("PageUp을 누를 때마다 1초씩, 최근 1분 안에서 되돌립니다. PageDown은 앞으로. 되돌린 뒤 아무것도 누르지 않으면 아까의 플레이가 다시 나오고, 누르면 거기서부터 새로 플레이합니다." if touch == null else "화면 아래 휠을 왼쪽으로 굴리면 최근 1분 안에서 되돌립니다. 되돌린 뒤 아무것도 누르지 않으면 아까의 플레이가 다시 나오고, 누르면 거기서부터 새로 플레이합니다. 숨기면 가로 화면이 조금 커집니다."))
+	if Advanced.replay_idle():
+		body.add_child(UI.caption("되감기가 꺼진 동안에는 플레이 자동 기록(저장 목록 › 플레이 기록)도 저장하지 않습니다."))
+
+func build_gamepad(body: VBoxContainer, title: String) -> void:
+	body.add_child(UI.section(title))
+	var pads := gamepad.summary() if gamepad != null else ""
+	body.add_child(UI.caption(("연결됨: " + pads) if pads != "" else "연결된 게임패드가 없습니다. 휴대폰이나 PC의 블루투스 설정에서 먼저 연결해 주세요."))
+	body.add_child(UI.caption("방향키나 왼쪽 스틱 = 방향, %s = 메뉴. 나머지 버튼은 버튼 배정에서 봅니다." % ("SELECT" if controls.mega() else "START")))
+	body.add_child(UI.caption("메뉴에서: " + PadNav.HINT))
+
+func build_gamepad_dead(body: VBoxContainer, title: String) -> void:
+	dead_zone_slider(body, title, "gamepad_dead", Gamepad.dead_zone(), 10, 80)
+	body.add_child(UI.caption("손을 뗐는데도 저절로 움직이면 크게, 더 빨리 반응하게 하려면 작게 해 주세요. 처음 값은 50%입니다."))
+
+func build_gamepad_view(body: VBoxContainer, title: String) -> void:
+	if touch == null:
+		return
+	var view: String = Omni.settings.get("gamepad_view", "auto")
+	body.add_child(UI.section(title))
+	body.add_child(UI.chips([
+		UI.chip("세로만 표시", view == "auto", func(): set_gamepad_view("auto")),
+		UI.chip("항상 표시", view == "show", func(): set_gamepad_view("show")),
+		UI.chip("숨기기", view == "hide", func(): set_gamepad_view("hide"))]))
+	body.add_child(UI.caption("표시하면 게임패드로 누른 방향과 버튼에 불이 들어옵니다. 숨겨도 게임 화면을 누르면 다시 나옵니다."))
+
+func build_portrait_body(body: VBoxContainer, title: String) -> void:
+	if touch == null:
+		return
+	body.add_child(UI.section(title))
+	var panel_now: String = Omni.settings.get("portrait_panel", "")
+	body.add_child(UI.chips([
+		UI.chip("접어 두기", panel_now == "", func(): set_portrait_panel("")),
+		UI.chip("빠른 메뉴 펼침", panel_now == "menu", func(): set_portrait_panel("menu")),
+		UI.chip("키보드 펼침", panel_now == "keys", func(): set_portrait_panel("keys"))]))
+
+func build_touch_pad(body: VBoxContainer, title: String) -> void:
+	body.add_child(UI.section(title))
 	var items := []
 	for id in PAD_STYLES:
 		items.append(UI.chip(PAD_STYLES[id], Omni.settings.get("pad", "dpad") == id, func():
@@ -1053,59 +1067,14 @@ static func screen_mode_name() -> String:
 			return m[1]
 	return ""
 
-func build_root(body: VBoxContainer) -> void:
-	# all of it without scrolling on a phone of the usual size
-	var high := 68.0 if size.x < 390 and size.y >= size.x else 76.0
-	var keys := Cells.actions()
-	var tile := func(icon: String, text: String, cb: Callable, main := false): keys.add_child(UI.tile(icon, text, main, cb, high))
-	tile.call("play", "계속하기", func(): set_paused(false), true)
-	tile.call("bookmark-save", "빠른 저장", do_save)
-	tile.call("bookmark-load", "불러오기", do_load)
-	# a dot while something waits for a reset (an extension plugged in)
-	tile.call("reset", "리셋 •" if reset_pending else "리셋", do_reset)
+# all of the first page without scrolling on a phone of the usual size
+func tile_height() -> float:
+	return 68.0 if size.x < 390 and size.y >= size.x else 76.0
+
+func next_source() -> void:
 	var sources := video_sources()
-	if sources.size() > 1:
-		# GFX9000 / Video9000 plugged in: one tap goes to the next output
-		tile.call("monitor", source_label(current_source(), true), func():
-			var i := sources.find(current_source())
-			set_source(sources[(i + 1) % sources.size()])
-			set_paused(false))
-	if Omni.can_rotate():
-		var up := size.y > size.x
-		tile.call("rotate", "가로로" if up else "세로로", func():
-			turn_screen()
-			set_paused(false))
-	if desktop != null:
-		tile.call("rewind", "5초 전으로", func():
-			set_paused(false)
-			jump(-5.0))
-		tile.call("ff", "빨리감기", func():
-			set_paused(false)
-			set_fast(true))
-		tile.call("camera", "스크린샷", screenshot)
-	if recording.possible():
-		tile.call("stop" if recording.on else "record", "끝 " + Recording.clock(recording.seconds()) if recording.on else "녹화", recording.toggle)
-	tile.call("exit", "나가기", exit_game)
-	body.add_child(keys)
-	# where else to go, each with what is chosen there now
-	var places := Cells.even()
-	var go := func(icon: String, text: String, now: String, page: Callable): places.add_child(UI.place(icon, text, now, func(): pages.push(page.call())))
-	var exts := running_extensions().filter(func(id): return id != Omni.EXPANDER).size()
-	var states := SavedStates.of(game.key).size()
-	var disk := disk_now()
-	go.call("floppy", "미디어", disk.trim_prefix("디스크 ") if high < 70.0 else disk, media_page)
-	go.call("bookmark-save", "저장 목록", "%d개" % states if states > 0 else "", func(): return SavedStates.page(self))
-	go.call("monitor", "화면", screen_mode_name(), screen_page)
-	go.call("sound", "소리", sound_now(), audio_page)
-	go.call("gamepad", "조작", PAD_STYLES.get(Omni.settings.get("pad", "dpad"), "") if touch != null else "", controls_page)
-	go.call("chip", "기계", "확장 %d개" % exts if exts > 0 else "", machine_page)
-	if recording.possible():
-		var videos := Recording.list().size()
-		go.call("film", "녹화 영상", "%d개" % videos if videos > 0 else "", func(): return Recording.list_page(pages))
-	go.call("sliders", "고급", "", advanced_page)
-	if desktop != null:
-		go.call("keyboard", "단축키", "", Desktop.keys_page)
-	body.add_child(places)
+	set_source(sources[(sources.find(current_source()) + 1) % sources.size()])
+	set_paused(false)
 
 # every key and button up, however it was pressed
 func release_input() -> void:
@@ -1359,15 +1328,12 @@ func keep_mapper(path: String, id: String) -> void:
 	Omni.save_game_record(game.key, rec)
 
 func mapper_page(slot: String) -> Dictionary:
-	return {"title": "%s 매퍼" % Media.slot(slot)[1], "build": func(body: VBoxContainer):
+	return menu.page("game-mapper", {"title": "%s 매퍼" % Media.slot(slot)[1], "build": func(body: VBoxContainer):
 		var c := cart_in(slot)
 		if c.is_empty():
 			return
 		body.add_child(UI.caption(c.path.get_file()))
-		Omni.build_mapper_body(body, c.mapper, chosen_mapper(c.path), func(id): set_mapper(slot, id)),
-		"related": [["미디어", func():
-			pages.reset(root_page())
-			pages.push(media_page())]]}
+		Omni.build_mapper_body(body, c.mapper, chosen_mapper(c.path), func(id): set_mapper(slot, id))})
 
 # Put the cartridge in this slot back in with another mapper and reset; the
 # other slots stay as they are. The result line can undo it.
@@ -1398,22 +1364,20 @@ func set_mapper(slot: String, id: String, quiet := false) -> void:
 
 # the pages and the work are in game_media.gd
 func media_page() -> Dictionary:
-	return media.page()
+	return menu.page("media")
 
 func on_drop(paths: PackedStringArray) -> void:
 	if running and is_visible_in_tree():
 		media.dropped(paths)
 
 func on_files_received(result: Dictionary) -> void:
-	if running:
+	if running and not MenuLayout.received(menu, result):
 		media.received(result)
 
 # --- screen ----------------------------------------------------------------
 
 func screen_page() -> Dictionary:
-	return {"title": "화면", "build": build_screen, "related": func():
-		return [["기계", func(): pages.push(machine_page())],
-			["GFX9000 켜기", func(): set_extension("gfx9000", true)] if video_sources().size() <= 1 and not Omni.extension_by_id("gfx9000").is_empty() else null]}
+	return menu.page("screen")
 
 # --- VDP output (V99x8 / V9990) --------------------------------------------
 # With a GFX9000 or Video9000 the machine has two video chips; openMSX's
@@ -1470,22 +1434,19 @@ func restore_source(state: String) -> void:
 	var rec := Omni.game_record(game.key)
 	show_source(rec.get("state_sources", {}).get(state, rec.get("videosource", "")))
 
-func build_screen(body: VBoxContainer) -> void:
+func build_source(body: VBoxContainer, title: String) -> void:
 	var sources := video_sources()
-	if sources.size() > 1:
-		body.add_child(UI.section("VDP 출력"))
-		var now := current_source()
-		var list := []
-		for src in sources:
-			list.append(UI.chip(source_label(src), src == now, func():
-				set_source(src)
-				pages.refresh()))
-		body.add_child(UI.chips(list))
-		body.add_child(UI.caption("두 비디오 칩 중 화면에 낼 것을 고릅니다. 이 게임에 기억해 두고 다음에도 씁니다."))
-	if desktop != null:
-		desktop.build_window(body, func(): if paused: pages.refresh())
-	build_picture_size(body)
-	body.add_child(UI.section("화면 효과"))
+	if sources.size() <= 1:
+		return
+	body.add_child(UI.section(title))
+	var now := current_source()
+	body.add_child(UI.chips(Array(sources).map(func(src): return UI.chip(source_label(src), src == now, func():
+		set_source(src)
+		pages.refresh()))))
+	body.add_child(UI.caption("두 비디오 칩 중 화면에 낼 것을 고릅니다. 이 게임에 기억해 두고 다음에도 씁니다."))
+
+func build_effect(body: VBoxContainer, title: String) -> void:
+	body.add_child(UI.section(title))
 	var list := []
 	for m in SCREEN_MODES:
 		list.append(UI.chip(m[1], Omni.settings.screen == m[0], func():
@@ -1495,7 +1456,6 @@ func build_screen(body: VBoxContainer) -> void:
 			pages.refresh()))
 	body.add_child(UI.chips(list))
 	body.add_child(UI.caption("선명: 픽셀을 그대로 · 부드럽게: 확대할 때 매끄럽게 · 스캔라인: 브라운관 줄무늬"))
-	Omni.build_orientation(body, pages.refresh)
 
 func apply_screen_mode() -> void:
 	var mode: String = Omni.settings.get("screen", "sharp")
@@ -1504,18 +1464,19 @@ func apply_screen_mode() -> void:
 	(screen.material as ShaderMaterial).set_shader_parameter("scanline", 0.6 if mode == "scanline" else 0.0)
 
 # 화면 크기 and 테두리: two choices that go together in any way (picture.gd)
-func build_picture_size(body: VBoxContainer) -> void:
+func build_picture_size(body: VBoxContainer, title: String) -> void:
 	var mode := Picture.mode()
-	var border := Picture.border()
-	if size.x > size.y:
-		build_landscape(body)
-	body.add_child(UI.section("화면 크기"))
+	body.add_child(UI.section(title))
 	body.add_child(UI.chips(Picture.MODES.map(func(m): return UI.chip(m[1], m[0] == mode, func(): set_picture("picture_size", m[0])))))
 	if mode == "tv":
 		body.add_child(UI.caption("TV처럼 가로세로 4:3으로, 들어가는 만큼 크게 보여 줍니다."))
 	else:
 		body.add_child(UI.caption("모든 점을 같은 크기의 정사각형으로 보여 줍니다. TV보다 조금 홀쭉하고, 남는 자리는 검게 둡니다."))
-	body.add_child(UI.section("테두리"))
+
+func build_border(body: VBoxContainer, title: String) -> void:
+	var mode := Picture.mode()
+	var border := Picture.border()
+	body.add_child(UI.section(title))
 	var list := []
 	if mode == "integer":
 		list.append(UI.chip("배율에 맞춰", border == "fit", func(): set_picture("picture_border", "fit")))
@@ -1533,14 +1494,11 @@ func build_picture_size(body: VBoxContainer) -> void:
 		if fit.times > plan.times:
 			text += ". '배율에 맞춰'를 고르면 테두리를 줄여 %d배로 커집니다" % fit.times
 	body.add_child(UI.caption(text + ". 게임 화면은 256×212점까지이고 그 바깥이 테두리입니다."))
-	if size.x <= size.y:
-		build_landscape(body)
 
-# first while the phone is held that way
-func build_landscape(body: VBoxContainer) -> void:
+func build_landscape(body: VBoxContainer, title: String) -> void:
 	if touch == null:
 		return
-	body.add_child(UI.section("가로 화면"))
+	body.add_child(UI.section(title))
 	body.add_child(UI.chips([
 		UI.chip("액자 안에", not Picture.fit_height(), func(): set_picture("landscape", "frame")),
 		UI.chip("세로에 꽉 차게", Picture.fit_height(), func(): set_picture("landscape", "fit"))]))
@@ -1611,8 +1569,10 @@ func set_extension(id: String, on: bool, instance := "") -> bool:
 	return true
 
 func add_extension_page(cat := "") -> Dictionary:
-	return {"title": "확장 끼우기" if cat == "" else Omni.EXT_GROUPS.get(cat, "확장") + " 끼우기",
-		"build": func(body): build_add_extension(body, cat), "related": []}
+	var more := {"build": func(body): build_add_extension(body, cat)}
+	if cat != "":
+		more["title"] = Omni.EXT_GROUPS.get(cat, "확장") + " 끼우기"
+	return menu.page("add-extension", more)
 
 func build_add_extension(body: VBoxContainer, cat := "") -> void:
 	var running_exts := running_extensions()
@@ -1638,7 +1598,10 @@ func build_add_extension(body: VBoxContainer, cat := "") -> void:
 # changing the machine means a new start (a saved state is for one machine)
 func game_machine_page(need := "") -> Dictionary:
 	var state := {}
-	return {"title": {"fdc": "디스크 있는 기종", "mapper": "메모리 넉넉한 기종"}.get(need, "기종 바꾸기"), "build": func(body): build_game_machine(body, need, state), "related": []}
+	var more := {"build": func(body): build_game_machine(body, need, state)}
+	if need != "":
+		more["title"] = {"fdc": "디스크 있는 기종", "mapper": "메모리 넉넉한 기종"}.get(need, "")
+	return menu.page("game-machine", more)
 
 func build_game_machine(body: VBoxContainer, need: String, state: Dictionary) -> void:
 	var current: String = cmd("machine_info config_name").result
@@ -1677,9 +1640,7 @@ func restart() -> void:
 
 # Sound: how loud, and where it goes (speaker, headphones, Bluetooth, USB)
 func audio_page() -> Dictionary:
-	var a := Advanced.new(pages, self)
-	return {"title": "소리", "build": func(body): build_audio(body, a), "related": func():
-		return [["소리 칩별 음량", func(): pages.push(a.chips_page())], ["고급", func(): pages.push(advanced_page())]]}
+	return menu.page("sound")
 
 func sound_now() -> String:
 	return "음소거" if is_muted() else str(cmd("set master_volume").result) + "%"
@@ -1687,10 +1648,10 @@ func sound_now() -> String:
 func device_name(d: String) -> String:
 	return "기본 (시스템이 고름)" if d == "Default" else d
 
-func build_audio(body: VBoxContainer, a: Advanced) -> void:
+func build_volume(body: VBoxContainer, a: Advanced, title: String) -> void:
 	var d := a.find("master_volume")
 	var line := HBoxContainer.new()
-	var what := UI.label("음량", 16)
+	var what := UI.label(title, 16)
 	what.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	line.add_child(what)
 	var now := UI.label(Advanced.value_text(d), 22)
@@ -1702,24 +1663,17 @@ func build_audio(body: VBoxContainer, a: Advanced) -> void:
 		a.put(d, str(int(v)))
 		now.text = Advanced.value_text(d))
 	body.add_child(bar)
-	var off := is_muted()
-	body.add_child(UI.row("음소거", "", "", func():
-		set_muted(not off)
-		pages.refresh(), UI.toggle(off)))
-	body.add_child(UI.row("출력 장치", device_name(AudioServer.output_device), "", func(): pages.push(device_page())))
-	body.add_child(UI.row("소리가 안 날 때", "시험음으로 어디서 끊기는지 찾기", "", func(): pages.push(sound_check_page())))
 
-func device_page() -> Dictionary:
-	return {"title": "출력 장치", "build": func(body: VBoxContainer):
-		var devices := AudioServer.get_output_device_list()
-		if devices.size() <= 1:
-			body.add_child(UI.caption("이 기기에서는 고를 수 있는 출력 장치가 없습니다. 시스템이 고른 장치(Default)로 나갑니다."))
-		for d in devices:
-			body.add_child(UI.row(device_name(d), "", "지금" if d == AudioServer.output_device else "", func():
-				AudioServer.output_device = d
-				Omni.settings["audio_device"] = d
-				Omni.save_settings()
-				pages.refresh()))}
+func build_devices(body: VBoxContainer) -> void:
+	var devices := AudioServer.get_output_device_list()
+	if devices.size() <= 1:
+		body.add_child(UI.caption("이 기기에서는 고를 수 있는 출력 장치가 없습니다. 시스템이 고른 장치(Default)로 나갑니다."))
+	for d in devices:
+		body.add_child(UI.row(device_name(d), "", "지금" if d == AudioServer.output_device else "", func():
+			AudioServer.output_device = d
+			Omni.settings["audio_device"] = d
+			Omni.save_settings()
+			pages.refresh()))
 
 func audio_summary() -> String:
 	if core == null:
@@ -1757,7 +1711,7 @@ func app_tone() -> void:
 # what reaches the app from the core, and two test tones (one through the
 # core, one straight from the app) to tell where sound stops
 func sound_check_page() -> Dictionary:
-	return {"title": "소리가 안 날 때", "build": build_sound_check, "related": [["출력 장치", func(): pages.push(device_page())], ["진단 기록", func(): show_diagnostics("진단 기록")]]}
+	return menu.page("sound-check")
 
 func build_sound_check(body: VBoxContainer) -> void:
 	if is_muted():
@@ -1783,11 +1737,11 @@ func build_sound_check(body: VBoxContainer) -> void:
 	body.add_child(UI.label(audio_summary(), 14, UI.FG2))
 
 func machine_page() -> Dictionary:
-	return {"title": "기계", "build": build_machine, "related": func():
-		return [["미디어", func(): pages.push(media_page())],
-			["화면", func(): pages.push(screen_page()), "VDP " + source_label(current_source(), true)] if video_sources().size() > 1 else null,
-			["소리", func(): pages.push(audio_page())],
-			["고급", func(): pages.push(advanced_page())]]}
+	return menu.page("machine")
+
+func machine_now() -> String:
+	var name := cmd("machine_info config_name")
+	return Omni.machine_name(name.result) if name.ok else "-"
 
 # extensions running now (ids; the game's own media are left out)
 func running_extensions() -> Array:
@@ -1806,10 +1760,7 @@ func extension_instances() -> Array:
 			out.append([id, name])
 	return out
 
-func build_machine(body: VBoxContainer) -> void:
-	var name := cmd("machine_info config_name")
-	body.add_child(UI.row("기종", Omni.machine_name(name.result) if name.ok else "-", "바꾸기", func(): pages.push(game_machine_page())))
-	body.add_child(UI.section("끼운 확장"))
+func build_plugged(body: VBoxContainer) -> void:
 	var running_exts := extension_instances()
 	if running_exts.is_empty():
 		body.add_child(UI.caption("끼운 확장이 없습니다."))
@@ -1824,13 +1775,10 @@ func build_machine(body: VBoxContainer) -> void:
 		out.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		out.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		body.add_child(UI.row(Omni.extension_name(id), media.slot_of(e[1]) if doubles.count(id) > 1 else "", "", func(): set_extension(id, false, e[1]), out))
-	body.add_child(UI.row("확장 끼우기", "자주 쓰는 확장, 모든 확장", "", func(): pages.push(add_extension_page())))
 
-func slots_page() -> Dictionary:
-	return {"title": "슬롯 보기", "build": func(body: VBoxContainer):
-		var slots := cmd("slotmap")
-		body.add_child(UI.label(slots.result if slots.ok else "슬롯을 읽지 못했습니다.", 13, UI.FG2)),
-		"related": [["미디어", func(): pages.push(media_page())], ["기계", func(): pages.push(machine_page())]]}
+func build_slotmap(body: VBoxContainer) -> void:
+	var slots := cmd("slotmap")
+	body.add_child(UI.label(slots.result if slots.ok else "슬롯을 읽지 못했습니다.", 13, UI.FG2))
 
 var jog_fits := false   # the slider has its place in this layout
 

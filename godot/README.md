@@ -118,7 +118,7 @@ Tauri 앱과 같은 나눔입니다.
 | --- | --- |
 | 사용자 폴더 (`OPENMSX_HOME`) | 데스크톱 `Documents/OmniMSX`, Android 앱 폴더 `home/` (시험: `OMNIMSX_HOME`) |
 | openMSX 설정 (`OPENMSX_USER_DATA`) | 앱 데이터 `openmsx/` (`settings.xml`의 `__filepool`이 사용자 폴더의 `share/systemroms`, `share/software`를 가리킴) |
-| OmniMSX 기록 | 앱 데이터 `ui/` (게임별 `ui/game/<게임>.json`, `settings.json`, `sysrom-cache.json`) |
+| OmniMSX 기록 | 앱 데이터 `ui/` (게임별 `ui/game/<게임>.json`, `settings.json`, `sysrom-cache.json`, 불러온 메뉴 구성 `menu.json`) |
 | 코어의 share | 앱 데이터 `system/openmsx/share` (코어가 스스로 씀) |
 
 코어는 `OMNIMSX_OPENMSX_HOME`, `OMNIMSX_OPENMSX_USER_DATA` 환경 변수로 두 폴더를 받습니다. 빠른 저장은 `OPENMSX_HOME/savestates/<게임>_quick`, 나갈 때 자동 저장은 `<게임>_auto`입니다.
@@ -133,7 +133,8 @@ Tauri 앱과 같은 나눔입니다.
 - 디스크·테이프·하드디스크 (`scripts/media.gd`, `game_media.gd`): 게임 페이지와 게임 중 미디어 메뉴에서 넣고, 게임마다 기억합니다. 빈 디스크(720KB, 360KB)와 하드디스크(32MB, 96MB)는 포맷된 채로 `share/software/my-media`에 만듭니다. 테이프는 게임 중에 녹음을 시작하면 만들어집니다. 3MB 이상의 `.dsk`/`.img`와 `.hdd`, `.sdc`는 하드디스크로 보고 `share/software/harddisks`에 둡니다.
 - 하드디스크는 IDE 카트리지(Sunrise IDE Nextor, 없으면 Sunrise IDE)를 자동으로 끼워 연결하고, 바꿀 때 기계를 껐다 켭니다. 하드디스크보다 오래된 저장 상태를 불러오면 코어가 하드디스크를 읽기만 되게 잠그고, 게임을 처음부터 켜야 풀립니다. C-BIOS는 카트리지만 켜므로 디스크·테이프·하드디스크에는 실제 기종 ROM이 필요합니다.
 - 저장 상태: openMSX는 상태를 불러올 때 기계를 새로 만들고, VDP 출력(`videosource`)과 소리 칩 설정은 파일에 넣지 않습니다. 그래서 `game.gd`의 `cmd()`가 `savestate` 때 VDP 출력을 게임 기록의 `state_sources`에 적고, `loadstate` 때 VDP 출력과 고급 설정을 다시 줍니다. 상태를 저장하거나 불러올 때는 `core.command()`가 아니라 `cmd()`를 씁니다.
-- 고급 설정 (`scripts/advanced.gd`): 게임 중 메뉴의 "고급"과 라이브러리 › 기본 설정에서 openMSX 자체 설정을 바꿉니다. 목록, 종류, 범위는 도는 코어에서 그대로 읽고(소리 칩과 확장의 설정 포함), 한글 이름·설명·분류와 런처용 사본은 `data/openmsx_settings.json`에 있습니다. 이 파일은 `scripts/mk_settings_data.py`가 `OMNIMSX_TOUR=advanced`의 `openmsx-settings.json`으로 만들며, openMSX를 올린 뒤 다시 돌리면 이름이 없는 새 설정을 알려 줍니다. 바꾼 값은 `settings.json`의 `openmsx`에 두고 게임 시작, 상태 불러오기, 확장 끼우기 때마다 코어에 다시 줍니다. 이 앱에서 효과가 없거나 다른 메뉴가 맡은 설정은 "앱이 맡은 설정"에 이유와 함께 보입니다. `speed`는 앱이 프레임을 그만큼 더 돌려서 적용합니다 (10~400%).
+- 메뉴 구성 (`data/menu.json`, `scripts/menu.gd`, `scripts/menu_items.gd`, `scripts/menu_layout.gd`): 메뉴의 자리, 순서, 이름, 묶음은 모두 `data/menu.json`에 있고 앱이 그대로 그립니다. 사용자는 정보 › 메뉴 구성에서 이것만 파일(`menu/`)로 저장하고 불러옵니다. 바꾸기 전에 [docs/MENU.md](docs/MENU.md)와 지도 [docs/menu-map.md](docs/menu-map.md)를 보세요. 시험: `OMNIMSX_TOUR=map` (`scripts/map_tour.gd`).
+- 고급 설정 (`scripts/advanced.gd`): 게임 중 메뉴의 "고급"과 라이브러리 › 기본 설정에서 openMSX 자체 설정을 바꿉니다. 목록, 종류, 범위는 도는 코어에서 그대로 읽고(소리 칩과 확장의 설정 포함), 한글 이름·설명과 런처용 사본은 `data/openmsx_settings.json`, 어느 화면에 있는지는 `data/menu.json`에 있습니다. 이 파일은 `scripts/mk_settings_data.py`가 `OMNIMSX_TOUR=advanced`의 `openmsx-settings.json`으로 만들며, openMSX를 올린 뒤 다시 돌리면 이름이 없는 새 설정을 알려 줍니다. 바꾼 값은 `settings.json`의 `openmsx`에 두고 게임 시작, 상태 불러오기, 확장 끼우기 때마다 코어에 다시 줍니다. 이 앱에서 효과가 없거나 다른 메뉴가 맡은 설정은 "앱이 맡은 설정"에 이유와 함께 보입니다. `speed`는 앱이 프레임을 그만큼 더 돌려서 적용합니다 (10~400%).
 - 슬롯 맞바꾸기 (`scripts/slot_drag.gd`, `GameMedia.swap`): 메뉴 › 미디어에서 줄 왼쪽의 점 손잡이를 끌어 다른 줄에 놓으면 두 카트리지 슬롯(확장 포함)이나 두 디스크 드라이브의 내용이 서로 바뀝니다. 마우스는 줄 어디를 잡아도 되고, 길게 누르면 나오는 버튼으로도 됩니다. 카트리지는 기계를 리셋하며, 바꾸기 전 상태를 `<게임>_undo`에 저장해 되돌릴 수 있습니다. 자리는 게임 기록의 `slots`에 남아 다음 시작 때 그대로 맞춥니다. 디스크는 리셋하지 않고, 드라이브가 도는 중이면 끝난 뒤에 바꿉니다.
 - 슬롯에 확장 바로 끼우기 (`GameMedia.plug`): 메뉴 › 미디어의 카트리지 줄을 길게 누르거나 오른쪽 버튼으로 누르면 "SCC+", "다른 확장"이 나옵니다. 데스크톱의 그림 아래 카트리지 버튼도 같습니다. 그 슬롯에 있던 것을 빼고 끼운 뒤 리셋하며, 되돌릴 수 있습니다. 같은 확장을 여러 슬롯에 끼울 수 있습니다 (openMSX는 두 번째를 `scc+ (1)`이라 부르고, 게임 기록의 `slots`에는 `scc+#2`로 남습니다). 슬롯에서 넣고 뺀 확장은 기록의 `exts`에도 반영됩니다. 오른쪽 버튼으로 나온 줄(`Hold`)은 다음 클릭까지 남습니다.
 - 매퍼는 슬롯마다 (메뉴 › 미디어 › 카트리지 A, B …): 게임의 롬은 기록의 `romtype`, 옆 슬롯에 꽂은 다른 롬은 `romtypes`에 파일별로 남습니다.

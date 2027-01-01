@@ -13,6 +13,7 @@ signal storage_changed          # Android: folder linked, or a sync finished
 signal files_received(result: Dictionary)   # Android: "open with"/share
 signal folder_linked
 signal folder_refused      # Android: the folder picker was left without a folder
+var menu_wanted := false      # the next file picked is a layout of the menus (menu_layout.gd)
 signal receiving_started   # files_received follows when they are in place
 
 const LAYOUT_MARK := "OmniMSX layout 1"
@@ -81,6 +82,7 @@ func _ready() -> void:
 	var first_desktop := Desktop.on() and not settings.has("old_app_seen")
 	if first_desktop:
 		OpenMsxHome.take_over_settings()
+	Menu.boot()
 	write_openmsx_settings()
 	scan_sysroms()
 	scan_library()
@@ -183,6 +185,7 @@ func sync_up() -> void:
 		android.syncUp(user_dir)
 		android.syncUpFolder(user_dir + "/share/systemroms", "share/systemroms")
 		android.syncUpFolder(user_dir + "/logs", "logs")
+		android.syncUpFolder(user_dir + "/" + MenuLayout.DIR, MenuLayout.DIR)
 		android.moveVideos(user_dir + "/" + Recording.DIR)
 		_sync_done.call_deferred(false))
 
@@ -273,7 +276,7 @@ static func describe_received(r: Dictionary) -> String:
 
 func ensure_layout() -> void:
 	for d in ["share/systemroms", "share/software/roms", "share/software/disks",
-			"share/software/tapes", "share/software/harddisks", Media.MY_DIR, "savestates", "screenshots", "persistent"]:
+			"share/software/tapes", "share/software/harddisks", Media.MY_DIR, MenuLayout.DIR, "savestates", "screenshots", "persistent"]:
 		DirAccess.make_dir_recursive_absolute(user_dir + "/" + d)
 	for d in ["openmsx", "ui/game", "system", "saves"]:
 		DirAccess.make_dir_recursive_absolute(data_dir + "/" + d)
@@ -379,10 +382,10 @@ func apply_orientation(mode: String) -> void:
 			win.size = Vector2i(win.size.y, win.size.x)
 
 # 화면 방향 chips, for the in-game screen page and the launcher's defaults
-func build_orientation(body: VBoxContainer, changed: Callable) -> void:
+func build_orientation(body: VBoxContainer, changed: Callable, title: String) -> void:
 	if not can_rotate():
 		return
-	body.add_child(UI.section("게임 화면 방향"))
+	body.add_child(UI.section(title))
 	var list := []
 	for o in ORIENTATIONS:
 		list.append(UI.chip(o[1], orientation() == o[0], func():
@@ -533,6 +536,9 @@ func frequent_machines(limit := 8) -> Array:
 	return ids.filter(func(id):
 		var m := machine_by_id(id)
 		return not m.is_empty() and machine_ready(m)).slice(0, limit)
+
+func extension_names(ids: Array) -> String:
+	return "없음" if ids.is_empty() else ", ".join(ids.map(extension_name))
 
 func extension_name(id: String) -> String:
 	for e in extensions:
@@ -1060,7 +1066,7 @@ func _sort_in(paths: PackedStringArray, move: bool) -> Dictionary:
 		for rom in m.get("roms", []):
 			for sha in rom[1]:
 				known_sysroms[sha] = true
-	var result := {"games": 0, "sysroms": 0, "same": 0, "skipped": 0, "archives": 0, "zips": 0, "paths": []}
+	var result := {"games": 0, "sysroms": 0, "same": 0, "skipped": 0, "archives": 0, "zips": 0, "paths": [], "menus": []}
 	for path in paths:
 		if DirAccess.dir_exists_absolute(path):
 			result = add_counts(result, _sort_in(list_files(path, true), move))
@@ -1074,6 +1080,14 @@ func _sort_in(paths: PackedStringArray, move: bool) -> Dictionary:
 			continue
 		if ext in ["7z", "rar", "lzh", "tar", "tgz", "xz"]:
 			result.archives += 1
+			continue
+		if ext == "json":
+			var wrong: String = Menu.read(path, Menu.raw).error
+			if wrong == "" and place_file(path, sha1_of(path), user_dir + "/" + MenuLayout.DIR, move) != "skipped":
+				result.menus.append(last_placed)
+			else:
+				result["menu_error"] = wrong
+				result.skipped += 1
 			continue
 		# no system ROM is that large: a hard disk image is not read for it
 		var sha := sha1_of(path) if FileAccess.get_size(path) <= 16 << 20 else ""

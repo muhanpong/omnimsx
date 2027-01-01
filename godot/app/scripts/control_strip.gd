@@ -69,9 +69,9 @@ func _init(game_view: GameView) -> void:
 	for r in [left, picks, middle, right, hint]:
 		add_child(r)
 	disk = key(left, "floppy", press_disk)
-	cart = key(left, "cart", func(): open("미디어"))
+	cart = key(left, "cart", func(): open("media"))
 	Hold.attach(cart, gv.media.scc_items)
-	tape = key(left, "tape", func(): open("미디어"))
+	tape = key(left, "tape", func(): open("media"))
 	rewind = key(middle, "rewind", func(): pass)
 	rewind.button_down.connect(func():
 		go_on()
@@ -88,7 +88,7 @@ func _init(game_view: GameView) -> void:
 	mute = key(right, "sound", func():
 		gv.set_muted(not gv.muted)
 		refresh())
-	monitor = key(right, "monitor", func(): open("화면"))
+	monitor = key(right, "monitor", func(): open("screen"))
 	menu = key(right, "panel", func():
 		gv.set_paused(not gv.paused))
 	Hold.attach(menu, gv.quick_items)
@@ -180,18 +180,18 @@ func go_on() -> void:
 		gv.set_paused(false)
 
 # a page of the menu; once more: back to the game
-func open(title: String) -> void:
-	if gv.paused and page() == title:
+func open(id: String) -> void:
+	if gv.paused and page() == id:
 		gv.set_paused(false)
 		return
 	if not gv.paused:
 		gv.set_paused(true)
 	else:
 		gv.pages.reset(gv.root_page())
-	gv.pages.push(gv.media_page() if title == "미디어" else gv.screen_page())
+	gv.pages.push(gv.menu.page(id))
 
 func page() -> String:
-	return gv.pages.title_label.text if gv.paused else ""
+	return gv.pages.stack.back().get("id", "") if gv.paused else ""
 
 # several disks: chosen right here (DiskChange), else in the menu
 func press_disk() -> void:
@@ -199,7 +199,7 @@ func press_disk() -> void:
 		gv.disks.press()
 		refresh()
 	else:
-		open("미디어")
+		open("media")
 
 # --- what is going on ------------------------------------------------------------
 

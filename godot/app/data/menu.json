@@ -1,0 +1,533 @@
+{
+	"omnimsx_menu": 1,
+	"help": [
+		"OmniMSX의 메뉴 구성입니다. 자리, 순서, 이름, 묶음을 바꾼 뒤 앱의 정보 › 메뉴 구성에서 불러오세요.",
+		"\"# 글\"은 작은 제목, \"setting:이름\"은 openMSX 설정, \"page:이름\"은 그 화면으로 가는 버튼입니다. 그 밖의 이름은 앱의 기능입니다.",
+		"{\"id\": ..., \"text\": \"새 이름\"}으로 이름을, \"icon\"과 \"sub\"로 그림과 설명을 바꿉니다. \"style\"은 tiles(큰 버튼)나 places(작은 칸)입니다.",
+		"없애려면 지우지 말고 \"hidden\": [\"page:videos\"]처럼 적습니다. 그냥 지운 항목은 제자리에 다시 나타납니다."
+	],
+	"pages": {
+		"game": {"title": "게임 메뉴", "items": [
+			{"style": "tiles", "items": [
+				{"id": "game.resume", "text": "계속하기", "icon": "play"},
+				{"id": "game.save", "text": "빠른 저장", "icon": "bookmark-save"},
+				{"id": "game.load", "text": "불러오기", "icon": "bookmark-load"},
+				{"id": "game.reset", "text": "리셋", "icon": "reset"},
+				{"id": "game.vdp", "text": "VDP 출력", "icon": "monitor"},
+				{"id": "game.rotate", "text": "화면 돌리기", "icon": "rotate"},
+				{"id": "game.back5", "text": "5초 전으로", "icon": "rewind"},
+				{"id": "game.fast", "text": "빨리감기", "icon": "ff"},
+				{"id": "game.screenshot", "text": "스크린샷", "icon": "camera"},
+				{"id": "game.record", "text": "녹화", "icon": "record"},
+				{"id": "game.exit", "text": "나가기", "icon": "exit"}
+			]},
+			{"style": "places", "items": [
+				"page:media",
+				"page:states",
+				"page:screen",
+				"page:sound",
+				"page:controls",
+				"page:machine",
+				"page:videos",
+				"page:advanced",
+				"page:keys"
+			]}
+		], "related": []},
+		"media": {"title": "미디어", "icon": "floppy", "items": [
+			{"id": "media.disks", "text": "디스크 바꾸기 (드라이브 A)"},
+			"media.slots",
+			"media.no-drive",
+			{"id": "page:add-hdd", "text": "하드디스크: 없음", "sub": "카트리지를 끼우고 연결하기"},
+			{"note": "디스크, 테이프, 하드디스크 파일을 게임 창에 끌어다 놓아도 바로 넣습니다.", "when": "computer"}
+		], "related": [
+			"page:machine"
+		]},
+		"media-slot": {"title": "슬롯", "related": [
+			"page:media",
+			{"id": "media.hdd-machine", "text": "확장"}
+		]},
+		"game-mapper": {"title": "매퍼", "related": [
+			"page:media"
+		]},
+		"slot-extension": {"title": "슬롯에 확장", "related": []},
+		"add-hdd": {"title": "하드디스크", "related": [
+			{"id": "page:machine", "text": "확장"}
+		]},
+		"states": {"title": "저장 목록", "icon": "bookmark-save", "items": [
+			{"id": "states.new", "text": "새로 저장"},
+			"page:set-replay",
+			"# 저장한 상태",
+			"states.list"
+		], "related": []},
+		"state": {"title": "저장 상태", "related": []},
+		"set-replay": {"title": "플레이 기록", "icon": "rewind", "items": [
+			"advanced.replay-idle",
+			"setting:auto_save_replay",
+			"setting:auto_save_replay_filename",
+			"setting:auto_save_replay_interval"
+		], "related": []},
+		"screen": {"title": "화면", "icon": "monitor", "items": [
+			{"id": "screen.source", "text": "VDP 출력"},
+			{"id": "screen.window", "text": "게임 창"},
+			{"id": "screen.strip", "text": "그림 아래 버튼 줄"},
+			{"id": "screen.titlebar", "text": "게임 중 창 제목줄"},
+			{"id": "screen.landscape", "text": "가로 화면", "when": "wide"},
+			{"id": "screen.size", "text": "화면 크기"},
+			{"id": "screen.border", "text": "테두리"},
+			{"id": "screen.landscape", "text": "가로 화면", "when": "tall"},
+			{"id": "screen.effect", "text": "화면 효과"},
+			{"id": "orientation", "text": "게임 화면 방향"}
+		], "related": [
+			"page:machine",
+			{"id": "screen.gfx9000", "text": "GFX9000 켜기"}
+		]},
+		"sound": {"title": "소리", "icon": "sound", "items": [
+			{"id": "sound.volume", "text": "음량"},
+			{"id": "sound.mute", "text": "음소거", "icon": "mute"},
+			"page:sound-device",
+			{"id": "page:sound-check", "sub": "시험음으로 어디서 끊기는지 찾기"}
+		], "related": [
+			{"id": "page:sound-chips", "text": "소리 칩별 음량"},
+			"page:advanced"
+		]},
+		"sound-device": {"title": "출력 장치", "items": [
+			"sound.devices"
+		], "related": []},
+		"sound-check": {"title": "소리가 안 날 때", "items": [
+			"sound.check"
+		], "related": [
+			"page:sound-device",
+			"diagnostics"
+		]},
+		"sound-chips": {"title": "소리 칩", "icon": "chip", "items": [
+			"chips.list"
+		], "related": [
+			{"id": "page:machine", "text": "확장"}
+		]},
+		"sound-chip": {"title": "소리 칩 하나", "related": []},
+		"controls": {"title": "조작", "icon": "gamepad", "items": [
+			{"id": "controls.pad", "text": "왼쪽 패드"},
+			{"id": "controls.port", "text": "조이스틱 포트 1에 꽂을 것"},
+			"# 버튼 배정과 터보",
+			"page:buttons",
+			{"id": "controls.flick", "text": "끌기로 치는 거리"},
+			{"id": "controls.jog", "text": "조그 셔틀 (되돌리기 · 앞으로)", "when": "touch"},
+			{"id": "controls.jog", "text": "되감기", "when": "computer"},
+			{"id": "controls.gamepad", "text": "게임패드 (블루투스 · USB)"},
+			{"id": "controls.gamepad-dead", "text": "게임패드 스틱 데드존"},
+			{"id": "controls.gamepad-view", "text": "게임패드를 쓸 때 화면 패드"},
+			{"id": "controls.body", "text": "세로 화면 몸체"}
+		], "related": [
+			"page:screen",
+			"page:sound",
+			"page:keys"
+		]},
+		"buttons": {"title": "버튼 배정", "items": [
+			{"id": "buttons.who", "text": "이 배정을 쓰는 게임"},
+			{"id": "buttons.screen", "text": "화면 버튼"},
+			{"id": "buttons.gamepad", "text": "게임패드"},
+			{"id": "buttons.keyboard", "text": "키보드"},
+			{"id": "page:button-press", "sub": "연결한 키보드에서 바꿀 키를 누릅니다"},
+			{"id": "buttons.reset", "text": "모두 처음 배정으로"}
+		], "related": [
+			"page:controls"
+		]},
+		"button": {"title": "버튼 하나의 배정", "related": [
+			"page:buttons"
+		]},
+		"button-press": {"title": "키 바꾸기", "related": []},
+		"machine": {"title": "기계", "icon": "chip", "items": [
+			{"id": "page:game-machine", "text": "기종"},
+			"# 끼운 확장",
+			"machine.extensions",
+			{"id": "page:add-extension", "sub": "자주 쓰는 확장, 모든 확장"}
+		], "related": [
+			"page:media",
+			{"id": "screen.vdp", "text": "화면", "now": true},
+			"page:sound",
+			"page:advanced"
+		]},
+		"game-machine": {"title": "기종 바꾸기", "related": []},
+		"add-extension": {"title": "확장 끼우기", "related": []},
+		"videos": {"title": "녹화 영상", "icon": "film", "items": [
+			"videos.list"
+		], "related": []},
+		"keys": {"title": "단축키", "icon": "keyboard", "items": [
+			"keys.list"
+		], "related": []},
+		"advanced": {"title": "고급", "title-library": "고급 설정", "icon": "sliders", "items": [
+			{"id": "advanced.search", "text": "설정 찾기 (감마, 속도, PSG …)"},
+			{"id": "advanced.changed", "text": "바꾼 설정"},
+			"# openMSX 설정",
+			{"style": "places", "items": [
+				"page:set-picture",
+				"page:set-sound",
+				"page:sound-chips",
+				"page:set-speed",
+				"page:set-input",
+				"page:set-media",
+				{"id": "page:set-replay", "when": "library"},
+				"page:set-machine",
+				"page:set-dev",
+				"page:set-other"
+			]},
+			{"note": "소리 칩의 음량과 채널은 게임 중 메뉴의 고급에서 바꿉니다.", "when": "library"},
+			{"id": "page:managed", "sub": "여기서 바꾸지 않는 것과 그 이유"},
+			{"note": "openMSX가 가진 설정입니다. 모든 게임에 적용되고 다음에도 기억합니다."},
+			{"id": "page:menu-layout", "when": "game"},
+			"# 상태 보기",
+			"page:performance",
+			{"id": "page:slots", "sub": "어느 슬롯에 무엇이 있는지"},
+			{"id": "diagnostics", "text": "진단 기록", "icon": "info", "sub": "코어가 남긴 기록 보기, logs 폴더에 저장"}
+		], "related": [
+			"page:screen",
+			"page:sound",
+			"page:machine"
+		]},
+		"set-picture": {"title": "화면 설정", "icon": "monitor", "items": [
+			"setting:gamma",
+			"setting:brightness",
+			"setting:contrast",
+			"setting:monitor_type",
+			"setting:limitsprites",
+			"setting:disablesprites",
+			"setting:deinterlace",
+			"setting:deflicker",
+			"setting:accuracy",
+			"setting:v9990_palette_snow"
+		], "related": []},
+		"set-sound": {"title": "소리 설정", "icon": "sound", "items": [
+			"setting:master_volume",
+			"setting:mute",
+			"setting:resampler",
+			"setting:PSG_vibrato_percent",
+			"setting:PSG_vibrato_frequency",
+			"setting:PSG_detune_percent",
+			"setting:PSG_detune_frequency"
+		], "related": []},
+		"set-speed": {"title": "속도", "icon": "speed", "items": [
+			"setting:speed",
+			"setting:z80_freq_locked",
+			"setting:z80_freq",
+			"setting:r800_freq_locked",
+			"setting:r800_freq"
+		], "related": []},
+		"set-input": {"title": "입력", "icon": "gamepad", "items": [
+			"setting:inputdelay",
+			"setting:kbd_mapping_mode",
+			"setting:renshaturbo"
+		], "related": []},
+		"set-media": {"title": "디스크·테이프", "icon": "tape", "items": [
+			"setting:autoruncassettes",
+			"setting:fast_cas_load_hack_enabled",
+			"setting:autorunlaserdisc"
+		], "related": []},
+		"set-machine": {"title": "기계 호환성", "icon": "cart", "items": [
+			"setting:cmdtiming",
+			"setting:force_hs",
+			"setting:too_fast_vram_access",
+			"setting:rtcmode",
+			"setting:firmwareswitch",
+			"setting:turborpause",
+			"setting:copy_button_pressed"
+		], "related": []},
+		"set-dev": {"title": "개발자용", "icon": "tools", "items": [
+			"setting:umr_callback",
+			"setting:di_halt_callback",
+			"setting:invalid_ppi_mode_callback",
+			"setting:invalid_psg_directions_callback",
+			"setting:too_fast_opll_access_callback",
+			"setting:vdpcmdinprogress_callback",
+			"setting:VDP.too_fast_vram_access_callback",
+			"setting:VDP.dot_clock_direction_callback",
+			"setting:message_callback"
+		], "related": []},
+		"set-other": {"title": "그 밖", "icon": "tools", "items": [
+			"settings.rest"
+		], "related": []},
+		"setting": {"title": "설정 하나", "related": []},
+		"managed": {"title": "앱이 맡은 설정", "items": [
+			"managed.list"
+		], "related": []},
+		"performance": {"title": "성능", "icon": "speed", "items": [
+			"performance.now",
+			{"id": "performance.sound-thread", "text": "소리 계산 (시험)"}
+		], "related": [
+			"page:sound",
+			"diagnostics"
+		]},
+		"slots": {"title": "슬롯 보기", "icon": "cart", "items": [
+			"slots.map"
+		], "related": [
+			"page:media",
+			"page:machine"
+		]},
+		"menu-layout": {"title": "메뉴 구성", "icon": "panel", "items": [
+			"layout.now",
+			{"id": "layout.built-in", "text": "기본 메뉴로 돌아가기"},
+			{"id": "layout.save", "text": "지금 메뉴를 파일로 저장"},
+			{"id": "layout.load", "text": "불러오기"}
+		], "related": []},
+		"video": {"title": "녹화 영상 하나", "related": []},
+		"library": {"title": "라이브러리", "icon": "library", "items": [
+			"library.folder",
+			{"id": "page:crash", "text": "지난번 게임이 비정상 종료됐습니다", "sub": "기록 보기, 복사, 공유"},
+			"library.reading",
+			"library.first-steps",
+			"library.games",
+			{"id": "page:hidden", "sub": "목록에 다시 넣기"}
+		], "related": [
+			{"id": "library.add", "text": "파일 추가", "icon": "plus"},
+			"page:defaults",
+			"page:sysrom",
+			"page:my-media",
+			"page:videos",
+			"page:about"
+		]},
+		"crash": {"title": "비정상 종료 기록", "related": []},
+		"hidden": {"title": "숨긴 게임", "related": []},
+		"defaults": {"title": "기본 설정", "icon": "gear", "items": [
+			{"note": "게임마다 따로 고르지 않았을 때 쓰는 값입니다. 게임 페이지에서 고르면 그 게임만 바뀝니다."},
+			{"id": "defaults.machine", "text": "기본 기종"},
+			{"id": "defaults.extensions", "text": "기본 확장"},
+			"defaults.summary",
+			{"id": "defaults.reset", "text": "처음 값으로", "sub": "C-BIOS MSX2+, 확장 없음"},
+			{"id": "orientation", "text": "게임 화면 방향"},
+			{"id": "defaults.ui-size", "text": "글자와 버튼 크기"},
+			"# openMSX",
+			{"id": "page:advanced", "text": "고급 설정", "sub": "화면, 소리, 속도, 입력, 장치 · 모든 게임에 적용"}
+		], "related": [
+			"page:sysrom"
+		]},
+		"sysrom": {"title": "시스템 ROM", "icon": "chip", "items": [
+			"library.folder",
+			{"id": "sysrom.open", "text": "압축 파일이나 ROM 열기"},
+			{"id": "sysrom.folder", "text": "시스템 ROM 폴더 열기"},
+			{"id": "sysrom.again", "text": "다시 확인", "sub": "폴더에 직접 넣은 파일을 읽습니다"}
+		], "related": [
+			{"id": "defaults.machine", "text": "기본 기종", "now": true, "when": "real-machines"}
+		]},
+		"my-media": {"title": "내 미디어", "icon": "media", "items": [
+			{"note": "직접 만든 디스크, 테이프, 하드디스크입니다. 게임 저장이나 MSX-DOS 설치에 씁니다. 사용자 폴더의 share/software/my-media에 있습니다."},
+			{"id": "my-media.new", "text": "새로 만들기 (포맷된 빈 것)"},
+			{"id": "my-media.list", "text": "가지고 있는 것"}
+		], "related": []},
+		"my-file": {"title": "내 미디어 파일", "related": [
+			"page:title-machine"
+		]},
+		"about": {"title": "정보", "icon": "info", "items": [
+			{"id": "about.version", "text": "OmniMSX (Godot)"},
+			{"id": "about.folder", "text": "사용자 폴더"},
+			"page:openmsx-folder",
+			{"id": "page:keys", "sub": "일시정지, 음소거, 빨리감기, 되감기, 저장, MSX 특수키"},
+			{"id": "page:menu-layout", "sub": "메뉴의 자리와 이름을 파일로 저장하고 불러오기"},
+			{"id": "about.data", "text": "앱 데이터"},
+			{"note": "openMSX (GPL-2.0) libretro 코어를 씁니다. Godot Engine (MIT)."}
+		], "related": []},
+		"openmsx-folder": {"title": "기존 openMSX 폴더", "related": []},
+		"title": {"title": "게임", "items": [
+			{"id": "title.start", "text": "시작"},
+			"# 설정",
+			{"id": "title.beside", "text": "함께 꽂는 카트리지"},
+			"page:title-machine",
+			"page:title-extensions",
+			"page:title-mapper",
+			"page:title-media",
+			"title.problems",
+			"title.summary",
+			"# 파일",
+			"title.files",
+			"# 편집",
+			{"id": "page:rename", "sub": "목록에 보이는 이름 (파일 이름은 그대로)"},
+			{"id": "page:split", "sub": "한 게임으로 묶인 파일을 따로 둡니다"},
+			{"id": "title.join", "text": "다시 묶기"},
+			{"id": "title.hide", "text": "목록에서 숨기기", "sub": "파일은 그대로 두고 라이브러리에서만 뺍니다"},
+			{"id": "title.delete", "text": "게임 지우기"}
+		], "related": [
+			{"id": "page:title-machine", "now": true},
+			{"id": "page:title-extensions", "now": true},
+			{"id": "title.sysrom", "text": "시스템 ROM", "now": true}
+		]},
+		"title-machine": {"title": "기종", "related": [
+			{"id": "page:title-extensions", "now": true},
+			"page:sysrom"
+		]},
+		"title-extensions": {"title": "확장", "related": [
+			{"id": "page:title-machine", "now": true},
+			"page:sysrom"
+		]},
+		"title-mapper": {"title": "매퍼", "related": [
+			"page:title-machine",
+			"page:title-extensions"
+		]},
+		"title-media": {"title": "디스크 · 테이프 · 하드디스크", "related": [
+			{"id": "page:title-machine", "now": true},
+			"page:my-media"
+		]},
+		"start-slot": {"title": "넣을 것", "related": [
+			"page:my-media"
+		]},
+		"rename": {"title": "이름 바꾸기", "related": []},
+		"split": {"title": "파일 나누기", "related": []}
+	},
+	"origin": {
+		"game.resume": "앱에만 있음: 메뉴를 여는 동안 게임이 멈춤 (openMSX는 Machine › Pause)",
+		"game.save": "Save state › Quick save state",
+		"game.load": "Save state › Quick load state",
+		"game.reset": "Machine › Reset",
+		"game.vdp": "Settings › Video › Video source | 자주 바꾸는 것이라 첫 화면에도 둠",
+		"game.rotate": "앱에만 있음: 휴대폰 화면 방향",
+		"game.back5": "Save state › Reverse bar | 떠 있는 막대 대신 버튼",
+		"game.fast": "Settings › Speed › Fast forward | 자주 쓰는 것이라 첫 화면에 둠",
+		"game.screenshot": "Tools › Capture › Screenshot",
+		"game.record": "Tools › Capture › Record audio/video",
+		"game.exit": "창 닫기",
+		"page:media": "Media",
+		"media.disks": "앱에만 있음: 여러 장짜리 게임의 다음 디스크",
+		"media.slots": "Media › Cartridge, Disk, Tape Deck, Hard disk",
+		"media.no-drive": "앱에만 있음: 막힌 이유와 해결 버튼",
+		"page:add-hdd": "Media › Hard disk",
+		"media.hdd-machine": "Media › Extensions",
+		"page:states": "Save state",
+		"states.new": "Save state › Save state",
+		"states.list": "Save state › Load state",
+		"page:set-replay": "Save state › Save replay, Reverse/replay settings",
+		"advanced.replay-idle": "앱에만 있음: 막힌 이유와 해결 버튼",
+		"page:screen": "Settings › Video",
+		"screen.source": "Settings › Video › Video source",
+		"screen.window": "Settings › Video › Scale factor, Fullscreen",
+		"screen.strip": "앱에만 있음: 그림 아래 버튼 줄",
+		"screen.titlebar": "앱에만 있음: 창 제목줄",
+		"screen.size": "Settings › Video › Horizontal stretch",
+		"screen.border": "Settings › Video › Horizontal stretch",
+		"screen.landscape": "앱에만 있음: 휴대폰 가로 화면",
+		"screen.effect": "Settings › Video › Scaler, Scanline, Blur",
+		"orientation": "앱에만 있음: 휴대폰 화면 방향",
+		"screen.gfx9000": "Media › Extensions | V9990 화면을 쓰려면 먼저 필요함",
+		"screen.vdp": "Settings › Video › Video source",
+		"page:sound": "Settings › Sound",
+		"sound.volume": "Settings › Sound › Master volume",
+		"sound.mute": "Settings › Sound › Mute",
+		"page:sound-device": "Settings › Sound › Sound driver",
+		"sound.devices": "Settings › Sound › Sound driver",
+		"page:sound-check": "앱에만 있음: 휴대폰에서 소리가 안 날 때",
+		"sound.check": "앱에만 있음: 휴대폰에서 소리가 안 날 때",
+		"page:sound-chips": "Settings › Sound › Sound chip settings",
+		"chips.list": "Settings › Sound › Sound chip settings",
+		"page:controls": "Settings › Input",
+		"controls.pad": "앱에만 있음: 화면 패드",
+		"controls.port": "Connectors",
+		"page:buttons": "Settings › Input › Configure MSX joysticks",
+		"controls.flick": "앱에만 있음: 버튼 끌기",
+		"controls.jog": "Save state › Reverse/replay settings | 화면의 조그를 켜고 끄는 것이라 조작에 둠",
+		"controls.gamepad": "Settings › Input",
+		"controls.gamepad-dead": "Settings › Input › Joystick deadzone",
+		"controls.gamepad-view": "앱에만 있음: 화면 패드",
+		"controls.body": "앱에만 있음: 세로 화면 몸체",
+		"buttons.who": "앱에만 있음: 게임마다 다른 배정",
+		"buttons.screen": "앱에만 있음: 화면 버튼",
+		"buttons.gamepad": "Settings › Input › Configure MSX joysticks",
+		"buttons.keyboard": "Settings › Input › Configure MSX joysticks",
+		"page:button-press": "Settings › Input › Configure MSX joysticks",
+		"buttons.reset": "Settings › Input › Configure MSX joysticks",
+		"page:machine": "Machine",
+		"page:game-machine": "Machine › Select MSX machine",
+		"machine.extensions": "Media › Extensions | 슬롯보다 기계 구성으로 찾는 사람이 많아 기계에 둠",
+		"page:add-extension": "Media › Extensions | 끼운 확장과 같은 자리",
+		"page:videos": "앱에만 있음: 녹화한 파일 보기",
+		"videos.list": "앱에만 있음: 녹화한 파일 보기",
+		"page:keys": "Settings › Misc › Configure shortcuts",
+		"keys.list": "Settings › Misc › Configure shortcuts",
+		"page:advanced": "Settings › Advanced",
+		"advanced.search": "앱에만 있음: 설정 찾기",
+		"advanced.changed": "앱에만 있음: 바꾼 설정 모아 보기",
+		"page:set-picture": "Settings › Video",
+		"page:set-sound": "Settings › Sound",
+		"page:set-speed": "Settings › Speed",
+		"page:set-input": "Settings › Input",
+		"page:set-media": "Media",
+		"page:set-machine": "Settings › Misc",
+		"page:set-dev": "Settings › Advanced",
+		"page:set-other": "Settings › Advanced",
+		"settings.rest": "Settings › Advanced",
+		"page:managed": "앱에만 있음: 효과가 없는 설정과 그 이유",
+		"managed.list": "앱에만 있음: 효과가 없는 설정과 그 이유",
+		"page:performance": "Tools › Show frame rate",
+		"performance.now": "Tools › Show frame rate",
+		"performance.sound-thread": "앱에만 있음: 휴대폰 성능 시험",
+		"page:slots": "Debugger › Slots",
+		"slots.map": "Debugger › Slots",
+		"diagnostics": "Tools › Show messages",
+		"page:menu-layout": "앱에만 있음: 이 파일",
+		"layout.now": "앱에만 있음: 이 파일",
+		"layout.built-in": "앱에만 있음: 이 파일",
+		"layout.save": "앱에만 있음: 이 파일",
+		"layout.load": "앱에만 있음: 이 파일",
+		"library.folder": "앱에만 있음: Android 폴더 연결",
+		"page:crash": "앱에만 있음: 비정상 종료 기록",
+		"library.reading": "앱에만 있음: Android 폴더 읽기",
+		"library.first-steps": "앱에만 있음: 첫 실행 안내",
+		"library.games": "Media › Cartridge, Disk, Tape Deck",
+		"page:hidden": "앱에만 있음: 숨긴 게임",
+		"library.add": "앱에만 있음: 파일 정리",
+		"page:defaults": "Machine › Setup settings",
+		"defaults.machine": "Machine › Setup settings",
+		"defaults.extensions": "Machine › Setup settings",
+		"defaults.summary": "Machine › Current setup",
+		"defaults.reset": "앱에만 있음: 처음 값으로",
+		"defaults.ui-size": "Settings › GUI",
+		"page:sysrom": "Machine › Test MSX hardware",
+		"sysrom.open": "앱에만 있음: 시스템 ROM 정리",
+		"sysrom.folder": "Machine › Test MSX hardware",
+		"sysrom.again": "Machine › Test MSX hardware",
+		"page:my-media": "Tools › Disk manipulator",
+		"my-media.new": "Media › Disk › New disk image",
+		"my-media.list": "앱에만 있음: 만든 디스크와 테이프",
+		"page:about": "Help › About",
+		"about.version": "Help › About",
+		"about.folder": "앱에만 있음: 폴더 열기",
+		"page:openmsx-folder": "앱에만 있음: 기존 openMSX 폴더 쓰기",
+		"about.data": "앱에만 있음: 폴더 열기",
+		"title.start": "앱에만 있음: 게임마다 따로 켜기",
+		"title.beside": "Media › Cartridge",
+		"page:title-machine": "Machine › Select MSX machine",
+		"page:title-extensions": "Media › Extensions",
+		"page:title-mapper": "Media › Cartridge › ROM mapper type",
+		"page:title-media": "Media",
+		"title.problems": "앱에만 있음: 막힌 이유와 해결 버튼",
+		"title.summary": "Machine › Current setup",
+		"title.sysrom": "Machine › Test MSX hardware",
+		"title.files": "앱에만 있음: 게임 파일",
+		"page:rename": "앱에만 있음: 라이브러리",
+		"page:split": "앱에만 있음: 라이브러리",
+		"title.join": "앱에만 있음: 라이브러리",
+		"title.hide": "앱에만 있음: 라이브러리",
+		"title.delete": "앱에만 있음: 라이브러리",
+		"setting:gamma": "Settings › Video › Colors",
+		"setting:brightness": "Settings › Video › Colors",
+		"setting:contrast": "Settings › Video › Colors",
+		"setting:monitor_type": "Settings › Video › Colors",
+		"setting:deinterlace": "Settings › Video › Look and feel",
+		"setting:deflicker": "Settings › Video › Look and feel",
+		"setting:limitsprites": "Settings › Video › Advanced",
+		"setting:disablesprites": "Settings › Video › Advanced",
+		"setting:accuracy": "Settings › Video › Advanced",
+		"setting:cmdtiming": "Settings › Video › Advanced",
+		"setting:too_fast_vram_access": "Settings › Video › Advanced",
+		"setting:master_volume": "Settings › Sound",
+		"setting:mute": "Settings › Sound",
+		"setting:resampler": "Settings › Sound",
+		"setting:speed": "Settings › Speed › Emulation",
+		"setting:z80_freq_locked": "Settings › Speed › MSX devices",
+		"setting:z80_freq": "Settings › Speed › MSX devices",
+		"setting:r800_freq_locked": "Settings › Speed › MSX devices",
+		"setting:r800_freq": "Settings › Speed › MSX devices",
+		"setting:kbd_mapping_mode": "Settings › Input",
+		"setting:renshaturbo": "Settings › Input",
+		"setting:firmwareswitch": "Machine",
+		"setting:autoruncassettes": "Media › Tape Deck",
+		"setting:auto_save_replay": "Save state › Reverse/replay settings",
+		"setting:auto_save_replay_filename": "Save state › Reverse/replay settings",
+		"setting:auto_save_replay_interval": "Save state › Reverse/replay settings"
+	}
+}

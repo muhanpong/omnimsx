@@ -142,6 +142,7 @@ footer { margin-top:72px; padding-top:20px; border-top:1px solid var(--line); fo
 <tr><td>시스템 ROM</td><td>ROM 파일, ROM 묶음 <code>.zip</code></td><td><code>share/systemroms</code></td></tr>
 <tr><td>저장 상태</td><td></td><td><code>savestates</code></td></tr>
 <tr><td>녹화 영상</td><td><code>.mp4</code></td><td><code>videos</code></td></tr>
+<tr><td>메뉴 구성</td><td><code>.json</code></td><td><code>menu</code></td></tr>
 </table></div>
 <ul>
 <li>압축 파일은 zip만 열 수 있습니다. 게임 zip은 <code>share/software</code> 아래 zip 이름의 폴더에 풀립니다.</li>
@@ -203,6 +204,14 @@ footer { margin-top:72px; padding-top:20px; border-top:1px solid var(--line); fo
 <tr><td>고급</td><td>openMSX 자체 설정, 성능, 슬롯 보기, 진단 기록.</td></tr>
 </table></div>
 <p>페이지 아래 <strong>관련</strong> 줄은 이어서 볼 만한 메뉴입니다.</p>
+<h3 id="layout">메뉴 구성 바꾸기</h3>
+<p>메뉴의 자리, 순서, 이름, 묶음은 파일 하나로 바꿀 수 있습니다. 라이브러리의 <strong>정보 › 메뉴 구성</strong>이나 게임 메뉴의 <strong>고급 › 메뉴 구성</strong>에서 합니다.</p>
+<ol>
+<li><strong>지금 메뉴를 파일로 저장</strong>을 누르면 사용자 폴더의 <code>menu</code>에 <code>.json</code> 파일이 생깁니다.</li>
+<li>글 편집기로 줄을 옮기거나 이름을 고칩니다. 쓰는 법은 파일 맨 위에 있습니다.</li>
+<li>같은 화면의 <strong>불러오기</strong>에서 그 파일을 누릅니다. 게임과 다른 설정은 바뀌지 않습니다.</li>
+</ol>
+<p><strong>기본 메뉴로 돌아가기</strong>는 어떤 파일을 불러와도 남아 있습니다.</p>
 
 <h2 id="save">저장과 되돌리기</h2>
 <ul>

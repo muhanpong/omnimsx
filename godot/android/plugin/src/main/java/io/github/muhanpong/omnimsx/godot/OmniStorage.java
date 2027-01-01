@@ -58,10 +58,10 @@ public final class OmniStorage {
     /** Folders created in the user folder. */
     public static final String[] DIRS = {
         "share", "share/systemroms", "share/software",
-        "persistent", "savestates", "screenshots", "replays",
+        "persistent", "savestates", "screenshots", "replays", "menu",
     };
     /** Copied to the mirror when a game starts. */
-    public static final String[] DOWN = { "share/systemroms", "share/software", "persistent", "savestates", "replays" };
+    public static final String[] DOWN = { "share/systemroms", "share/software", "persistent", "savestates", "replays", "menu" };
     /** Written back when it stops (share/software: changed disk images). */
     public static final String[] UP = { "persistent", "savestates", "screenshots", "replays", "share/software" };
 

@@ -57,31 +57,32 @@ func show_notice(text: String) -> void:
 
 # files opened, shared or dropped are in their places now
 func received(r: Dictionary) -> void:
+	if not Omni.game_open and MenuLayout.received(menu(), r):
+		show_notice("")
+		return
 	var text := Omni.describe_received(r)
 	if r.sysroms > 0:
 		text += " · 쓸 수 있는 실제 기종 %d개" % Omni.ready_machines()
 	show_notice(text)
-	if pages.stack.back().get("sysroms", false):
+	if pages.stack.back().get("id", "") == "sysrom":
 		pages.refresh()
 
 # --- library ---------------------------------------------------------------
 
 const RECENT := 5   # games played last, on top of a long library
 
-func library_page() -> Dictionary:
-	var related := [["기본 설정", func(): pages.push(defaults_page())], ["시스템 ROM", func(): pages.push(sysrom_page())], ["내 미디어", func(): pages.push(my_media_page())], ["녹화 영상", func(): pages.push(Recording.list_page(pages))], ["정보", func(): pages.push(about_page())]]
-	if Omni.can_pick_files() and Omni.has_folder():
-		related.push_front(["파일 추가", func(): Omni.pick_files()])
-	return {"title": "라이브러리", "build": build_library, "related": related}
+# the pages of the launcher, or of one game in it
+func menu(g := {}) -> MenuItems:
+	return MenuItems.of_launcher(self, g)
 
-func build_library(body: VBoxContainer) -> void:
-	if not Omni.has_folder():
-		build_link_folder(body)
-		return
-	if Omni.last_crash() != "":
-		body.add_child(UI.row("지난번 게임이 비정상 종료됐습니다", "기록 보기, 복사, 공유", "", func(): pages.push(crash_page())))
+func library_page() -> Dictionary:
+	return menu().page("library")
+
+func build_reading(body: VBoxContainer) -> void:
 	if Omni.syncing:
 		body.add_child(UI.caption("Documents/OmniMSX 폴더를 읽는 중입니다…"))
+
+func build_first_steps(body: VBoxContainer) -> void:
 	if Desktop.on() and OpenMsxHome.link().is_empty() and not Omni.settings.has("openmsx_link_later") and OpenMsxHome.look().found:
 		body.add_child(UI.reason("이 컴퓨터에 쓰던 openMSX 폴더가 있습니다. 시스템 ROM과 게임을 여기서도 쓸까요?", [
 			["살펴보기", func(): pages.push(openmsx_page())],
@@ -96,6 +97,8 @@ func build_library(body: VBoxContainer) -> void:
 				Omni.settings["sysroms_later"] = true   # 시스템 ROM keeps the way there
 				Omni.save_settings()
 				pages.refresh()]]))
+
+func build_library(body: VBoxContainer) -> void:
 	if Omni.library.is_empty():
 		body.add_child(UI.label("아직 게임이 없습니다.", 18))
 		if Omni.android != null:
@@ -118,8 +121,6 @@ func build_library(body: VBoxContainer) -> void:
 			for g in recent:
 				body.add_child(library_row(g))
 	AzIndex.fill(body, Omni.library, func(g): return g.title, library_row)
-	if not Omni.hidden_games.is_empty():
-		body.add_child(UI.row("숨긴 게임 %d개" % Omni.hidden_games.size(), "목록에 다시 넣기", "", func(): pages.push(hidden_page())))
 
 func library_row(g: Dictionary) -> Button:
 	var rec: Dictionary = g.record
@@ -149,7 +150,7 @@ func library_row(g: Dictionary) -> Button:
 	return row
 
 func hidden_page() -> Dictionary:
-	return {"title": "숨긴 게임", "build": build_hidden, "related": []}
+	return menu().page("hidden", {"build": build_hidden})
 
 func build_hidden(body: VBoxContainer) -> void:
 	body.add_child(UI.caption("누르면 라이브러리에 다시 나옵니다."))
@@ -175,8 +176,7 @@ static func ago(t: float) -> String:
 # --- game ------------------------------------------------------------------
 
 func game_page(g: Dictionary) -> Dictionary:
-	return {"title": func(): return g.title, "full_title": func(): return full_name(g),
-		"build": func(body): build_game(body, g), "related": func(): return game_related(g)}
+	return menu(g).page("title", {"title": func(): return g.title, "full_title": func(): return full_name(g)})
 
 # The file name behind a title that is one: with its extension and what
 # DiskNames took off. "" for a renamed game or one of several disks, whose
@@ -185,16 +185,6 @@ func full_name(g: Dictionary) -> String:
 	if g.files.size() != 1 or g.title != g.get("file_title", g.title):
 		return ""
 	return g.files[0].get_file()
-
-# the game's setup pages with what they hold now; system ROMs only when
-# something is missing
-func game_related(g: Dictionary) -> Array:
-	var machine: String = Omni.machine_for(g)
-	var exts: Array = Omni.exts_for(g)
-	var missing := not Omni.machine_ready(Omni.machine_by_id(machine))
-	return [["기종", func(): pages.push(machine_page(g)), Omni.machine_name(machine)],
-		["확장", func(): pages.push(extension_page(g)), "%d개" % exts.size() if not exts.is_empty() else "없음"],
-		["시스템 ROM", func(): pages.push(sysrom_page()), "모자람"] if missing else null]
 
 # Where the setup cannot work as chosen: the reason in its place and the
 # ways out, instead of a start that fails (Tauri-era map: "전제").
@@ -261,57 +251,43 @@ func hdd_problems(body: VBoxContainer, g: Dictionary, m: Dictionary, exts: Array
 				pages.refresh()],
 			["메모리 넉넉한 기종", func(): pages.push(machine_page(g, "mapper"))]]))
 
-func build_game(body: VBoxContainer, g: Dictionary) -> void:
-	var rec: Dictionary = Omni.game_record(g.key)
+func keep(g: Dictionary, what: String, value: Variant) -> void:
+	var rec := Omni.game_record(g.key)
+	rec[what] = value
+	Omni.save_game_record(g.key, rec)
+
+func build_start(body: VBoxContainer, g: Dictionary, title: String) -> void:
 	if Omni.has_autosave(g.key):
 		body.add_child(UI.primary("이어 하기", func(): play.emit(g, true)))
 		body.add_child(UI.button("처음부터 시작", func(): play.emit(g, false)))
 	else:
-		body.add_child(UI.primary("시작", func(): play.emit(g, false)))
-	body.add_child(UI.section("설정"))
-	var machine: String = Omni.machine_for(g)
-	var beside := Omni.beside(g)
-	if not beside.is_empty():
-		body.add_child(UI.row("함께 꽂는 카트리지", ", ".join(beside.map(func(rel): return rel.get_file())), "빼기", func():
-			rec["beside"] = []
-			Omni.save_game_record(g.key, rec)
-			pages.refresh()))
-	body.add_child(UI.row("기종", Omni.machine_name(machine) + ("" if rec.has("machine") else " · 기본"), "", func(): pages.push(machine_page(g))))
-	var exts: Array = Omni.exts_of(rec)
-	var ext_text := ("없음" if exts.is_empty() else ", ".join(exts.map(func(e): return Omni.extension_name(e)))) + ("" if rec.has("exts") else " · 기본")
-	body.add_child(UI.row("확장", ext_text, "", func(): pages.push(extension_page(g))))
-	if g.kind == "rom" and not g.files.is_empty():
-		body.add_child(UI.row("매퍼", Omni.mapper_name(rec.get("romtype", "")), "", func(): pages.push(mapper_page(g))))
-	var inserted := Media.remembered(rec)
-	body.add_child(UI.row("디스크 · 테이프 · 하드디스크", "게임 말고 더 넣은 것 없음" if inserted.is_empty() else ", ".join(inserted.values().map(func(f): return f.get_file())), "", func(): pages.push(game_media_page(g))))
-	setup_problems(body, g)
-	var mm := Omni.machine_by_id(machine)
-	if not mm.is_empty():
-		body.add_child(UI.caption(Omni.media_summary(mm)))
-	body.add_child(UI.section("파일"))
+		body.add_child(UI.primary(title, func(): play.emit(g, false)))
+
+func build_summary(body: VBoxContainer, machine: String) -> void:
+	var m := Omni.machine_by_id(machine)
+	if not m.is_empty():
+		body.add_child(UI.caption(Omni.media_summary(m)))
+
+func build_files(body: VBoxContainer, g: Dictionary) -> void:
 	for f in g.files:
 		body.add_child(UI.info(f.get_file(), f.get_base_dir().trim_prefix(Omni.user_dir + "/")))
-	var linked: bool = g.files.any(Omni.is_outside)
-	if linked:
+	if g.files.any(Omni.is_outside):
 		body.add_child(UI.caption("사용자 폴더 밖에 있는 파일입니다. 읽기만 하고, 디스크는 사본으로 켭니다."))
-	body.add_child(UI.section("편집"))
-	body.add_child(UI.row("이름 바꾸기", "목록에 보이는 이름 (파일 이름은 그대로)", "", func(): pages.push(rename_page(g))))
-	if g.files.size() > 1:
-		body.add_child(UI.row("파일 나누기", "한 게임으로 묶인 파일을 따로 둡니다", "", func(): pages.push(split_page(g))))
-	var joint := Omni.joint_files(g)
-	if not joint.is_empty():
-		body.add_child(UI.row("다시 묶기", "나눈 파일 %d개를 한 게임으로 되돌립니다: %s" % [joint.size(), g.joint], "", func():
-			Omni.set_apart(g, joint, false)
-			pages.reset(library_page())
-			pages.result("다시 묶었습니다: " + g.joint)))
-	body.add_child(UI.row("목록에서 숨기기", "파일은 그대로 두고 라이브러리에서만 뺍니다", "", func():
-		rec["hidden"] = true
-		Omni.save_game_record(g.key, rec)
-		Omni.scan_library()
-		pages.reset(library_page())))
-	if linked:
+
+func join_files(g: Dictionary) -> void:
+	Omni.set_apart(g, Omni.joint_files(g), false)
+	pages.reset(library_page())
+	pages.result("다시 묶었습니다: " + g.joint)
+
+func hide_game(g: Dictionary) -> void:
+	keep(g, "hidden", true)
+	Omni.scan_library()
+	pages.reset(library_page())
+
+func build_delete(body: VBoxContainer, g: Dictionary, title: String) -> void:
+	if g.files.any(Omni.is_outside):
 		return
-	body.add_child(UI.confirm_row("게임 지우기", "파일과 저장 상태를 사용자 폴더에서 지웁니다", func():
+	body.add_child(UI.confirm_row(title, "파일과 저장 상태를 사용자 폴더에서 지웁니다", func():
 		Omni.delete_game(g)
 		pages.reset(library_page())
 		show_notice("지웠습니다: " + g.title)))
@@ -322,17 +298,16 @@ func split_page(g: Dictionary) -> Dictionary:
 		Omni.set_apart(g, files)
 		pages.reset(library_page())
 		pages.result("나눴습니다. 게임 페이지의 \"다시 묶기\"로 되돌립니다")
-	return {"title": "파일 나누기", "build": func(body: VBoxContainer):
+	return menu(g).page("split", {"build": func(body: VBoxContainer):
 		body.add_child(UI.caption("기종, 확장 같은 설정은 나눈 뒤에도 그대로입니다. 저장 상태는 게임을 켤 때 쓰는 첫 파일(%s)에 남습니다." % g.files[0].get_file()))
 		body.add_child(UI.primary("%d개 모두 따로" % g.files.size(), func(): split.call(g.files)))
 		if g.files.size() > 2:
 			body.add_child(UI.section("하나만 빼기"))
 			for f in g.files:
-				body.add_child(UI.row(f.get_file(), "이 파일만 따로", "", func(): split.call([f]))),
-		"related": []}
+				body.add_child(UI.row(f.get_file(), "이 파일만 따로", "", func(): split.call([f])))})
 
 func rename_page(g: Dictionary) -> Dictionary:
-	return {"title": "이름 바꾸기", "build": func(body): build_rename(body, g), "related": []}
+	return menu(g).page("rename", {"build": func(body): build_rename(body, g)})
 
 func build_rename(body: VBoxContainer, g: Dictionary) -> void:
 	var edit := LineEdit.new()
@@ -364,12 +339,10 @@ func build_rename(body: VBoxContainer, g: Dictionary) -> void:
 # cartridges (the ways out of a reason line on the game page)
 func machine_page(g: Dictionary, need := "") -> Dictionary:
 	var state := {}
-	return {"title": {"fdc": "디스크 있는 기종", "tape": "테이프 되는 기종", "mapper": "메모리 넉넉한 기종", "slots": "슬롯 많은 기종"}.get(need, "기종"),
-		"build": func(body): build_machines(body, g, need, state),
-		"related": func():
-			var exts: Array = Omni.exts_for(g)
-			return [["확장", func(): pages.push(extension_page(g)), "%d개" % exts.size() if not exts.is_empty() else "없음"],
-				["시스템 ROM", func(): pages.push(sysrom_page())]]}
+	var more := {"build": func(body): build_machines(body, g, need, state)}
+	if need != "":
+		more["title"] = {"fdc": "디스크 있는 기종", "tape": "테이프 되는 기종", "mapper": "메모리 넉넉한 기종", "slots": "슬롯 많은 기종"}.get(need, "")
+	return menu(g).page("title-machine", more)
 
 func build_machines(body: VBoxContainer, g: Dictionary, need: String, state: Dictionary) -> void:
 	var rec: Dictionary = Omni.game_record(g.key)
@@ -403,11 +376,7 @@ func build_machines(body: VBoxContainer, g: Dictionary, need: String, state: Dic
 # --- extensions ------------------------------------------------------------
 
 func extension_page(g: Dictionary) -> Dictionary:
-	return {"title": "확장", "build": func(body): build_extensions(body, g),
-		"related": func():
-			var machine: String = Omni.machine_for(g)
-			return [["기종", func(): pages.push(machine_page(g)), Omni.machine_name(machine)],
-				["시스템 ROM", func(): pages.push(sysrom_page())]]}
+	return menu(g).page("title-extensions", {"build": func(body): build_extensions(body, g)})
 
 func build_extensions(body: VBoxContainer, g: Dictionary) -> void:
 	var rec: Dictionary = Omni.game_record(g.key)
@@ -490,7 +459,7 @@ func openmsx_now() -> String:
 func openmsx_page() -> Dictionary:
 	var l := OpenMsxHome.link()
 	var pick := {"path": "", "systemroms": l.get("systemroms", "link"), "software": l.get("software", "link"), "saves": "copy" if l.is_empty() else "off"}
-	return {"title": "기존 openMSX 폴더", "build": func(body): build_openmsx(body, pick), "related": []}
+	return menu().page("openmsx-folder", {"build": func(body): build_openmsx(body, pick)})
 
 func build_openmsx(body: VBoxContainer, pick: Dictionary) -> void:
 	var now := OpenMsxHome.look()
@@ -556,7 +525,7 @@ func build_link_folder(body: VBoxContainer) -> void:
 		play.emit({"key": "hello", "title": "시험 카트리지", "files": [], "kind": "rom", "record": {}}, false)))
 
 func crash_page() -> Dictionary:
-	return {"title": "비정상 종료 기록", "build": build_crash, "related": []}
+	return menu().page("crash", {"build": build_crash})
 
 func build_crash(body: VBoxContainer) -> void:
 	var text := Omni.last_crash()
@@ -585,50 +554,32 @@ func build_crash(body: VBoxContainer) -> void:
 	body.add_child(box)
 
 func sysrom_page() -> Dictionary:
-	return {"title": "시스템 ROM", "build": build_sysroms, "sysroms": true,
-		"related": func(): return [["기본 기종", func(): pages.push(machine_page(defaults_game())), Omni.machine_name(Omni.machine_of(Omni.game_record(Omni.DEFAULTS_KEY)))]] if Omni.ready_machines() > 0 else []}
+	return menu().page("sysrom")
 
-func build_sysroms(body: VBoxContainer) -> void:
-	if not Omni.has_folder():
-		build_link_folder(body)
-		return
+func build_sysroms(body: VBoxContainer, title: String) -> void:
 	body.add_child(UI.label("ROM 파일 %d개, 쓸 수 있는 실제 기종 %d개" % [Omni.sysrom_sha1.size(), Omni.ready_machines()], 18))
 	if Omni.can_pick_files():
-		body.add_child(UI.primary("압축 파일이나 ROM 열기", func(): Omni.pick_files()))
+		body.add_child(UI.primary(title, func(): Omni.pick_files()))
 	if Omni.android != null:
 		body.add_child(UI.caption("C-BIOS 기종은 ROM 없이 늘 쓸 수 있습니다. 실제 기종은 시스템 ROM이 있어야 켜집니다. 압축 파일(zip)은 풀지 않고 그대로 열면 Documents/OmniMSX/share/systemroms로 정리됩니다. 파일 앱에서 OmniMSX G로 열거나 공유해도 됩니다."))
-		body.add_child(UI.row("다시 확인", "폴더에 직접 넣은 파일을 읽습니다", "", func(): Omni.sync_down()))
 	else:
 		body.add_child(UI.caption("C-BIOS 기종은 ROM 없이 늘 쓸 수 있습니다. 실제 기종의 ROM 파일이나 ROM zip을 이 창에 끌어다 놓으면 share/systemroms로 정리됩니다."))
-		body.add_child(UI.row("시스템 ROM 폴더 열기", Omni.user_dir + "/share/systemroms", "", func(): OS.shell_open(Omni.user_dir + "/share/systemroms")))
-		body.add_child(UI.row("다시 확인", "폴더에 직접 넣은 파일을 읽습니다", "", func():
-			Omni.scan_sysroms()
-			pages.refresh()))
 
-func about_page() -> Dictionary:
-	return {"title": "정보", "build": build_about, "related": []}
-
-func build_about(body: VBoxContainer) -> void:
-	body.add_child(UI.row("OmniMSX (Godot)", "버전 %s" % ProjectSettings.get_setting("application/config/version", "0.1.0")))
+func look_again() -> void:
 	if Omni.android != null:
-		body.add_child(UI.row("사용자 폴더", Omni.folder_label(), "", func(): Omni.request_folder()))
-	else:
-		body.add_child(UI.row("사용자 폴더", Omni.user_dir, "", func(): OS.shell_open(Omni.user_dir)))
-	if Desktop.on():
-		body.add_child(UI.row("기존 openMSX 폴더", openmsx_now(), "", func(): pages.push(openmsx_page())))
-		body.add_child(UI.row("단축키", "일시정지, 음소거, 빨리감기, 되감기, 저장, MSX 특수키", "", func(): pages.push(Desktop.keys_page())))
-	body.add_child(UI.row("앱 데이터", Omni.data_dir, "", func(): OS.shell_open(Omni.data_dir)))
-	body.add_child(UI.caption("openMSX (GPL-2.0) libretro 코어를 씁니다. Godot Engine (MIT)."))
+		Omni.sync_down()
+		return
+	Omni.scan_sysroms()
+	pages.refresh()
 
 func mapper_page(g: Dictionary) -> Dictionary:
-	return {"title": "매퍼", "build": func(body: VBoxContainer):
+	return menu(g).page("title-mapper", {"build": func(body: VBoxContainer):
 		var rec := Omni.game_record(g.key)
 		Omni.build_mapper_body(body, "", rec.get("romtype", ""), func(id: String):
 			rec["romtype"] = id
 			Omni.save_game_record(g.key, rec)
 			pages.back()
-			pages.result("매퍼: " + Omni.mapper_name(id) + " · 다음에 켤 때부터", [["시작", func(): play.emit(g, false)]])),
-		"related": [["기종", func(): pages.push(machine_page(g))], ["확장", func(): pages.push(extension_page(g))]]}
+			pages.result("매퍼: " + Omni.mapper_name(id) + " · 다음에 켤 때부터", [["시작", func(): play.emit(g, false)]]))})
 
 # --- defaults --------------------------------------------------------------
 # The machine and extensions a game starts with until it gets its own
@@ -637,36 +588,19 @@ func defaults_game() -> Dictionary:
 	return {"key": Omni.DEFAULTS_KEY, "title": "기본 설정", "files": [], "kind": "rom", "record": {}}
 
 func defaults_page() -> Dictionary:
-	return {"title": "기본 설정", "build": func(body: VBoxContainer):
-		var d := defaults_game()
-		var rec := Omni.game_record(d.key)
-		body.add_child(UI.caption("게임마다 따로 고르지 않았을 때 쓰는 값입니다. 게임 페이지에서 고르면 그 게임만 바뀝니다."))
-		body.add_child(UI.row("기본 기종", Omni.machine_name(Omni.machine_of(rec)), "", func(): pages.push(machine_page(d))))
-		var exts := Omni.exts_of(rec)
-		body.add_child(UI.row("기본 확장", "없음" if exts.is_empty() else ", ".join(exts.map(func(e): return Omni.extension_name(e))), "", func(): pages.push(extension_page(d))))
-		var m := Omni.machine_by_id(Omni.machine_of(rec))
-		if not m.is_empty():
-			body.add_child(UI.caption(Omni.media_summary(m)))
-		if rec.has("machine") or rec.has("exts"):
-			body.add_child(UI.row("처음 값으로", "C-BIOS MSX2+, 확장 없음", "", func():
-				Omni.save_game_record(d.key, {})
-				Omni.scan_library()
-				pages.refresh()))
-		Omni.build_orientation(body, pages.refresh)
-		if desktop != null:
-			desktop.build_ui_size(body, pages.refresh)
-		body.add_child(UI.section("openMSX"))
-		body.add_child(UI.row("고급 설정", "화면, 소리, 속도, 입력, 장치 · 모든 게임에 적용", "", func(): pages.push(Advanced.new(pages).page()))),
-		"related": [["시스템 ROM", func(): pages.push(sysrom_page())]]}
+	return menu().page("defaults")
+
+func reset_defaults() -> void:
+	Omni.save_game_record(Omni.DEFAULTS_KEY, {})
+	Omni.scan_library()
+	pages.refresh()
 
 # --- media -----------------------------------------------------------------
 # What is in a game's other slots when it starts: a disk to save on, a tape,
 # a hard disk. The game's own file has its slot already.
 
 func game_media_page(g: Dictionary) -> Dictionary:
-	return {"title": "디스크 · 테이프 · 하드디스크", "build": func(body): build_game_media(body, g),
-		"related": func(): return [["기종", func(): pages.push(machine_page(g)), Omni.machine_name(Omni.machine_for(g))],
-			["내 미디어", func(): pages.push(my_media_page())]]}
+	return menu(g).page("title-media", {"build": func(body): build_game_media(body, g)})
 
 func build_game_media(body: VBoxContainer, g: Dictionary) -> void:
 	body.add_child(UI.caption("게임을 켤 때 함께 넣을 것입니다. 게임 중에 미디어 메뉴에서 넣은 것도 여기 기억됩니다."))
@@ -680,7 +614,7 @@ func build_game_media(body: VBoxContainer, g: Dictionary) -> void:
 	setup_problems(body, g)
 
 func start_slot_page(g: Dictionary, s: Array) -> Dictionary:
-	return {"title": s[1], "build": func(body: VBoxContainer):
+	return menu(g).page("start-slot", {"title": s[1], "build": func(body: VBoxContainer):
 		var now: String = Media.remembered(Omni.game_record(g.key)).get(s[0], "")
 		var choose := func(path: String):
 			Media.remember(g, s[0], path)
@@ -693,8 +627,7 @@ func start_slot_page(g: Dictionary, s: Array) -> Dictionary:
 		else:
 			body.add_child(UI.section("새로 만들기 (포맷된 빈 것)"))
 			blank_chips(body, s[2], g.title, choose)
-		file_rows(body, s[2], now, choose),
-		"related": [["내 미디어", func(): pages.push(my_media_page())]]}
+		file_rows(body, s[2], now, choose)})
 
 # chips that make a blank disk or hard disk and hand over its path
 func blank_chips(body: VBoxContainer, kind: String, title: String, done: Callable) -> void:
@@ -719,34 +652,31 @@ func file_rows(body: VBoxContainer, kind: String, now: String, choose: Callable)
 			return UI.row(f.get_file(), Media.size_text(f), "선택됨" if f == now else "", func(): choose.call(f)))
 
 func my_media_page() -> Dictionary:
-	return {"title": "내 미디어", "build": build_my_media, "related": []}
+	return menu().page("my-media")
 
-func build_my_media(body: VBoxContainer) -> void:
-	body.add_child(UI.caption("직접 만든 디스크, 테이프, 하드디스크입니다. 게임 저장이나 MSX-DOS 설치에 씁니다. 사용자 폴더의 " + Media.MY_DIR + "에 있습니다."))
+func build_new_media(body: VBoxContainer, title: String) -> void:
 	var made := func(path: String):
 		pages.refresh()
 		pages.result("만들었습니다: " + path.get_file())
-	body.add_child(UI.section("새로 만들기 (포맷된 빈 것)"))
+	body.add_child(UI.section(title))
 	blank_chips(body, "disk", "빈", made)
 	blank_chips(body, "hdd", "빈", made)
+
+func build_my_media(body: VBoxContainer, title: String) -> void:
 	var files := Media.mine()
 	if not files.is_empty():
-		body.add_child(UI.section("가지고 있는 것"))
+		body.add_child(UI.section(title))
 	AzIndex.fill(body, files, func(f): return f.get_file(), func(f):
 		return UI.row(f.get_file(), Media.KIND_NAMES[Omni.kind_of(f)] + " · " + Media.size_text(f), "", func(): pages.push(my_file_page(f))))
 
 func my_file_page(path: String) -> Dictionary:
-	return {"title": path.get_file(), "build": func(body: VBoxContainer):
-		var kind := Omni.kind_of(path)
-		var title := path.get_file().get_basename()
-		var g := {"key": Omni.my_key(path), "title": title, "files": [path], "kind": kind, "record": {}}
+	var kind := Omni.kind_of(path)
+	var g := {"key": Omni.my_key(path), "title": path.get_file().get_basename(), "files": [path], "kind": kind, "record": {}}
+	return menu(g).page("my-file", {"title": path.get_file(), "build": func(body: VBoxContainer):
 		body.add_child(UI.primary("이것만 넣고 켜기", func(): play.emit(g, false)))
 		setup_problems(body, g)
 		body.add_child(UI.caption(Media.KIND_NAMES[kind] + " · " + Media.size_text(path)))
 		body.add_child(UI.confirm_row("지우기", "안에 저장한 것도 함께 지워집니다", func():
 			Omni.delete_files([path])
 			pages.back()
-			pages.result("지웠습니다: " + path.get_file()))),
-		"related": [["기종", func():
-			var title := path.get_file().get_basename()
-			pages.push(machine_page({"key": Omni.my_key(path), "title": title, "files": [path], "kind": Omni.kind_of(path), "record": {}}))]]}
+			pages.result("지웠습니다: " + path.get_file())))})

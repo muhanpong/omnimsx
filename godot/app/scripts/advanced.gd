@@ -14,10 +14,6 @@ extends RefCounted
 const DATA := "res://data/openmsx_settings.json"
 const FIELD := "\u001f"
 const RECORD := "\u001e"
-const CHIPS := "chips"        # the group of the sound chips' own settings
-const SIGNS := {"picture": ["monitor", "화면 설정"], "sound": ["sound", "소리 설정"], "chips": ["chip", "소리 칩"], "speed": ["speed", "속도"],
-	"input": ["gamepad", "입력"], "media": ["tape", "디스크·테이프"], "replay": ["rewind", "플레이 기록"], "machine": ["cart", "기계 호환성"], "dev": ["tools", "개발자용"]}
-
 static var data: Dictionary = {}
 
 var pages: PageStack
@@ -31,7 +27,7 @@ func _init(stack: PageStack, game: GameView = null) -> void:
 
 static func load_data() -> void:
 	if data.is_empty():
-		data = Omni.load_json(DATA, {"groups": [], "settings": {}, "managed": {}, "chips": {}})
+		data = Omni.load_json(DATA, {"settings": {}, "managed": {}, "chips": {}})
 
 # --- values kept by the app -------------------------------------------------
 
@@ -171,16 +167,10 @@ static func chip_part(name: String) -> Array:
 		return [name.substr(0, at), name.substr(at + 1)]
 	return []
 
-static func group_of(d: Dictionary) -> String:
-	if not chip_part(d.name).is_empty():
-		return CHIPS
-	return d.get("group", "dev" if d.name.ends_with("_callback") else "other")
-
-static func group_name(id: String) -> String:
-	for g in data.groups:
-		if g[0] == id:
-			return g[1]
-	return id
+# can the layout (data/menu.json) name it
+static func is_placeable(name: String) -> bool:
+	load_data()
+	return data.settings.has(name) and not data.managed.has(name)
 
 static func title_of(d: Dictionary) -> String:
 	var c := chip_part(d.name)
@@ -242,7 +232,7 @@ func change(d: Dictionary, value: String) -> void:
 	pages.result("%s: %s%s" % [title_of(d), value_text(d), " · 리셋해야 적용됩니다" if d.get("reset", false) else ""], next)
 
 func show_picture(d: Dictionary) -> void:
-	if gv != null and group_of(d) == "picture":
+	if gv != null and d.get("picture", false):
 		gv.preview()
 
 func reset_all(list: Array) -> void:
@@ -265,66 +255,56 @@ func reset_all(list: Array) -> void:
 
 # --- pages ------------------------------------------------------------------
 
-func page() -> Dictionary:
-	return {"title": "고급" if gv != null else "고급 설정", "build": build, "related": func():
-		return [["화면", func(): pages.push(gv.screen_page())], ["소리", func(): pages.push(gv.audio_page())],
-			["기계", func(): pages.push(gv.machine_page())]] if gv != null else []}
-
-func build(body: VBoxContainer) -> void:
-	var list := all().filter(func(d): return not hidden(d))
+# The search field: with something in it, what it finds takes the place of
+# all that stands under it.
+func build_search(body: VBoxContainer, hint: String, list: Array) -> void:
 	var edit := LineEdit.new()
-	edit.placeholder_text = "설정 찾기 (감마, 속도, PSG …)"
+	edit.placeholder_text = hint
 	edit.text = query
 	edit.clear_button_enabled = true
 	edit.custom_minimum_size = Vector2(0, 52)
 	body.add_child(edit)
 	var rest := VBoxContainer.new()
+	rest.name = "Found"
 	rest.add_theme_constant_override("separation", 8)
+	rest.visible = false
 	body.add_child(rest)
 	edit.text_changed.connect(func(t):
 		query = t
-		fill(rest, list))
-	fill(rest, list)
+		found(body, list))
 
-func fill(body: VBoxContainer, list: Array) -> void:
+func found(body: VBoxContainer, list: Array) -> void:
+	var box: Control = null
 	for c in body.get_children():
+		if c.is_queued_for_deletion():
+			continue
+		if box != null:
+			c.visible = query.strip_edges() == ""
+		elif c.name.begins_with("Found"):
+			box = c
+	if box == null:
+		return
+	for c in box.get_children():
 		c.queue_free()
 	var q := query.strip_edges().to_lower()
-	if q != "":
-		var found := list.filter(func(d): return q in (d.name + " " + title_of(d) + " " + d.get("note", "") + " " + d.get("help", "")).to_lower())
-		body.add_child(UI.section("찾은 설정 %d개" % found.size()))
-		for d in found.slice(0, 40):
-			body.add_child(row(d))
-		if found.size() > 40:
-			body.add_child(UI.caption("더 길게 적으면 나머지 %d개도 좁혀집니다." % (found.size() - 40)))
+	box.visible = q != ""
+	if q == "":
 		return
+	var hits := list.filter(func(d): return q in (d.name + " " + title_of(d) + " " + d.get("note", "") + " " + d.get("help", "")).to_lower())
+	box.add_child(UI.section("찾은 설정 %d개" % hits.size()))
+	for d in hits.slice(0, 40):
+		box.add_child(row(d))
+	if hits.size() > 40:
+		box.add_child(UI.caption("더 길게 적으면 나머지 %d개도 좁혀집니다." % (hits.size() - 40)))
+
+func build_changed(body: VBoxContainer, title: String, list: Array) -> void:
 	var mine := list.filter(is_changed)
-	if not mine.is_empty():
-		body.add_child(UI.section("바꾼 설정 %d개" % mine.size()))
-		for d in mine:
-			body.add_child(row(d))
-		body.add_child(UI.chips([UI.chip("모두 기본값으로", false, func(): reset_all(mine))]))
-	body.add_child(UI.section("openMSX 설정"))
-	var groups := Cells.even()
-	for g in data.groups:
-		var here := list.filter(func(d): return group_of(d) == g[0])
-		# in a game the replays are with the saved states (saved_states.gd)
-		if here.is_empty() or g[0] == "replay" and gv != null:
-			continue
-		var n := here.filter(is_changed).size()
-		var sign: Array = SIGNS.get(g[0], ["tools", g[1]])
-		groups.add_child(UI.place(sign[0], sign[1], "%d개" % n if n > 0 else "", func():
-			pages.push(chips_page() if g[0] == CHIPS else group_page(g[0]))))
-	body.add_child(groups)
-	if gv == null:
-		body.add_child(UI.caption("소리 칩의 음량과 채널은 게임 중 메뉴의 고급에서 바꿉니다."))
-	body.add_child(UI.row("앱이 맡은 설정", "여기서 바꾸지 않는 것과 그 이유", "", func(): pages.push(managed_page())))
-	body.add_child(UI.caption("openMSX가 가진 설정입니다. 모든 게임에 적용되고 다음에도 기억합니다."))
-	if gv != null:
-		body.add_child(UI.section("상태 보기"))
-		body.add_child(UI.row("성능", gv.perf_summary(), "", func(): pages.push(gv.perf_page())))
-		body.add_child(UI.row("슬롯 보기", "어느 슬롯에 무엇이 있는지", "", func(): pages.push(gv.slots_page())))
-		body.add_child(UI.row("진단 기록", "코어가 남긴 기록 보기, logs 폴더에 저장", "", func(): gv.show_diagnostics("진단 기록")))
+	if mine.is_empty():
+		return
+	body.add_child(UI.section("%s %d개" % [title, mine.size()]))
+	for d in mine:
+		body.add_child(row(d))
+	body.add_child(UI.chips([UI.chip("모두 기본값으로", false, func(): reset_all(mine))]))
 
 func row(d: Dictionary) -> Button:
 	var title := title_of(d) + (" •" if is_changed(d) else "")
@@ -337,49 +317,46 @@ func row(d: Dictionary) -> Button:
 
 # 플레이 자동 기록 is chosen, but openMSX has no history to write down
 static func replay_idle() -> bool:
-	return is_on(str(store().get("auto_save_replay", "off"))) and not JogShuttle.enabled()
+	return replays() and not JogShuttle.enabled()
 
-# named as the key that leads here
-func group_page(id: String) -> Dictionary:
-	return {"title": SIGNS[id][1] if SIGNS.has(id) else group_name(id), "build": func(body: VBoxContainer):
-		if id == "replay" and replay_idle():
-			body.add_child(UI.reason("되감기(조그 셔틀)가 꺼져 있어 플레이 자동 기록이 저장되지 않습니다.", [["되감기 켜기", func():
-				if gv != null and gv.jog != null:
-					gv.set_jog(true)
-				else:
-					Omni.settings["jog"] = true
-					Omni.save_settings()
-					pages.refresh()
-				pages.result("되감기를 켰습니다")]]))
-		for d in all():
-			if not hidden(d) and group_of(d) == id:
-				body.add_child(row(d)), "related": []}
+static func replays() -> bool:
+	return is_on(str(store().get("auto_save_replay", "off")))
+
+func build_replay_idle(body: VBoxContainer) -> void:
+	if not replay_idle():
+		return
+	body.add_child(UI.reason("되감기(조그 셔틀)가 꺼져 있어 플레이 자동 기록이 저장되지 않습니다.", [["되감기 켜기", func():
+		if gv != null and gv.jog != null:
+			gv.set_jog(true)
+		else:
+			Omni.settings["jog"] = true
+			Omni.save_settings()
+			pages.refresh()
+		pages.result("되감기를 켰습니다")]]))
 
 # one row per sound chip in the machine and its extensions
-func chips_page() -> Dictionary:
-	return {"title": group_name(CHIPS), "build": func(body: VBoxContainer):
-		var by := {}
-		for d in all():
-			var c := chip_part(d.name)
-			if not c.is_empty():
-				if not by.has(c[0]):
-					by[c[0]] = {"muted": 0, "changed": false, "volume": ""}
-				if c[1] == "volume":
-					by[c[0]].volume = value_text(d)
-				if c[1].ends_with("_mute") and is_on(d.value):
-					by[c[0]].muted += 1
-				by[c[0]].changed = by[c[0]].changed or is_changed(d)
-		if by.is_empty():
-			body.add_child(UI.caption("이 기종에는 소리 칩이 없습니다."))
-		for id in by:
-			var c: Dictionary = by[id]
-			body.add_child(UI.row(chip_name(id) + (" •" if c.changed else ""),
-				"끈 채널 %d개" % c.muted if c.muted > 0 else id, "음량 " + c.volume, func(): pages.push(chip_page(id))))
-		body.add_child(UI.caption("지금 켜져 있는 기종과 확장의 소리 칩입니다. 같은 칩이 있는 다른 게임에도 적용됩니다.")),
-		"related": [["확장", func(): pages.push(gv.machine_page())]]}
+func build_chips(body: VBoxContainer) -> void:
+	var by := {}
+	for d in all():
+		var c := chip_part(d.name)
+		if not c.is_empty():
+			if not by.has(c[0]):
+				by[c[0]] = {"muted": 0, "changed": false, "volume": ""}
+			if c[1] == "volume":
+				by[c[0]].volume = value_text(d)
+			if c[1].ends_with("_mute") and is_on(d.value):
+				by[c[0]].muted += 1
+			by[c[0]].changed = by[c[0]].changed or is_changed(d)
+	if by.is_empty():
+		body.add_child(UI.caption("이 기종에는 소리 칩이 없습니다."))
+	for id in by:
+		var c: Dictionary = by[id]
+		body.add_child(UI.row(chip_name(id) + (" •" if c.changed else ""),
+			"끈 채널 %d개" % c.muted if c.muted > 0 else id, "음량 " + c.volume, func(): pages.push(chip_page(id))))
+	body.add_child(UI.caption("지금 켜져 있는 기종과 확장의 소리 칩입니다. 같은 칩이 있는 다른 게임에도 적용됩니다."))
 
 func chip_page(id: String) -> Dictionary:
-	return {"title": chip_name(id), "build": func(body: VBoxContainer):
+	return {"title": chip_name(id), "id": "sound-chip", "build": func(body: VBoxContainer):
 		var channels := []
 		for d in all():
 			var c := chip_part(d.name)
@@ -396,7 +373,7 @@ func chip_page(id: String) -> Dictionary:
 			body.add_child(UI.chips(channels)), "related": []}
 
 func setting_page(d: Dictionary) -> Dictionary:
-	return {"title": title_of(d), "build": func(body: VBoxContainer):
+	return {"title": title_of(d), "id": "setting", "build": func(body: VBoxContainer):
 		var note: String = d.get("note", "")
 		if note != "":
 			body.add_child(UI.label(note, 15, UI.FG2))
@@ -497,23 +474,22 @@ func text(body: VBoxContainer, d: Dictionary) -> void:
 	edit.text_submitted.connect(func(_t): change(d, edit.text.strip_edges()))
 	body.add_child(UI.primary("저장", func(): change(d, edit.text.strip_edges())))
 
-func managed_page() -> Dictionary:
-	return {"title": "앱이 맡은 설정", "build": func(body: VBoxContainer):
-		body.add_child(UI.caption("바꿔도 이 앱에서는 효과가 없거나, 다른 메뉴가 맡고 있는 openMSX 설정입니다."))
-		var by := {}
-		for name in data.managed:
-			var why: String = data.managed[name]
-			by[why] = by.get(why, []) + [name]
-		for why in by:
-			body.add_child(UI.section(why))
-			body.add_child(UI.label(", ".join(by[why]), 14, UI.FG2)), "related": []}
+func build_managed(body: VBoxContainer) -> void:
+	body.add_child(UI.caption("바꿔도 이 앱에서는 효과가 없거나, 다른 메뉴가 맡고 있는 openMSX 설정입니다."))
+	var by := {}
+	for name in data.managed:
+		var why: String = data.managed[name]
+		by[why] = by.get(why, []) + [name]
+	for why in by:
+		body.add_child(UI.section(why))
+		body.add_child(UI.label(", ".join(by[why]), 14, UI.FG2))
 
 # --- for scripts/mk_settings_data.py ----------------------------------------
 
 # openMSX's own data of every setting but the chips', without ours
 func dump() -> Array:
 	var mine := data
-	data = {"groups": [], "settings": {}, "managed": {}, "chips": {}}
+	data = {"settings": {}, "managed": {}, "chips": {}}
 	var out := all().filter(func(d): return chip_part(d.name).is_empty())
 	data = mine
 	return out

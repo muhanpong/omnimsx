@@ -71,30 +71,24 @@ static func when(t: int) -> String:
 	var d := Time.get_datetime_dict_from_unix_time(t + int(Time.get_time_zone_from_system().bias) * 60)
 	return "%d월 %d일 %02d:%02d" % [d.month, d.day, d.hour, d.minute]
 
-static func page(gv: GameView) -> Dictionary:
-	return {"title": "저장 목록", "build": func(body: VBoxContainer):
-		body.add_child(UI.primary("새로 저장", func():
-			var state := free_state(gv.game.key)
-			var r := gv.cmd("savestate " + state)
-			if r.ok:
-				gv.cmd("savestate_status " + state + " -wait")   # to be listed below
-			gv.pages.refresh()
-			gv.pages.result("저장했습니다: 저장 " + state.get_slice("_", state.get_slice_count("_") - 1) if r.ok else "저장 실패")))
-		# as in openMSX's own menu: states and replays together (above the
-		# list, which may be long)
-		var on := Advanced.is_on(str(Advanced.store().get("auto_save_replay", "off")))
-		body.add_child(UI.row("플레이 기록", "되감기가 꺼져 있어 저장되지 않습니다" if Advanced.replay_idle() else "플레이를 리플레이 파일로 자동 저장",
-			"켬" if on else "끔", func(): gv.pages.push(Advanced.new(gv.pages, gv).group_page("replay"))))
-		body.add_child(UI.section("저장한 상태"))
-		var list := of(gv.game.key)
-		if list.is_empty():
-			body.add_child(UI.caption("아직 저장한 상태가 없습니다."))
-		for s in list:
-			body.add_child(UI.row(s.name, when(s.time), "", func(): gv.pages.push(state_page(gv, s)))),
-		"related": []}
+static func build_new(gv: GameView, body: VBoxContainer, title: String) -> void:
+	body.add_child(UI.primary(title, func():
+		var state := free_state(gv.game.key)
+		var r := gv.cmd("savestate " + state)
+		if r.ok:
+			gv.cmd("savestate_status " + state + " -wait")   # to be listed below
+		gv.pages.refresh()
+		gv.pages.result("저장했습니다: 저장 " + state.get_slice("_", state.get_slice_count("_") - 1) if r.ok else "저장 실패")))
+
+static func build_list(gv: GameView, body: VBoxContainer) -> void:
+	var list := of(gv.game.key)
+	if list.is_empty():
+		body.add_child(UI.caption("아직 저장한 상태가 없습니다."))
+	for s in list:
+		body.add_child(UI.row(s.name, when(s.time), "", func(): gv.pages.push(state_page(gv, s))))
 
 static func state_page(gv: GameView, s: Dictionary) -> Dictionary:
-	return {"title": s.name, "build": func(body: VBoxContainer):
+	return gv.menu.page("state", {"title": s.name, "build": func(body: VBoxContainer):
 		body.add_child(UI.caption(when(s.time)))
 		var picture := path(s.state).get_basename() + ".png"
 		if FileAccess.file_exists(picture):
@@ -122,5 +116,4 @@ static func state_page(gv: GameView, s: Dictionary) -> Dictionary:
 			StateMedia.settle()
 			Omni.delete_files([path(s.state), path(s.state).get_basename() + ".png", StateMedia.list_path(s.state)])
 			gv.pages.back()
-			gv.pages.result("지웠습니다: " + s.name))),
-		"related": []}
+			gv.pages.result("지웠습니다: " + s.name)))})

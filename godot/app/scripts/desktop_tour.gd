@@ -227,10 +227,10 @@ func strip_test() -> void:
 	check("back a second by the mouse", seconds_now() < before - 0.5, "%.2f -> %.2f" % [before, seconds_now()])
 	await key(KEY_SPACE)
 	await point(s.monitor, true)
-	check("the screen page", gv.paused and s.page() == "화면" and gv.sheet.get_global_rect().end.y <= s.get_global_rect().position.y + 0.5)
+	check("the screen page", gv.paused and s.page() == "screen" and gv.sheet.get_global_rect().end.y <= s.get_global_rect().position.y + 0.5)
 	await shot("s4-row-screen")
 	await point(s.cart, true)
-	check("the media page", gv.paused and s.page() == "미디어")
+	check("the media page", gv.paused and s.page() == "media")
 	await point(s.cart, true)
 	check("once more: the game", not gv.paused)
 	await point(s.menu, true)
@@ -380,7 +380,7 @@ func game_test() -> void:
 	await key(KEY_F7, true)
 	check("saved and loaded by keys", Omni.game_running and seconds_now() < kept_at + 0.6 and gv.has_state("Linked_undo"), "%.2f %.2f" % [kept_at, seconds_now()])
 	gv.set_paused(true)
-	gv.pages.push(Desktop.keys_page())
+	gv.pages.push(gv.menu.page("keys"))
 	await shot("d3c-keys")
 	gv.set_paused(false)
 	# a picture of the game
@@ -396,7 +396,7 @@ func game_test() -> void:
 	# several states
 	gv.set_paused(true)
 	await shot("d4-menu")
-	gv.pages.push(SavedStates.page(gv))
+	gv.pages.push(gv.menu.page("states"))
 	for i in 2:
 		gv.cmd("savestate " + SavedStates.free_state("Linked"))
 		gv.cmd("savestate_status Linked_%d -wait" % (i + 1))

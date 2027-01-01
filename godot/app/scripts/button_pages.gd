@@ -8,9 +8,9 @@ const OTHER_KEYS := [KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_F7, KEY_F8, KEY_
 	KEY_MINUS, KEY_EQUAL, KEY_COMMA, KEY_PERIOD, KEY_SLASH, KEY_SEMICOLON, KEY_APOSTROPHE, KEY_BRACKETLEFT, KEY_BRACKETRIGHT, KEY_BACKSLASH, KEY_QUOTELEFT]
 const FLICKS := {"off": "끄기", "short": "짧게", "normal": "보통", "long": "길게"}
 
-static func port_section(gv: GameView, body: VBoxContainer) -> void:
+static func port_section(gv: GameView, body: VBoxContainer, title: String) -> void:
 	var c := gv.controls
-	body.add_child(UI.section("조이스틱 포트 1에 꽂을 것"))
+	body.add_child(UI.section(title))
 	body.add_child(UI.chips(Controls.types().map(func(t): return UI.chip(Controls.TYPES[t], c.type == t, func():
 		c.set_type(t)
 		gv.pages.refresh()))))
@@ -18,11 +18,11 @@ static func port_section(gv: GameView, body: VBoxContainer) -> void:
 	if c.type == Controls.MOUSE:
 		body.add_child(UI.caption("게임 화면을 누르면 마우스가 MSX로 들어가고, F10(메뉴)이나 창 밖으로 나가면 돌아옵니다. 마우스를 쓰는 프로그램에서만 움직입니다."))
 
-static func flick_section(gv: GameView, body: VBoxContainer) -> void:
+static func flick_section(gv: GameView, body: VBoxContainer, title: String) -> void:
 	if gv.touch == null:
 		return
 	body.add_child(UI.caption("게임 중에 화면 버튼이나 키를 위로 끌면 배정, 아래로 끌면 터보 켜기·끄기, 터보가 켜진 버튼을 좌우로 끌면 빠르기입니다. 되돌아와서 놓으면 취소됩니다."))
-	body.add_child(UI.section("끌기로 치는 거리"))
+	body.add_child(UI.section(title))
 	body.add_child(UI.chips(FLICKS.keys().map(func(id): return UI.chip(FLICKS[id], Omni.settings.get("flick", "normal") == id, func():
 		Omni.settings.flick = id
 		Omni.save_settings()
@@ -34,42 +34,48 @@ static func state(c: Controls, src: String) -> String:
 	var kind := "" if t == "" else ("키 " if t.begins_with("k:") else "조이스틱 ")
 	return kind + c.target_name(t) + (" · 터보 " + Controls.RATE_NAMES[c.turbo_of(src)] if c.turbo_of(src) > 0 else "")
 
-static func list_page(gv: GameView) -> Dictionary:
-	return {"title": "버튼 배정", "build": func(body: VBoxContainer):
-		var c := gv.controls
-		body.add_child(UI.section("이 배정을 쓰는 게임"))
-		body.add_child(UI.chips([
-			UI.chip("모든 게임에 같이", not c.own, func():
-				c.set_own(false)
-				gv.pages.refresh()),
-			UI.chip("이 게임만 따로", c.own, func():
-				c.set_own(true)
-				gv.pages.refresh())]))
-		body.add_child(UI.caption("터보는 언제나 게임마다 따로 기억합니다."))
-		if gv.touch != null:
-			body.add_child(UI.section("화면 버튼"))
-			dir_chips(gv, body, "t:")
-			var shown: Array = gv.touch.buttons.duplicate()
-			for b in shown:
-				source_row(gv, body, "t:%d" % b.id, b.name)
-		body.add_child(UI.section("게임패드"))
-		dir_chips(gv, body, "p:")
-		for b in Controls.PAD_NAMES:
-			if gv.gamepad == null or b != str(gv.gamepad.menu_button()):
-				source_row(gv, body, "p:" + b, Controls.PAD_NAMES[b])
-		var keys := c.map.keys().filter(func(s): return s.left(2) in ["k:", "s:"])
-		for s in c.turbo:
-			if c.turbo[s] > 0 and s.left(2) in ["k:", "s:"] and not s in keys:
-				keys.append(s)
-		body.add_child(UI.section("키보드"))
-		for s in keys:
-			source_row(gv, body, s, c.source_name(s))
-		body.add_child(UI.row("키 바꾸기", "연결한 키보드에서 바꿀 키를 누릅니다", "", func(): gv.pages.push(press_page(gv))))
-		if not c.map.is_empty():
-			body.add_child(UI.button("모두 처음 배정으로", func():
-				c.reset_map()
-				gv.pages.refresh())),
-		"related": [["조작", func(): gv.pages.back()]]}
+static func build_who(gv: GameView, body: VBoxContainer, title: String) -> void:
+	var c := gv.controls
+	body.add_child(UI.section(title))
+	body.add_child(UI.chips([
+		UI.chip("모든 게임에 같이", not c.own, func():
+			c.set_own(false)
+			gv.pages.refresh()),
+		UI.chip("이 게임만 따로", c.own, func():
+			c.set_own(true)
+			gv.pages.refresh())]))
+	body.add_child(UI.caption("터보는 언제나 게임마다 따로 기억합니다."))
+
+static func build_screen(gv: GameView, body: VBoxContainer, title: String) -> void:
+	if gv.touch == null:
+		return
+	body.add_child(UI.section(title))
+	dir_chips(gv, body, "t:")
+	for b in gv.touch.buttons.duplicate():
+		source_row(gv, body, "t:%d" % b.id, b.name)
+
+static func build_gamepad(gv: GameView, body: VBoxContainer, title: String) -> void:
+	body.add_child(UI.section(title))
+	dir_chips(gv, body, "p:")
+	for b in Controls.PAD_NAMES:
+		if gv.gamepad == null or b != str(gv.gamepad.menu_button()):
+			source_row(gv, body, "p:" + b, Controls.PAD_NAMES[b])
+
+static func build_keyboard(gv: GameView, body: VBoxContainer, title: String) -> void:
+	var c := gv.controls
+	var keys := c.map.keys().filter(func(s): return s.left(2) in ["k:", "s:"])
+	for s in c.turbo:
+		if c.turbo[s] > 0 and s.left(2) in ["k:", "s:"] and not s in keys:
+			keys.append(s)
+	body.add_child(UI.section(title))
+	for s in keys:
+		source_row(gv, body, s, c.source_name(s))
+
+static func build_reset(gv: GameView, body: VBoxContainer, title: String) -> void:
+	if not gv.controls.map.is_empty():
+		body.add_child(UI.button(title, func():
+			gv.controls.reset_map()
+			gv.pages.refresh()))
 
 static func source_row(gv: GameView, body: VBoxContainer, src: String, name: String) -> void:
 	body.add_child(UI.row(name, "", state(gv.controls, src), func(): gv.pages.push(target_page(gv, src, false))))
@@ -87,7 +93,7 @@ static func dir_chips(gv: GameView, body: VBoxContainer, pad: String) -> void:
 # What src presses. from_game: opened by dragging the button, so a choice
 # goes straight back to the game.
 static func target_page(gv: GameView, src: String, from_game: bool) -> Dictionary:
-	return {"title": gv.controls.source_name(src) + " 배정", "build": func(body: VBoxContainer):
+	var out := {"title": gv.controls.source_name(src) + " 배정", "build": func(body: VBoxContainer):
 		var c := gv.controls
 		var now := c.target(src)
 		var chip := func(t: String, text: String) -> Control:
@@ -119,18 +125,20 @@ static func target_page(gv: GameView, src: String, from_game: bool) -> Dictionar
 		body.add_child(UI.section("그 밖"))
 		body.add_child(UI.chips([chip.call("", "아무것도 안 누름"), UI.chip("처음 배정으로", false, func():
 			c.assign(src, c.default_target(src))
-			gv.pages.refresh())])),
-		"related": [["버튼 배정", func(): gv.pages.push(list_page(gv))] if from_game else null]}
+			gv.pages.refresh())]))}
+	if not from_game:
+		out["related"] = []   # the list is right under this page
+	return gv.menu.page("button", out)
 
 static func press_page(gv: GameView) -> Dictionary:
-	return {"title": "키 바꾸기", "build": func(body: VBoxContainer):
+	return gv.menu.page("button-press", {"build": func(body: VBoxContainer):
 		body.add_child(UI.label("연결한 키보드에서 바꿀 키를 누르세요.", 18))
 		body.add_child(UI.caption("화면 키보드의 키는 게임 중에 위로 끌어서 바꿉니다."))
 		var ear := KeyEar.new()
 		ear.pressed.connect(func(code):
 			gv.pages.back()
 			gv.pages.push(target_page(gv, "k:%d" % code, false)))
-		body.add_child(ear)}
+		body.add_child(ear)})
 
 class KeyEar extends Control:
 	signal pressed(code: int)

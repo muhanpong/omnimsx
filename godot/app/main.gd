@@ -18,6 +18,7 @@ extends Control
 # with OMNIMSX_TOUR=menu those of the in-game menu on small screens and by keys in scripts/menu_tour.gd,
 # with OMNIMSX_TOUR=layout those of tablets, foldables and other sizes in scripts/layout_tour.gd,
 # with OMNIMSX_TOUR=sysrom those of the first start without system ROMs in scripts/sysrom_tour.gd,
+# with OMNIMSX_TOUR=map those of the layout of the menus (data/menu.json) in scripts/map_tour.gd,
 # with OMNIMSX_TOUR=link the real folder picker of an Android emulator (scripts/link-on-emulator.py answers it).
 
 var launcher: Launcher
@@ -45,7 +46,7 @@ func _ready() -> void:
 	if shot_dir == "" and Omni.android != null and Omni.android.startExtra("omnimsx_tour") != "":
 		shot_dir = Omni.data_dir + "/tour"   # emulator test (adb pulls it)
 	if shot_dir != "":
-		var tour: Node = load("res://scripts/%s.gd" % {"media": "media_tour", "advanced": "advanced_tour", "state": "state_tour", "picture": "picture_tour", "controls": "controls_tour", "disks": "disk_tour", "desktop": "desktop_tour", "index": "index_tour", "swap": "swap_tour", "saves": "saves_tour", "group": "group_tour", "record": "record_tour", "menu": "menu_tour", "layout": "layout_tour", "sysrom": "sysrom_tour", "link": "link_tour"}.get(tour_name(), "tour")).new()
+		var tour: Node = load("res://scripts/%s.gd" % {"media": "media_tour", "advanced": "advanced_tour", "state": "state_tour", "picture": "picture_tour", "controls": "controls_tour", "disks": "disk_tour", "desktop": "desktop_tour", "index": "index_tour", "swap": "swap_tour", "saves": "saves_tour", "group": "group_tour", "record": "record_tour", "menu": "menu_tour", "layout": "layout_tour", "sysrom": "sysrom_tour", "link": "link_tour", "map": "map_tour"}.get(tour_name(), "tour")).new()
 		add_child(tour)
 		tour.run(self, shot_dir)
 
