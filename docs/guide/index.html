@@ -1,0 +1,299 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OmniMSX 가이드</title>
+<meta name="description" content="MSX 에뮬레이터 OmniMSX 설치와 사용법: Android, Linux, Windows, iOS">
+<link rel="icon" href="img/icon.png">
+<style>
+:root { --bg:#101217; --surface:#171a21; --surface2:#1f232c; --line:#2a2e3a; --fg:#e8eaf0; --fg2:#c4c8d4; --mute:#9aa0ae; --accent:#f2a93b; --tint:#2a2416; color-scheme:dark; }
+* { box-sizing:border-box; }
+html { scroll-padding-top:24px; }
+body { margin:0; background:var(--bg); color:var(--fg2); font:16px/1.75 "Noto Sans KR","Noto Sans CJK KR","Apple SD Gothic Neo","Malgun Gothic",system-ui,sans-serif; word-break:keep-all; overflow-wrap:break-word; }
+a { color:var(--accent); text-underline-offset:3px; }
+a:focus-visible { outline:2px solid var(--accent); outline-offset:3px; border-radius:4px; }
+.wrap { display:grid; grid-template-columns:232px minmax(0,1fr); gap:56px; max-width:1120px; margin:0 auto; padding:0 28px; }
+nav { position:sticky; top:0; align-self:start; max-height:100vh; overflow:auto; padding:36px 0; font-size:14.5px; }
+nav .brand { display:flex; align-items:center; gap:10px; color:var(--fg); font-weight:700; font-size:18px; text-decoration:none; margin-bottom:20px; }
+nav .brand img { width:32px; height:32px; }
+nav ol { list-style:none; margin:0; padding:0; }
+nav li a { display:block; padding:5px 0; color:var(--mute); text-decoration:none; }
+nav li a:hover { color:var(--accent); }
+main { padding:36px 0 96px; min-width:0; }
+main > * { max-width:760px; }
+h1,h2,h3 { color:var(--fg); line-height:1.35; text-wrap:balance; }
+h1 { font-size:34px; margin:0 0 12px; }
+h2 { font-size:25px; margin:72px 0 14px; }
+h3 { font-size:18px; margin:32px 0 8px; }
+p { margin:12px 0; }
+ul,ol { padding-left:22px; } li { margin:6px 0; }
+strong { color:var(--fg); }
+code, kbd { font:.9em ui-monospace,"Cascadia Mono",Menlo,monospace; background:var(--surface2); border-radius:5px; padding:2px 6px; color:var(--fg); overflow-wrap:anywhere; }
+kbd { border-bottom:2px solid #08090c; white-space:nowrap; }
+pre { background:var(--surface); padding:14px 16px; border-radius:10px; overflow-x:auto; } pre code { background:none; padding:0; }
+.lead { font-size:18px; }
+.get { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin:24px 0; }
+.get a { display:block; background:var(--surface); border:1px solid var(--line); border-radius:12px; padding:16px 18px; text-decoration:none; color:var(--mute); font-size:14.5px; line-height:1.55; }
+.get a:hover { border-color:var(--accent); }
+.get b { display:block; color:var(--fg); font-size:17px; }
+.note { background:var(--tint); border-radius:10px; padding:12px 18px; margin:18px 0; color:var(--fg2); }
+.scroll { overflow-x:auto; }
+table { border-collapse:collapse; width:100%; margin:14px 0; font-size:15px; }
+th,td { text-align:left; vertical-align:top; padding:9px 14px 9px 0; border-bottom:1px solid var(--line); }
+th { color:var(--mute); font-weight:500; font-size:14px; } td:first-child { color:var(--fg); }
+.shots { display:flex; flex-wrap:wrap; gap:24px; margin:24px 0; }
+figure { margin:0; } .shots figure { width:232px; }
+figure.wide { margin:24px 0; }
+figure img { display:block; width:100%; height:auto; border-radius:12px; border:1px solid var(--line); }
+figcaption { font-size:13.5px; line-height:1.55; color:var(--mute); margin-top:8px; }
+footer { margin-top:72px; padding-top:20px; border-top:1px solid var(--line); font-size:14px; color:var(--mute); }
+@media (max-width:860px) {
+  .wrap { display:block; padding:0 20px; }
+  nav { position:static; max-height:none; padding:24px 0 0; } nav ol { columns:2; column-gap:20px; }
+  main { padding-top:28px; } h1 { font-size:28px; } h2 { font-size:22px; margin-top:56px; }
+}
+@media (max-width:540px) { .get { grid-template-columns:1fr; } .shots { gap:16px; } .shots figure { width:calc(50% - 8px); } }
+@media print { :root { --bg:#fff; --surface:#f5f5f7; --surface2:#eee; --line:#ccc; --fg:#111; --fg2:#222; --mute:#555; --accent:#8a5a00; --tint:#fff6e0; color-scheme:light; } nav { display:none; } .wrap { display:block; } figure,table { break-inside:avoid; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+<nav aria-label="차례">
+<a class="brand" href="#top"><img src="img/icon.png" alt="">OmniMSX</a>
+<ol>
+<li><a href="#install">받기와 설치</a></li>
+<li><a href="#start">처음 5분</a></li>
+<li><a href="#files">파일과 폴더</a></li>
+<li><a href="#machines">시스템 ROM과 기종</a></li>
+<li><a href="#game">게임 화면</a></li>
+<li><a href="#buttons">버튼 배정과 터보</a></li>
+<li><a href="#menu">게임 메뉴</a></li>
+<li><a href="#save">저장과 되돌리기</a></li>
+<li><a href="#media">디스크, 테이프, 카트리지</a></li>
+<li><a href="#picture">화면, 소리, 녹화</a></li>
+<li><a href="#pad">게임패드</a></li>
+<li><a href="#desktop">컴퓨터에서</a></li>
+<li><a href="#faq">문제가 생기면</a></li>
+<li><a href="#license">라이선스</a></li>
+</ol>
+</nav>
+<main id="top">
+<h1>OmniMSX 가이드</h1>
+<p class="lead">OmniMSX는 휴대폰, 태블릿, 컴퓨터에서 같은 화면으로 쓰는 MSX 에뮬레이터입니다. 안에서는 <a href="https://openmsx.org/">openMSX</a>가 MSX를 돌립니다.</p>
+<p>이 가이드는 0.4.54를 기준으로 합니다. 앱은 아직 개발 중인 시험판이라 화면과 동작이 바뀔 수 있습니다.</p>
+
+<h2 id="install">받기와 설치</h2>
+<div class="get">
+<a href="https://github.com/muhanpong/omnimsx/releases/latest"><b>Android</b>Android 7.0 이상, 64비트 ARM<br><code>…-android-arm64.apk</code></a>
+<a href="https://github.com/muhanpong/omnimsx/releases/latest"><b>Windows</b>64비트 Windows<br><code>…-windows-x86_64.zip</code></a>
+<a href="https://github.com/muhanpong/omnimsx/releases/latest"><b>Linux</b>x86_64 배포판<br><code>…-linux-x86_64.AppImage</code></a>
+<a href="https://github.com/muhanpong/omnimsx/releases/tag/v0.4.54-ios"><b>iPhone, iPad (실험판)</b>iOS 16.3 이상, 서명 없음<br><code>…-ios-unsigned.ipa</code></a>
+</div>
+
+<h3>Android</h3>
+<ol>
+<li>APK를 받아 엽니다. "출처를 알 수 없는 앱" 안내가 나오면 쓰고 있는 브라우저나 파일 앱에 설치를 허용합니다.</li>
+<li>앱 목록에는 <strong>OmniMSX G</strong>로 나옵니다. 예전 OmniMSX 앱과는 따로 설치됩니다.</li>
+<li>새 버전은 쓰던 앱 위에 그대로 설치하면 됩니다. 게임과 저장은 <code>Documents/OmniMSX</code>에 남습니다.</li>
+</ol>
+
+<h3>Windows</h3>
+<p>zip을 풀고 <code>OmniMSX.exe</code>를 실행합니다. 함께 들어 있는 DLL은 옮기지 마세요. 서명하지 않은 프로그램이라 "Windows의 PC 보호" 창이 나올 수 있습니다. 이 저장소에서 받은 파일이 맞으면 <strong>추가 정보 → 실행</strong>을 누릅니다. 처음 한 번은 백신 검사 때문에 시작이 오래 걸릴 수 있습니다.</p>
+
+<h3>Linux</h3>
+<pre><code>chmod +x OmniMSX-*-linux-x86_64.AppImage
+./OmniMSX-*-linux-x86_64.AppImage</code></pre>
+<p>OpenGL이 되는 그래픽 드라이버가 필요합니다.</p>
+
+<h3 id="ios">iPhone, iPad</h3>
+<div class="note"><strong>실험판입니다.</strong> 시뮬레이터에서만 돌려 봤고, 실제 iPhone과 iPad, 소리는 아직 확인하지 못했습니다.</div>
+<p>받은 IPA에는 서명이 없어서 그대로는 설치되지 않습니다. <a href="https://altstore.io/">AltStore</a>, <a href="https://sidestore.io/">SideStore</a>, <a href="https://sideloadly.io/">Sideloadly</a> 같은 도구로 자신의 Apple 계정으로 서명해 설치합니다. 무료 계정으로 서명한 앱은 7일마다 다시 서명해야 합니다. iOS가 요구하면 설정의 개인정보 보호 및 보안에서 개발자 모드를 켭니다.</p>
+<p>앱 안에서 파일을 고르는 기능은 아직 없습니다. 대신 이렇게 넣습니다.</p>
+<ol>
+<li>OmniMSX를 한 번 켰다가 끕니다.</li>
+<li><strong>파일</strong> 앱에서 나의 iPhone › <strong>OmniMSX</strong> › <code>share</code>로 갑니다.</li>
+<li>카트리지는 <code>software/roms</code>, 디스크는 <code>software/disks</code>, 시스템 ROM은 압축을 풀어 <code>systemroms</code>에 넣습니다.</li>
+<li>OmniMSX를 완전히 끄고 다시 켭니다.</li>
+</ol>
+<p>iOS에서는 게임 녹화와, 다른 앱에서 파일을 열거나 공유해 보내는 것도 아직 되지 않습니다.</p>
+
+<h2 id="start">처음 5분</h2>
+<div class="shots">
+<figure><img src="img/link.webp" width="720" height="1559" loading="lazy" alt="폴더 만들고 연결 버튼이 있는 첫 화면"><figcaption>Android의 첫 화면</figcaption></figure>
+<figure><img src="img/first.webp" width="720" height="1559" loading="lazy" alt="시스템 ROM 압축 파일 열기 카드와 파일 추가 버튼"><figcaption>폴더를 연결한 뒤</figcaption></figure>
+</div>
+<ol>
+<li><strong>Android만:</strong> <strong>폴더 만들고 연결</strong>을 누르고, 다음 화면에서 맨 아래 "이 폴더 사용", 이어서 "허용"을 누릅니다.</li>
+<li>게임이 없어도 <strong>C-BIOS로 시험 카트리지 실행</strong>으로 화면, 소리, 버튼을 확인할 수 있습니다.</li>
+<li>게임을 넣습니다. 휴대폰은 <strong>파일 추가</strong>, 컴퓨터는 창에 끌어다 놓습니다.</li>
+<li>가지고 있는 시스템 ROM 압축 파일(zip)이 있으면 풀지 않고 그대로 넣습니다. 카트리지 게임은 없어도 켜집니다.</li>
+<li>라이브러리에서 게임을 누르고 <strong>시작</strong>을 누릅니다. 다음부터는 <strong>이어 하기</strong>로 지난 장면부터 합니다.</li>
+</ol>
+
+<h2 id="files">파일과 폴더</h2>
+<p>게임과 저장은 모두 사용자 폴더 하나에 있습니다. Android, Windows, Linux는 <code>Documents/OmniMSX</code>(문서 폴더), iOS는 파일 앱의 OmniMSX입니다. 앱이 파일을 알아보고 알맞은 자리로 나눕니다.</p>
+<div class="scroll"><table>
+<tr><th>넣는 것</th><th>파일 종류</th><th>놓이는 곳</th></tr>
+<tr><td>카트리지</td><td><code>.rom</code>, 게임 <code>.zip</code></td><td><code>share/software/roms</code></td></tr>
+<tr><td>디스크</td><td><code>.dsk .di1 .di2 .dmk .xsa</code></td><td><code>share/software/disks</code></td></tr>
+<tr><td>테이프</td><td><code>.cas .wav .tsx</code></td><td><code>share/software/tapes</code></td></tr>
+<tr><td>하드디스크</td><td><code>.hdd .sdc</code>, 3MB가 넘는 <code>.dsk .img</code></td><td><code>share/software/harddisks</code></td></tr>
+<tr><td>시스템 ROM</td><td>ROM 파일, ROM 묶음 <code>.zip</code></td><td><code>share/systemroms</code></td></tr>
+<tr><td>저장 상태</td><td></td><td><code>savestates</code></td></tr>
+<tr><td>녹화 영상</td><td><code>.mp4</code></td><td><code>videos</code></td></tr>
+</table></div>
+<ul>
+<li>압축 파일은 zip만 열 수 있습니다. 게임 zip은 <code>share/software</code> 아래 zip 이름의 폴더에 풀립니다.</li>
+<li>Android에서는 파일 앱에서 OmniMSX G로 열거나 공유해도 됩니다. 폴더에 직접 넣었다면 <strong>폴더 다시 읽기</strong>를 누르거나 앱을 다시 켭니다.</li>
+<li>여러 장짜리 디스크는 한 게임으로 묶입니다. 잘못 묶였으면 게임 페이지의 <strong>파일 나누기</strong>로 풉니다.</li>
+<li>게임 페이지에서 이름을 바꾸거나 목록에서 숨길 수 있습니다. <strong>게임 지우기</strong>는 파일과 저장 상태까지 지웁니다.</li>
+</ul>
+
+<h2 id="machines">시스템 ROM과 기종</h2>
+<p>앱에는 자유롭게 쓸 수 있는 C-BIOS만 들어 있습니다. C-BIOS는 카트리지 게임만 켭니다. 디스크, 테이프, 하드디스크에는 실제 MSX 기종의 시스템 ROM이 필요합니다.</p>
+<div class="note">OmniMSX는 시스템 ROM이나 게임을 제공하지 않고 내려받지도 않습니다. 쓸 권리가 있는 것만 넣어 주세요.</div>
+<ul>
+<li>ROM이 모두 있는 기종만 목록에 나옵니다. 이름이 달라도 내용으로 알아봅니다.</li>
+<li>모든 게임이 처음 쓸 기종과 확장은 라이브러리 아래 <strong>기본 설정</strong>에서, 한 게임만 바꾸려면 게임 페이지의 <strong>기종</strong>과 <strong>확장</strong>에서 고릅니다.</li>
+<li>카트리지가 켜지지 않거나 화면이 깨지면 게임 페이지의 <strong>매퍼</strong>를 바꿔 봅니다.</li>
+</ul>
+
+<h2 id="game">게임 화면</h2>
+<div class="shots">
+<figure><img src="img/game.webp" width="720" height="1559" loading="lazy" alt="세로 게임 화면: 그림, 조그 셔틀, 기능 키, 방향 패드, A와 B 버튼"><figcaption>위에서부터 게임, 조그 셔틀, F1~F5, 빠른 메뉴와 키보드, 패드. 맨 아래 오른쪽이 화면 돌리기와 메뉴입니다.</figcaption></figure>
+<figure><img src="img/keys.webp" width="720" height="1559" loading="lazy" alt="MSX 키보드를 펼친 화면"><figcaption><strong>키보드</strong>를 누르면 MSX 키보드가 펼쳐집니다.</figcaption></figure>
+</div>
+<figure class="wide"><img src="img/land.webp" width="1200" height="554" loading="lazy" alt="가로 게임 화면: 가운데 그림, 왼쪽 방향 패드, 오른쪽 버튼"><figcaption>가로로 들면 그림 양옆에 패드와 버튼이 놓입니다.</figcaption></figure>
+<ul>
+<li><strong>A</strong>와 <strong>B</strong>는 MSX 조이스틱의 트리거입니다.</li>
+<li>왼쪽 패드는 십자키, 원형 8방향, 아날로그 스틱, 플로팅 스틱 중에서 고릅니다 (메뉴 › 조작).</li>
+<li>화면 돌리기 버튼을 길게 누르면 가로 고정, 세로 고정, 자동 회전을 고릅니다.</li>
+<li>메뉴 버튼을 길게 누르면 빠른 저장, 빠른 불러오기, 리셋, 나가기가 나옵니다. 누른 채 밀어 고르고 손을 뗍니다.</li>
+<li>Android의 뒤로 가기는 메뉴를 열고, 메뉴 안에서는 한 페이지 뒤로 갑니다.</li>
+</ul>
+
+<h2 id="buttons">버튼 배정과 터보</h2>
+<div class="shots">
+<figure><img src="img/turbo.webp" width="720" height="1559" loading="lazy" alt="A 버튼에 초당 30번 터보가 켜진 화면"><figcaption>A를 아래로 끌어 터보를 켠 모습</figcaption></figure>
+<figure><img src="img/assign.webp" width="720" height="1559" loading="lazy" alt="화면 A에 넣을 키를 고르는 페이지"><figcaption>A를 위로 끌면 배정 페이지가 열립니다.</figcaption></figure>
+<figure><img src="img/mega6.webp" width="720" height="1559" loading="lazy" alt="메가드라이브 6버튼 패드 배치"><figcaption>메가드라이브 6버튼 패드</figcaption></figure>
+</div>
+<div class="scroll"><table>
+<tr><th>버튼을 빠르게 끌기</th><th>하는 일</th></tr>
+<tr><td>위로</td><td>그 버튼에 다른 버튼이나 MSX 키를 배정합니다.</td></tr>
+<tr><td>아래로</td><td>터보(연사)를 켭니다. 한 번 더 끌면 끕니다.</td></tr>
+<tr><td>옆으로</td><td>터보가 켜진 버튼의 빠르기를 바꿉니다.</td></tr>
+</table></div>
+<p>메뉴 › 조작 › <strong>버튼 배정</strong>에서 화면 버튼, 게임패드, 키보드를 한꺼번에 봅니다. 배정은 모든 게임에 함께 쓰거나 한 게임만 따로 둘 수 있고, 터보는 게임마다 기억합니다. JoyMega를 지원하는 게임이면 같은 페이지에서 <strong>메가드라이브</strong> 3버튼이나 6버튼 패드를 꽂습니다.</p>
+
+<h2 id="menu">게임 메뉴</h2>
+<div class="shots">
+<figure><img src="img/menu.webp" width="720" height="1559" loading="lazy" alt="게임 메뉴"><figcaption>메뉴를 여는 동안 게임은 멈춥니다.</figcaption></figure>
+</div>
+<div class="scroll"><table>
+<tr><th>칸</th><th>하는 일</th></tr>
+<tr><td>미디어</td><td>카트리지, 디스크, 테이프, 하드디스크를 넣고 뺍니다.</td></tr>
+<tr><td>저장 목록</td><td>여러 장면을 따로 저장하고 불러옵니다.</td></tr>
+<tr><td>화면</td><td>크기, 테두리, 효과, 방향을 바꿉니다.</td></tr>
+<tr><td>소리</td><td>음량, 음소거, 출력 장치. 소리가 안 날 때의 점검도 여기 있습니다.</td></tr>
+<tr><td>조작</td><td>패드 모양, 버튼 배정, 조그 셔틀, 게임패드, 마우스.</td></tr>
+<tr><td>기계</td><td>기종을 바꾸고 SCC나 FM 음원 같은 확장을 끼웁니다.</td></tr>
+<tr><td>녹화 영상</td><td>녹화한 MP4 목록입니다.</td></tr>
+<tr><td>고급</td><td>openMSX 자체 설정, 성능, 슬롯 보기, 진단 기록.</td></tr>
+</table></div>
+<p>페이지 아래 <strong>관련</strong> 줄은 이어서 볼 만한 메뉴입니다.</p>
+
+<h2 id="save">저장과 되돌리기</h2>
+<ul>
+<li><strong>자동 저장:</strong> 게임 중 2분마다, 그리고 나갈 때 저장하고, <strong>이어 하기</strong>로 이어집니다.</li>
+<li><strong>빠른 저장</strong>과 <strong>불러오기:</strong> 게임마다 한 자리입니다. 잘못 불러왔으면 메뉴의 <strong>되돌리기</strong>로 불러오기 직전 장면으로 갑니다.</li>
+<li><strong>저장 목록:</strong> 원하는 만큼 따로 저장합니다.</li>
+<li>디스크와 하드디스크의 내용도 저장 상태에 함께 담깁니다 (이미지 하나에 128MB까지).</li>
+</ul>
+<div class="shots">
+<figure><img src="img/jog.webp" width="720" height="1559" loading="lazy" alt="조그 셔틀을 왼쪽으로 밀어 4.6초 전으로 되돌린 화면"><figcaption>4.6초 전으로 되돌리는 중</figcaption></figure>
+</div>
+<h3>조그 셔틀</h3>
+<p>그림 아래 손잡이를 왼쪽으로 밀면 최근 1분 안에서 시간을 되돌립니다. 가운데 밝은 구간은 손을 따라 천천히, 그 바깥은 2, 4, 8배로 감깁니다. 손을 떼면 그 장면부터 다시 합니다. 오른쪽으로 밀면 앞으로 가고, 양 끝 버튼은 5초씩 움직입니다.</p>
+<p>하드디스크를 쓰거나 테이프에 녹음하는 동안에는 되돌릴 수 없습니다. 되돌려도 디스크에 이미 쓴 내용은 돌아가지 않습니다.</p>
+
+<h2 id="media">디스크, 테이프, 카트리지</h2>
+<div class="shots">
+<figure><img src="img/swap.webp" width="720" height="1559" loading="lazy" alt="카트리지 A를 B 슬롯으로 끄는 모습"><figcaption>줄을 끌어 슬롯을 맞바꿉니다.</figcaption></figure>
+</div>
+<ul>
+<li><strong>디스크 바꾸기:</strong> 여러 장짜리 게임은 게임 화면의 디스크 버튼으로 바로 바꿉니다. 드라이브가 도는 중이면 끝난 뒤에 바뀝니다.</li>
+<li><strong>빈 디스크, 빈 하드디스크, 새 테이프:</strong> 메뉴 › 미디어에서 만듭니다. 포맷된 채로 나옵니다.</li>
+<li><strong>하드디스크:</strong> IDE 카트리지를 앱이 알아서 끼웁니다.</li>
+<li><strong>슬롯 맞바꾸기:</strong> 미디어 목록에서 줄 왼쪽의 점을 끌어 다른 줄에 놓습니다. 카트리지는 리셋됩니다.</li>
+<li><strong>SCC+나 다른 확장:</strong> 카트리지 줄을 길게 누르거나 오른쪽 버튼으로 누르면 그 슬롯에 바로 끼웁니다.</li>
+</ul>
+
+<h2 id="picture">화면, 소리, 녹화</h2>
+<ul>
+<li><strong>크기:</strong> TV 비율(4:3)은 화면에 꽉 차게, 정수배는 모든 점을 같은 크기로 보여 줍니다.</li>
+<li><strong>효과:</strong> 선명, 부드럽게, 스캔라인.</li>
+<li><strong>테두리:</strong> 모두, 보통, 없이.</li>
+<li><strong>GFX9000:</strong> 확장을 끼우면 메뉴에 출력을 바꾸는 칸이 생깁니다.</li>
+<li><strong>녹화:</strong> 메뉴의 <strong>녹화</strong>로 시작하고 같은 곳에서 끝냅니다. 게임 그림과 소리만 MP4로 담기고 버튼과 메뉴는 들어가지 않습니다. 영상은 사용자 폴더의 <code>videos</code>에 있습니다. iOS에서는 아직 안 됩니다.</li>
+</ul>
+
+<h2 id="pad">게임패드</h2>
+<p>블루투스나 USB 게임패드를 기기에 연결하면 바로 쓸 수 있습니다.</p>
+<div class="scroll"><table>
+<tr><th>게임패드</th><th>게임 중</th><th>메뉴에서</th></tr>
+<tr><td>방향키, 왼쪽 스틱</td><td>방향</td><td>항목 이동</td></tr>
+<tr><td>A, X</td><td>트리거 A</td><td>A 선택, X 바로 가기</td></tr>
+<tr><td>B, Y</td><td>트리거 B</td><td>B 뒤로</td></tr>
+<tr><td>START</td><td>메뉴 열기</td><td></td></tr>
+<tr><td>LB, RB</td><td></td><td>뒤로, 관련 메뉴</td></tr>
+<tr><td>LT, RT</td><td></td><td>긴 목록 넘기기</td></tr>
+</table></div>
+<p>메가드라이브 패드를 꽂은 게임에서는 START가 게임으로 가고 SELECT가 메뉴를 엽니다. 가로 화면에서는 게임패드를 쓰는 동안 화면 패드가 숨고, 게임 화면을 누르면 다시 나옵니다.</p>
+
+<h2 id="desktop">컴퓨터에서</h2>
+<figure class="wide"><img src="img/strip.webp" width="800" height="660" loading="lazy" alt="게임 그림 아래에 버튼 줄이 있는 창"><figcaption>그림 아래 버튼 줄: 왼쪽은 카트리지와 디스크, 가운데는 되감기와 일시정지, 오른쪽은 음소거, 화면, 메뉴입니다.</figcaption></figure>
+<ul>
+<li><strong>창 크기:</strong> 게임 창의 가장자리나 모서리를 끌면 아무 크기로나 바뀝니다. 마우스를 움직이면 테두리가 보입니다.</li>
+<li><strong>창 옮기기:</strong> <kbd>Alt</kbd>를 누른 채 끕니다.</li>
+<li><strong>MSX 마우스:</strong> 메뉴 › 조작에서 포트 1에 꽂고 게임 화면을 누릅니다. <kbd>F10</kbd>으로 나옵니다.</li>
+<li><strong>쓰던 openMSX가 있다면:</strong> 정보 › <strong>기존 openMSX 폴더</strong>에서 시스템 ROM과 게임을 연결하거나 복사합니다. 그 폴더에는 아무것도 쓰지 않습니다.</li>
+</ul>
+<h3>단축키</h3>
+<div class="scroll"><table>
+<tr><th>키</th><th>하는 일</th></tr>
+<tr><td><kbd>F10</kbd></td><td>메뉴 열기, 닫기</td></tr>
+<tr><td><kbd>Pause</kbd> 또는 <kbd>Shift+F9</kbd></td><td>일시정지</td></tr>
+<tr><td><kbd>F9</kbd></td><td>빨리감기 4배</td></tr>
+<tr><td><kbd>PageUp</kbd>, <kbd>PageDown</kbd></td><td>1초씩 되감기, 앞으로</td></tr>
+<tr><td><kbd>F6</kbd>, <kbd>Shift+F6</kbd></td><td>빠른 저장, 불러오기</td></tr>
+<tr><td><kbd>F11</kbd> 또는 <kbd>Alt+Enter</kbd></td><td>전체 화면</td></tr>
+<tr><td><kbd>F12</kbd></td><td>음소거</td></tr>
+<tr><td><kbd>PrtSc</kbd> 또는 <kbd>Shift+F12</kbd></td><td>스크린샷</td></tr>
+<tr><td><kbd>Shift+F10</kbd></td><td>녹화 시작, 끝내기</td></tr>
+<tr><td><kbd>F7</kbd>, <kbd>F8</kbd></td><td>MSX의 SELECT, STOP</td></tr>
+<tr><td><kbd>Alt</kbd></td><td>MSX의 GRAPH</td></tr>
+</table></div>
+
+<h2 id="faq">문제가 생기면</h2>
+<h3>디스크나 테이프 게임이 켜지지 않습니다</h3>
+<p>C-BIOS로는 켤 수 없습니다. 디스크 드라이브가 있는 기종의 시스템 ROM을 넣고 게임 페이지에서 그 기종을 고릅니다.</p>
+<h3>넣은 시스템 ROM의 기종이 목록에 없습니다</h3>
+<p>그 기종에 필요한 ROM이 하나라도 모자라거나 내용이 다르면 나오지 않습니다. 파일을 폴더에 직접 넣었다면 시스템 ROM 페이지의 <strong>다시 확인</strong>을 누릅니다.</p>
+<h3><code>.vhd</code> 하드디스크 이미지를 받지 않습니다</h3>
+<p>앱이 아직 이 확장자를 모릅니다. 내용이 raw 이미지라면 확장자를 <code>.dsk</code>로 바꿔 넣으면 됩니다.</p>
+<h3>Android에서 "앱이 설치되지 않았습니다"가 나옵니다</h3>
+<p>다른 키로 서명된 OmniMSX G가 이미 있을 때 나옵니다. 그 앱을 지우고 설치합니다. <code>Documents/OmniMSX</code>의 게임과 저장은 남지만, 앱 안의 설정은 지워집니다.</p>
+<h3>소리가 나지 않습니다</h3>
+<p>메뉴 › 소리 › <strong>소리가 안 날 때</strong>에서 시험음으로 어디서 끊기는지 찾습니다.</p>
+<h3>게임이 느리거나 앱이 멈춥니다</h3>
+<p>메뉴 › 고급의 <strong>진단 기록</strong>을 복사해 <a href="https://github.com/muhanpong/omnimsx/issues">GitHub 이슈</a>에 붙여 주세요. 기기, 게임 이름, 기종도 함께 적어 주시면 찾기 쉽습니다.</p>
+
+<h2 id="license">라이선스</h2>
+<p>OmniMSX는 자유 소프트웨어이며 GNU GPL을 따릅니다. 소스는 <a href="https://github.com/muhanpong/omnimsx">omnimsx</a>와 <a href="https://github.com/muhanpong/openMSX-maxiwamoto">openMSX 포크</a>에 있고, 릴리스마다 빌드에 쓴 openMSX 소스를 함께 올립니다. C-BIOS는 자체 라이선스를 따릅니다. MSX와 기종 이름은 각 권리자의 상표입니다.</p>
+<footer>예전 Tauri 앱(0.19.3)의 설명서는 <a href="tauri/">여기</a>에 있습니다.</footer>
+</main>
+</div>
+</body>
+</html>

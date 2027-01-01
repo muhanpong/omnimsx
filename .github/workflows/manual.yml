@@ -1,11 +1,12 @@
-# Publishes the user manual (docs/manual) to GitHub Pages and the wiki.
+# Publishes the guide (docs/guide) to GitHub Pages, with the earlier Tauri
+# app's manual (docs/manual) under tauri/; that manual also goes to the wiki.
 # Pages: Settings > Pages > Source must be "GitHub Actions".
 # Wiki: the wiki must exist (create any first page once in the web UI).
 name: Manual
 on:
   push:
     branches: [main]
-    paths: ['docs/manual/**', 'scripts/manual/**', '.github/workflows/manual.yml']
+    paths: ['docs/guide/**', 'docs/manual/**', 'scripts/manual/**', '.github/workflows/manual.yml']
   workflow_dispatch:
 permissions:
   contents: write
@@ -37,7 +38,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: pip install markdown && python3 scripts/manual/build.py html
-      - run: mkdir -p "$RUNNER_TEMP/site" && cp -r docs/manual/index.html docs/manual/img docs/manual/*.pdf "$RUNNER_TEMP/site/"
+      - run: mkdir -p "$RUNNER_TEMP/site/tauri" && cp -r docs/guide/. "$RUNNER_TEMP/site/" && cp -r docs/manual/index.html docs/manual/img docs/manual/*.pdf "$RUNNER_TEMP/site/tauri/"
       - uses: actions/upload-pages-artifact@v3
         with: { path: '${{ runner.temp }}/site' }
       - id: deploy
