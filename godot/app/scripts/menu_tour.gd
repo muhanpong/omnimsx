@@ -58,6 +58,8 @@ func run(main: Control, shot_dir: String) -> void:
 	await confirms()
 	await machines()
 	await by_keys()
+	await replay()
+	await over_the_log()
 	gv.exit_game()
 	await wait(5)
 	print("menu done")
@@ -444,5 +446,53 @@ func by_keys() -> void:
 	check("typing is left alone", edit.has_focus())
 	await press_key(KEY_DOWN)
 	check("the arrow leaves the field", not edit.has_focus())
+	gv.set_paused(false)
+	await wait()
+
+# 플레이 자동 기록: found by its key, and told when it cannot write
+func replay() -> void:
+	gv.set_paused(true)
+	gv.pages.push(gv.advanced_page())
+	await wait(3)
+	place_key("미디어·기록").pressed.emit()
+	await wait(3)
+	check("the page is named as its key", gv.pages.title_label.text == "미디어·기록", gv.pages.title_label.text)
+	check("nothing to tell yet", key_named("되감기 켜기") == null)
+	body_row("플레이 자동 기록").pressed.emit()
+	await wait(3)
+	check("replays are written", gv.cmd("set auto_save_replay").result == "true" and key_named("되감기 켜기") == null)
+	gv.set_jog(false)
+	await wait(3)
+	check("told that none is written", key_named("되감기 켜기") != null)
+	await snap("r1-replay")
+	key_named("되감기 켜기").pressed.emit()
+	await wait(3)
+	check("rewinding is on again", JogShuttle.enabled() and gv.cmd("dict get [reverse status] status").result != "disabled" and key_named("되감기 켜기") == null)
+	body_row("플레이 자동 기록 •").pressed.emit()
+	await wait(3)
+	check("replays off again", gv.cmd("set auto_save_replay").result == "false")
+	gv.set_paused(false)
+	await wait()
+
+func key_named(text: String) -> Button:
+	for b in gv.pages.body.find_children("*", "Button", true, false):
+		if b.text == text and not b.is_queued_for_deletion():
+			return b
+	return null
+
+# back closes the log, and only the log
+func over_the_log() -> void:
+	gv.set_paused(true)
+	gv.pages.push(gv.advanced_page())
+	gv.show_diagnostics("진단 기록")
+	await wait(2)
+	var open := func(): return root.pad_nav.modal() != null
+	check("the log is there", open.call())
+	gv.go_back()
+	await wait(2)
+	check("back closes the log", not open.call() and gv.paused and gv.pages.depth() == 2, gv.pages.depth())
+	gv.go_back()
+	await wait(2)
+	check("back again: the page before", gv.paused and gv.pages.depth() == 1)
 	gv.set_paused(false)
 	await wait()
