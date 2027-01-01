@@ -513,9 +513,19 @@ func show_diagnostics(title: String) -> void:
 	layer.add_to_group("pad_modal")
 	add_child(layer)
 
+# the log lies over everything: it goes first, not what is behind it
+func close_notice() -> bool:
+	for c in get_tree().get_nodes_in_group("pad_modal"):
+		if not c.is_queued_for_deletion() and is_ancestor_of(c):
+			c.queue_free()
+			return true
+	return false
+
 # Android back: opens the menu; in the menu it goes back a page, and from
 # the first page back to the game.
 func go_back() -> void:
+	if close_notice():
+		return
 	if not paused:
 		set_paused(true)
 	else:
@@ -538,7 +548,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 			return
 		if event.keycode == KEY_F10 and event.pressed:
-			set_paused(not paused)
+			if not close_notice():
+				set_paused(not paused)
 			get_viewport().set_input_as_handled()
 			return
 		if desktop != null and not paused and event.pressed and (desktop_key(event) or frozen):
@@ -967,6 +978,8 @@ func controls_page() -> Dictionary:
 				UI.chip("표시" if touch != null else "켜기", JogShuttle.enabled(), func(): set_jog(true)),
 				UI.chip("숨기기" if touch != null else "끄기", not JogShuttle.enabled(), func(): set_jog(false))]))
 			body.add_child(UI.caption("PageUp을 누를 때마다 1초씩, 최근 1분 안에서 되돌립니다. PageDown은 앞으로. 되돌린 뒤 아무것도 누르지 않으면 아까의 플레이가 다시 나오고, 누르면 거기서부터 새로 플레이합니다." if touch == null else "화면 아래 휠을 왼쪽으로 굴리면 최근 1분 안에서 되돌립니다. 되돌린 뒤 아무것도 누르지 않으면 아까의 플레이가 다시 나오고, 누르면 거기서부터 새로 플레이합니다. 숨기면 가로 화면이 조금 커집니다."))
+			if Advanced.replay_idle():
+				body.add_child(UI.caption("되감기가 꺼진 동안에는 플레이 자동 기록(고급 › 미디어·기록)도 저장하지 않습니다."))
 		body.add_child(UI.section("게임패드 (블루투스 · USB)"))
 		var pads := gamepad.summary() if gamepad != null else ""
 		body.add_child(UI.caption(("연결됨: " + pads) if pads != "" else "연결된 게임패드가 없습니다. 휴대폰이나 PC의 블루투스 설정에서 먼저 연결해 주세요."))

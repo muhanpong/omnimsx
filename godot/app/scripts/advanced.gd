@@ -16,7 +16,7 @@ const FIELD := "\u001f"
 const RECORD := "\u001e"
 const CHIPS := "chips"        # the group of the sound chips' own settings
 const SIGNS := {"picture": ["monitor", "화면 설정"], "sound": ["sound", "소리 설정"], "chips": ["chip", "소리 칩"], "speed": ["speed", "속도"],
-	"input": ["gamepad", "입력"], "media": ["tape", "디스크·테이프"], "machine": ["cart", "기계 호환성"], "dev": ["tools", "개발자용"]}
+	"input": ["gamepad", "입력"], "media": ["tape", "미디어·기록"], "machine": ["cart", "기계 호환성"], "dev": ["tools", "개발자용"]}
 
 static var data: Dictionary = {}
 
@@ -334,8 +334,22 @@ func row(d: Dictionary) -> Button:
 	var value := value_text(d)
 	return UI.row(title, sub, value if value.length() <= 16 else value.left(15) + "…", func(): pages.push(setting_page(d)))
 
+# 플레이 자동 기록 is chosen, but openMSX has no history to write down
+static func replay_idle() -> bool:
+	return is_on(str(store().get("auto_save_replay", "off"))) and not JogShuttle.enabled()
+
+# named as the key that leads here
 func group_page(id: String) -> Dictionary:
-	return {"title": group_name(id), "build": func(body: VBoxContainer):
+	return {"title": SIGNS[id][1] if SIGNS.has(id) else group_name(id), "build": func(body: VBoxContainer):
+		if id == "media" and replay_idle():
+			body.add_child(UI.reason("되감기(조그 셔틀)가 꺼져 있어 플레이 자동 기록이 저장되지 않습니다.", [["되감기 켜기", func():
+				if gv != null and gv.jog != null:
+					gv.set_jog(true)
+				else:
+					Omni.settings["jog"] = true
+					Omni.save_settings()
+					pages.refresh()
+				pages.result("되감기를 켰습니다")]]))
 		for d in all():
 			if not hidden(d) and group_of(d) == id:
 				body.add_child(row(d)), "related": []}
