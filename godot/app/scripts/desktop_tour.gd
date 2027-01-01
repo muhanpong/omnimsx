@@ -186,6 +186,22 @@ func strip_test() -> void:
 	await pause(0.1)
 	check("row below the whole picture", s.visible and gv.docked and gv.screen.drawn_px == Rect2i(0, 0, 800, 600) and not gv.menu_button.visible, "%s %s" % [gv.screen.drawn_px, s.get_global_rect()])
 	check("the cartridge is lit", s.carts == [["카트리지 A", "Linked.rom"]] and s.cart.visible, s.carts)
+	# the edges of the window: where a drag takes them
+	var far := Vector2(win.size)
+	var at := func(x: float, y: float) -> int: return w.edge_at(Vector2(x, y))
+	check("edges to drag", at.call(11, 300) == DisplayServer.WINDOW_EDGE_LEFT and at.call(far.x - 7, 300) == DisplayServer.WINDOW_EDGE_RIGHT
+		and at.call(400, 11) == DisplayServer.WINDOW_EDGE_TOP and at.call(400, far.y - 7) == DisplayServer.WINDOW_EDGE_BOTTOM
+		and at.call(far.x - 25, far.y - 3) == DisplayServer.WINDOW_EDGE_BOTTOM_RIGHT and at.call(far.x - 3, far.y - 25) == DisplayServer.WINDOW_EDGE_BOTTOM_RIGHT
+		and at.call(20, 2) == DisplayServer.WINDOW_EDGE_TOP_LEFT and at.call(20, 20) == -1 and at.call(far.x - 9, far.y - 20) == -1)
+	w.still = 0.0
+	w.set_hot(DisplayServer.WINDOW_EDGE_BOTTOM_RIGHT)
+	win.size = Vector2i(917, 633 + row_px)
+	await pause(0.4)
+	check("any size, the picture with it", win.size == Vector2i(917, 633 + row_px) and gv.screen.drawn_px.size == Vector2i(844, 633) and w.frame.visible, "%s %s %s" % [win.size, gv.screen.drawn_px, s.hint_text.text])
+	await shot("s0-edge")
+	w.set_hot(-1)
+	w.set_window_size(Vector2i(800, 600 + row_px))
+	await pause(2.0)
 	await point(s.cart)
 	check("its name in the row", s.hint.visible and s.hint_text.text == "카트리지 A · Linked.rom", s.hint_text.text)
 	await shot("s1-row-cart")
