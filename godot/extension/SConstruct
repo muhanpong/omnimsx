@@ -17,6 +17,8 @@ if env["platform"] in ["linux", "windows"]:
     # theirs stay inside: the core or the system may bring others of the same name
     env.Append(LINKFLAGS=["-Wl,--exclude-libs,ALL", "-Wl,-Bsymbolic"] if env["platform"] == "linux" else [])
     env.Append(CXXFLAGS=["-fexceptions"])   # recorder_ffmpeg.cpp
+# one name for both kinds of iOS build: the app is built for one of them
+suffix = env["suffix"].replace(".simulator", "").replace("." + env["arch"], "") if env["platform"] == "ios" else env["suffix"]
 sources = Glob("src/*.cpp")
-lib = env.SharedLibrary("../app/bin/libomnimsx_host{}{}".format(env["suffix"], env["SHLIBSUFFIX"]), source=sources)
+lib = env.SharedLibrary("../app/bin/libomnimsx_host{}{}".format(suffix, env["SHLIBSUFFIX"]), source=sources)
 Default(lib)
