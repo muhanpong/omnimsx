@@ -243,6 +243,7 @@
 |  | 너무 빠른 VRAM 접근 알림 | `setting:VDP.too_fast_vram_access_callback` | Settings › Advanced |
 |  | VDP 클럭 방향 | `setting:VDP.dot_clock_direction_callback` | Settings › Advanced |
 |  | openMSX 메시지 | `setting:message_callback` | Settings › Advanced |
+|  |  | `settings.callbacks` | Settings › Advanced |
 
 ## 그 밖 (`set-other`)
 

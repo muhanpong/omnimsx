@@ -257,6 +257,11 @@ func in_a_game() -> void:
 	await press(ps, "기본 메뉴로 돌아가기")
 	check("in a game too", not Menu.is_own() and gv.paused and ps.depth() == 2 and ps.title_label.text == "메뉴 구성")
 	await press(ps, "되돌리기")
+	var was := Menu.now
+	Menu.now = own({"hidden": ["setting:gamma", "setting:umr_callback"]}).menu
+	gv.menu.fresh()
+	check("a hidden setting does not turn up among the others", not (gv.menu.rest(false) + gv.menu.rest(true)).any(func(d): return d.name in ["gamma", "umr_callback"]))
+	Menu.now = was
 	# every page with nothing but the layout to go by
 	for id in Menu.now.pages:
 		if MenuItems.MADE.has(id) or not Menu.reach(Menu.now.pages, Menu.all_defs()).has(id + " game"):

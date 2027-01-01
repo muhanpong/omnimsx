@@ -105,6 +105,8 @@ func changed_on(page_id: String) -> int:
 		if id.begins_with("setting:"):
 			var d := setting(id)
 			n += 1 if not d.is_empty() and Advanced.is_changed(d) else 0
+		elif id in ["settings.rest", "settings.callbacks"]:
+			n += rest(id == "settings.callbacks").filter(Advanced.is_changed).size()
 	return n
 
 func refresh() -> void:
@@ -123,8 +125,9 @@ func shared_defs() -> Dictionary:
 		"advanced.search": {"build": func(body, t): adv.build_search(body, t, settings().values()), "after": func(body): adv.found(body, settings().values()), "to": ["setting"]},
 		"advanced.changed": {"build": func(body, t): adv.build_changed(body, t, settings().values())},
 		"advanced.replay-idle": {"build": func(body, _t): adv.build_replay_idle(body)},
-		"settings.rest": {"build": func(body, _t): rest().map(func(d): body.add_child(adv.row(d)))},
-		"page:set-other": {"when": func(): return not rest().is_empty()},
+		"settings.rest": {"build": func(body, _t): rest(false).map(func(d): body.add_child(adv.row(d)))},
+		"settings.callbacks": {"build": func(body, _t): rest(true).map(func(d): body.add_child(adv.row(d)))},
+		"page:set-other": {"when": func(): return not rest(false).is_empty()},
 		"managed.list": {"build": func(body, _t): adv.build_managed(body)},
 		"page:menu-layout": {"now": func(): return "내 구성" if Menu.is_own() else "기본"},
 		"layout.now": {"build": func(body, _t): MenuLayout.build_now(body, self)},
@@ -134,12 +137,14 @@ func shared_defs() -> Dictionary:
 	}
 
 # settings of openMSX that no page names: new ones after an update
-func rest() -> Array:
+func rest(callbacks: bool) -> Array:
 	var named := {}
+	for id in Menu.now.get("hidden", []):
+		named[id] = true
 	for p in Menu.now.pages.values():
 		for x in Menu.entries(p):
 			named[Menu.id_of(x[0])] = true
-	return settings().values().filter(func(d): return not named.has("setting:" + d.name) and Advanced.chip_part(d.name).is_empty())
+	return settings().values().filter(func(d): return d.name.ends_with("_callback") == callbacks and not named.has("setting:" + d.name) and Advanced.chip_part(d.name).is_empty())
 
 # --- in a game ------------------------------------------------------------------
 

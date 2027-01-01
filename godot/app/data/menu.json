@@ -240,7 +240,8 @@
 			"setting:vdpcmdinprogress_callback",
 			"setting:VDP.too_fast_vram_access_callback",
 			"setting:VDP.dot_clock_direction_callback",
-			"setting:message_callback"
+			"setting:message_callback",
+			"settings.callbacks"
 		], "related": []},
 		"set-other": {"title": "그 밖", "icon": "tools", "items": [
 			"settings.rest"
@@ -450,6 +451,7 @@
 		"page:set-dev": "Settings › Advanced",
 		"page:set-other": "Settings › Advanced",
 		"settings.rest": "Settings › Advanced",
+		"settings.callbacks": "Settings › Advanced",
 		"page:managed": "앱에만 있음: 효과가 없는 설정과 그 이유",
 		"managed.list": "앱에만 있음: 효과가 없는 설정과 그 이유",
 		"page:performance": "Tools › Show frame rate",
