@@ -1,0 +1,113 @@
+name: Release
+
+# A tag vX.Y.Z builds the app for every platform from that commit and one
+# commit of the openMSX fork, and puts the files on two DRAFT releases:
+#   vX.Y.Z      Android, Linux, Windows
+#   vX.Y.Z-ios  the unsigned iOS build, marked as a pre-release
+# Nobody but the owner sees a draft. Before publishing, try the files, and sign
+# the APK with the shared test key (docs/RELEASE.md): unless the secret
+# OMNIMSX_DEBUG_KEYSTORE_B64 is set, the APK here carries a throwaway key, and
+# an app signed with another key cannot be updated.
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: read
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+
+jobs:
+  core:
+    name: openMSX commit and source
+    runs-on: ubuntu-24.04
+    outputs:
+      sha: ${{ steps.core.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: The tag is the app's version
+        run: |
+          v=${GITHUB_REF_NAME#v}
+          grep -qx "config/version=\"$v\"" godot/app/project.godot
+          grep -qx "version/name=\"$v\"" godot/app/export_presets.cfg
+          grep -qx "application/short_version=\"$v\"" godot/app/export_presets.cfg
+      - uses: actions/checkout@v4
+        with:
+          repository: muhanpong/openMSX-maxiwamoto
+          ref: master
+          path: openmsx
+      - name: Source of the core (GPL)
+        id: core
+        run: |
+          sha=$(git -C openmsx rev-parse HEAD)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          git -C openmsx archive --format=tar.gz --prefix="openMSX-${sha::12}/" -o "$PWD/openMSX-source-${sha::12}.tar.gz" HEAD
+      - uses: actions/upload-artifact@v4
+        with:
+          name: core-source
+          path: openMSX-source-*.tar.gz
+
+  app:
+    needs: core
+    uses: ./.github/workflows/godot.yml
+    with:
+      openmsx_ref: ${{ needs.core.outputs.sha }}
+    secrets: inherit
+
+  ios:
+    needs: core
+    uses: ./.github/workflows/godot-ios.yml
+    with:
+      openmsx_ref: ${{ needs.core.outputs.sha }}
+
+  draft:
+    name: Draft release (Android, Linux, Windows)
+    needs: [core, app]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: in
+      - name: Files
+        run: |
+          v=${GITHUB_REF_NAME#v}
+          mkdir out
+          mv in/omnimsx-godot-$GITHUB_SHA-apk/omnimsx-godot.apk out/OmniMSX-$v-android-arm64.apk
+          mv in/omnimsx-godot-$GITHUB_SHA-linux/OmniMSX-*.AppImage out/OmniMSX-$v-linux-x86_64.AppImage
+          chmod +x out/*.AppImage
+          mv in/omnimsx-godot-$GITHUB_SHA-windows OmniMSX-$v
+          cp LICENSE OmniMSX-$v/LICENSE.txt
+          zip -qr out/OmniMSX-$v-windows-x86_64.zip OmniMSX-$v
+          mv in/core-source/*.tar.gz out/
+          ls -l out
+      - name: Draft
+        run: |
+          gh release create "$GITHUB_REF_NAME" out/* --draft --verify-tag --title "OmniMSX ${GITHUB_REF_NAME#v}" \
+            --notes "openMSX ${{ needs.core.outputs.sha }}"
+
+  draft-ios:
+    name: Draft pre-release (iOS, unsigned)
+    needs: [core, ios]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: in
+      - name: Draft
+        run: |
+          v=${GITHUB_REF_NAME#v}
+          mkdir out
+          mv in/omnimsx-godot-$GITHUB_SHA-ios-unsigned/OmniMSX-unsigned.ipa out/OmniMSX-$v-ios-unsigned.ipa
+          mv in/core-source/*.tar.gz out/
+          # only to look at; delete it from the draft before publishing
+          (cd in/godot-ios-simulator-run && zip -qr ../../out/DELETE-simulator-shots.zip .)
+          gh release create "$GITHUB_REF_NAME-ios" out/* --draft --prerelease --target "$GITHUB_SHA" \
+            --title "OmniMSX $v for iOS (서명 없음, unsigned)" --notes "openMSX ${{ needs.core.outputs.sha }}"

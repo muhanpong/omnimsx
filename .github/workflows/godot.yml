@@ -16,6 +16,12 @@ on:
       openmsx_ref:
         description: openMSX fork branch or commit
         default: master
+  # from release.yml, which gives both workflows the same openMSX commit
+  workflow_call:
+    inputs:
+      openmsx_ref:
+        type: string
+        default: master
 
 env:
   OPENMSX_REPO: muhanpong/openMSX-maxiwamoto
