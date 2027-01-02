@@ -367,6 +367,30 @@ jobs:
           name: omnimsx-godot-${{ github.sha }}-apk
           path: godot/build/omnimsx-godot.apk
 
+  # The Windows package on a real Windows: a game's window dragged by its
+  # edges with the mouse, first an ordinary one, then a maximized one.
+  windows-run:
+    name: Windows run
+    needs: app
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: omnimsx-godot-${{ github.sha }}-windows
+          path: app
+      - name: Drag the window
+        shell: pwsh
+        run: |
+          ./godot/scripts/windows-drag.ps1 app godot/app/content/hello.rom shots/window
+          ./godot/scripts/windows-drag.ps1 app godot/app/content/hello.rom shots/maximized -Maximized
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-run-${{ github.sha }}
+          path: shots/
+
   # The APK on an Android emulator (x86_64 image, which runs the arm64 app
   # through its ARM translation): starts the screenshot tour by an intent
   # extra and keeps logcat (core log, crash backtraces) and a screenshot.

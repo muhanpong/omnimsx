@@ -122,9 +122,12 @@ func _draw() -> void:
 # the row is a handle too: a game's window has no title bar
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-		if get_window().borderless and get_window().mode == Window.MODE_WINDOWED:
+		if get_window().borderless and gv.desktop != null:
 			gv.release_input()
-			DisplayServer.window_start_drag()
+			if event.double_click:
+				gv.desktop.toggle_large()
+			else:
+				gv.desktop.start_move()
 
 # --- keys -----------------------------------------------------------------------
 

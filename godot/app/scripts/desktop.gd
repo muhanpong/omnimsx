@@ -14,6 +14,7 @@ const LEAST := Vector2i(480, 360)
 const EDGE := 12.0                  # of a window without a title bar, app units
 const ROW_EDGE := 8.0               # and beside the row's keys, up to them
 const CORNER := 28.0                # so long at a corner
+const NOWHERE := Vector2i(-99999, -99999)
 const REST := 2.5                   # seconds until the pointer hides
 const UI_SIZES := [[0, "자동"], [100, "100%"], [125, "125%"], [150, "150%"], [200, "200%"]]
 
@@ -25,6 +26,7 @@ var windowed := Rect2i()    # its place while neither maximized nor full screen
 var before_full := Window.MODE_WINDOWED
 var frame: Control          # shows where the bare window ends (draw_frame)
 var hot := -1               # the edge the mouse is on
+var lifted := NOWHERE       # where the mouse took hold of a window that fills the screen
 
 static func on() -> bool:
 	return not OS.has_feature("mobile") and OS.get_environment("OMNIMSX_TOUCH") == "" and OS.get_environment("OMNIMSX_UI_SCALE") == ""
@@ -101,12 +103,16 @@ func keep() -> void:
 		return
 	var mode := get_window().mode
 	Omni.settings["window"] = {"x": windowed.position.x, "y": windowed.position.y, "w": windowed.size.x, "h": windowed.size.y, "strip": strip_px(),
-		"mode": "full" if is_full() else ("max" if mode == Window.MODE_MAXIMIZED else "")}
+		"mode": "full" if is_full() else ("max" if mode == Window.MODE_MAXIMIZED or filled() else "")}
 	Omni.save_settings()
 
 func _process(delta: float) -> void:
 	var win := get_window()
-	if win.mode == Window.MODE_WINDOWED and Rect2i(win.position, win.size) != windowed:
+	if lifted != NOWHERE:
+		lift()
+	if fills() and win.borderless and win.mode == Window.MODE_MAXIMIZED:
+		fill()   # by Windows itself (Win+Up) during a game, or back from the full screen
+	if win.mode == Window.MODE_WINDOWED and not filled() and Rect2i(win.position, win.size) != windowed:
 		windowed = Rect2i(win.position, win.size)
 		dirty = 1.0
 	if dirty > 0.0:
@@ -122,8 +128,7 @@ func _exit_tree() -> void:
 # around its middle, and inside the screen
 func set_window_size(size: Vector2i) -> void:
 	var win := get_window()
-	if win.mode != Window.MODE_WINDOWED:
-		win.mode = Window.MODE_WINDOWED
+	ordinary()
 	var area := DisplayServer.screen_get_usable_rect(win.current_screen)
 	var middle := win.position + win.size / 2
 	win.size = size.max(least())
@@ -172,10 +177,98 @@ func apply_title() -> void:
 	var win := get_window()
 	var bare := Omni.game_open and hides_title()
 	if win.borderless != bare:
+		var large := fills() and (win.mode == Window.MODE_MAXIMIZED if bare else filled())
+		if large and not bare:
+			unfill()
+		elif large:
+			ordinary()
 		win.borderless = bare
+		if large:
+			if bare:
+				fill()
+			else:
+				win.mode = Window.MODE_MAXIMIZED
 	if not bare:
 		set_hot(-1)
 		Input.set_default_cursor_shape(Input.CURSOR_ARROW)
+
+# A maximized window without a title bar is stuck on Windows: it can be
+# neither moved nor sized, and its lower end is cut off. There the bare
+# window is an ordinary one as large as the screen without the task bar, and
+# a pixel more, behind that bar: of exactly that size Godot takes it for a
+# maximized one.
+static func fills() -> bool:
+	return OS.get_name() == "Windows"
+
+func fill_area() -> Rect2i:
+	return DisplayServer.screen_get_usable_rect(get_window().current_screen).grow_side(SIDE_BOTTOM, 1)
+
+# Neither maximized nor full screen. On Windows a maximized window without a
+# title bar keeps its size in spite of this (Godot sees that it is as large as
+# the screen and has it maximized again), so it gets the title bar for a moment.
+func ordinary() -> void:
+	var win := get_window()
+	if win.mode == Window.MODE_WINDOWED:
+		return
+	var bare := win.borderless
+	if fills() and bare and win.mode == Window.MODE_MAXIMIZED:
+		win.borderless = false
+	win.mode = Window.MODE_WINDOWED
+	win.borderless = bare
+
+func filled() -> bool:
+	var win := get_window()
+	return fills() and win.borderless and win.mode == Window.MODE_WINDOWED \
+		and Rect2i(win.position, win.size) == fill_area()
+
+func fill() -> void:
+	var win := get_window()
+	var area := fill_area()
+	ordinary()
+	# the size first: at that place with the screen's size it would be maximized again
+	win.size = area.size
+	win.position = area.position
+
+func unfill() -> void:
+	var win := get_window()
+	win.size = windowed.size
+	win.position = windowed.position
+
+# the row pressed twice, as a title bar
+func toggle_large() -> void:
+	var win := get_window()
+	if is_full():
+		return
+	if not fills():
+		win.mode = Window.MODE_WINDOWED if win.mode == Window.MODE_MAXIMIZED else Window.MODE_MAXIMIZED
+	elif filled():
+		unfill()
+	else:
+		fill()
+	dirty = 1.0
+
+# moved by the mouse
+func start_move() -> void:
+	if is_full():
+		return
+	if filled():
+		lifted = DisplayServer.mouse_get_position()
+	else:
+		DisplayServer.window_start_drag()
+
+# One that fills the screen gets its own size back, under the mouse, but not
+# before the mouse moves: this may be the first press of two.
+func lift() -> void:
+	var at := DisplayServer.mouse_get_position()
+	if not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or not filled():
+		lifted = NOWHERE
+	elif (at - lifted).length() >= 4.0:
+		var win := get_window()
+		var part := Vector2(lifted - win.position) / Vector2(win.size)
+		lifted = NOWHERE
+		win.size = windowed.size
+		win.position = at - Vector2i(part * Vector2(windowed.size))
+		DisplayServer.window_start_drag()
 
 # which edge of the bare window the mouse is on, or -1
 func edge_at(p: Vector2) -> int:
@@ -318,7 +411,7 @@ func _input(event: InputEvent) -> void:
 		elif event.alt_pressed and not is_full():
 			if app.game_view != null:
 				app.game_view.release_input()
-			DisplayServer.window_start_drag()
+			start_move()
 		else:
 			return
 		get_viewport().set_input_as_handled()
@@ -401,7 +494,7 @@ func build_window(body: VBoxContainer, title: String, changed: Callable) -> void
 		toggle_full()
 		tell_later(changed)))
 	body.add_child(UI.chips(list))
-	body.add_child(UI.caption("창 가장자리를 끌면 아무 크기로나 바뀌고, 그림도 그만큼 커집니다. 전체 화면은 F11이나 Alt+Enter로도 켜고 끕니다."))
+	body.add_child(UI.caption("창 가장자리를 끌면 아무 크기로나 바뀌고, 그림도 그만큼 커집니다. 그림 아래 버튼 줄의 빈 곳을 두 번 누르면 화면을 가득 채우거나 원래 크기로 돌아옵니다. 전체 화면은 F11이나 Alt+Enter로도 켜고 끕니다."))
 
 func build_strip(body: VBoxContainer, title: String, changed: Callable) -> void:
 	if DisplayServer.is_touchscreen_available():
