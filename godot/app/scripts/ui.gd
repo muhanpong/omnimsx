@@ -2,7 +2,7 @@ class_name UI
 extends RefCounted
 # OmniMSX visual tokens (dist/tokens.css, design v1) and small widget
 # builders shared by the launcher and the in-game sheet. Rules: one solid
-# amber button per region (the main action), rows and chips, no dropdowns,
+# amber button per region (the main action), blue for the way out of a game, rows and chips, no dropdowns,
 # no floating windows, touch targets at least 48 px.
 
 const BG := Color("#101217")
@@ -32,6 +32,10 @@ const KEY_HOVER := Color("#252A35")
 const KEY_LIP := Color("#121419")      # side of a key below its face
 const KEY_SHADOW := Color(0, 0, 0, 0.45)
 const SHEEN := Color(1, 1, 1, 0.13)    # top highlight of a key cap
+# the way out of a game (Arthur 2027-01-02: easy to see, blue)
+const LEAVE := Color("#2F6BD0")
+const ON_LEAVE := Color("#FFFFFF")
+const LEAVE_LIP := Color("#1B3F80")
 const ACCENT_LIP := Color("#9C6218")
 const CHIP_LIP := Color("#08090C")
 const DEPTH := 4                       # key travel, px
@@ -317,15 +321,16 @@ static func icon(name: String, size := 24, color := FG) -> TextureRect:
 	return r
 
 # a tile: icon over a label (in-game sheet actions)
-static func tile(icon_name: String, text: String, main: bool, cb: Callable, height := 84.0) -> Button:
+static func tile(icon_name: String, text: String, main: bool, cb: Callable, height := 84.0, leave := false) -> Button:
 	var b := Button.new()
 	b.focus_mode = Control.FOCUS_NONE
 	b.custom_minimum_size = Vector2(0, height)
 	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	# a big key cap; the main one is the amber face button
+	# a big key cap; the main one is the amber face button, the way out blue
+	var on := ON_ACCENT if main else (ON_LEAVE if leave else FG)
 	var depth := DEPTH + 2
-	keycap(b, ACCENT if main else KEY_TOP, 16, ACCENT_LIP if main else KEY_LIP, 12, depth)
-	sheen(b, 16, Color(1, 1, 1, 0.45) if main else Color(1, 1, 1, 0.12))
+	keycap(b, ACCENT if main else (LEAVE if leave else KEY_TOP), 16, ACCENT_LIP if main else (LEAVE_LIP if leave else KEY_LIP), 12, depth)
+	sheen(b, 16, Color(1, 1, 1, 0.45) if main else Color(1, 1, 1, 0.3 if leave else 0.12))
 	var v := VBoxContainer.new()
 	v.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	v.offset_bottom = -depth
@@ -333,10 +338,10 @@ static func tile(icon_name: String, text: String, main: bool, cb: Callable, heig
 	b.button_up.connect(func(): v.offset_top = 0; v.offset_bottom = -depth)
 	v.alignment = BoxContainer.ALIGNMENT_CENTER
 	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var ic := icon(icon_name, 26, ON_ACCENT if main else FG)
+	var ic := icon(icon_name, 26, on)
 	ic.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	v.add_child(ic)
-	var l := label(text, 15, ON_ACCENT if main else FG)
+	var l := label(text, 15, on)
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	l.autowrap_mode = TextServer.AUTOWRAP_OFF
 	l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS

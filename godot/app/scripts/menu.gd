@@ -498,7 +498,7 @@ static func draw_block(body: VBoxContainer, block: Dictionary, items: MenuItems,
 		if not l.has("act"):
 			others.append(e)   # not a key: under the block
 		elif block.style == "tiles":
-			cells.add_child(UI.tile(l.icon, l.text, l.main, l.act, items.tile_height()))
+			cells.add_child(UI.tile(l.icon, l.text, l.main, l.act, items.tile_height(), l.get("leave", false)))
 		else:
 			cells.add_child(UI.place(l.icon, l.text, l.now, l.act))
 	if cells.get_child_count() > 0:
@@ -547,7 +547,7 @@ static func look(e: Variant, id: String, items: MenuItems, defs: Dictionary, wit
 		return {"text": Advanced.title_of(s), "icon": "sliders", "now": Advanced.value_text(s), "main": false, "act": func(): items.pages.push(items.adv.setting_page(s))}
 	var base := base_of(id)
 	var target := id.trim_prefix("page:")
-	var out := {"main": d.get("main", false), "tail": d.tail.call() if d.has("tail") else null}
+	var out := {"main": d.get("main", false), "leave": d.get("leave", false), "tail": d.tail.call() if d.has("tail") else null}
 	var text := text_for(e, id, items)
 	out["text"] = d.text.call(text) if d.has("text") else text
 	out["icon"] = d.icon.call() if d.has("icon") else (e.get("icon", "") if e is Dictionary else "")
