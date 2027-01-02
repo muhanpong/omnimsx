@@ -45,10 +45,12 @@ function Shot($name) {
 function Rect { $r = New-Object RECT; [void][W]::GetWindowRect($script:h, [ref]$r); $r }
 function Say($r) { "$($r.L),$($r.T) $($r.R - $r.L)x$($r.B - $r.T)" }
 function Click($x, $y) { [W]::Move($x - 3, $y); [W]::Move($x, $y); [W]::Down(); [W]::Up() }
-function Pull($x, $y, $dx, $dy) {
+function Pull($x, $y, $dx, $dy, $name = '') {
   [W]::Move($x - 2, $y - 2); [W]::Move($x, $y); Start-Sleep -Milliseconds 200; [W]::Down()
   foreach ($i in 1..10) { [W]::Move($x + $dx * $i / 10, $y + $dy * $i / 10) }
-  Start-Sleep -Milliseconds 300; [W]::Up(); Start-Sleep -Milliseconds 500
+  Start-Sleep -Milliseconds 300
+  if ($name) { Shot $name }   # still held: the picture must already fit
+  [W]::Up(); Start-Sleep -Milliseconds 500
 }
 
 $failed = 0
@@ -110,7 +112,7 @@ try {
   foreach ($d in $drags) {
     $a = Rect
     $x = [int]($a.L + 3 + ((& $w $a) - 7) * $d[1]); $y = [int]($a.T + 3 + ((& $tall $a) - 7) * $d[2])
-    Pull $x $y $d[3] $d[4]
+    Pull $x $y $d[3] $d[4] "4-$($d[0] -replace ' ', '-')"
     $b = Rect
     $want = @(($a.L + $d[3] * $d[5]), ($a.T + $d[4] * $d[6]), ($a.R + $d[3] * $d[7]), ($a.B + $d[4] * $d[8]))
     $got = @($b.L, $b.T, $b.R, $b.B)

@@ -42,6 +42,8 @@ func _ready() -> void:
 	get_window().files_dropped.connect(on_drop)
 	Omni.files_received.connect(func(r): launcher.received(r))
 	Omni.receiving_started.connect(func(): launcher.show_notice("파일을 정리하는 중입니다…"))
+	if desktop != null and WindowCheck.asked_for() != "":
+		WindowCheck.second(self)
 	var shot_dir := OS.get_environment("OMNIMSX_SHOT")
 	if shot_dir == "" and Omni.android != null and Omni.android.startExtra("omnimsx_tour") != "":
 		shot_dir = Omni.data_dir + "/tour"   # emulator test (adb pulls it)

@@ -29,6 +29,13 @@ var hot := -1               # the edge the mouse is on
 var pulled := -1            # the edge that pull() moves
 var pulled_from := Vector2i()   # the mouse and the window when that began
 var pulled_rect := Rect2i()
+var shown := Rect2i()       # the window as the player sees it while an edge is pulled
+var canvas := Rect2i()      # and the real one behind that, which keeps its size
+var gaps: Array = []        # ms between its pictures
+var last_drawn := 0
+var hurry := 0.0            # seconds without waiting for the screen (see _process)
+var hurried := false
+var last_pull := ""         # how the last one went, for the performance page
 var lifted := NOWHERE       # where the mouse took hold of a window that fills the screen
 
 static func on() -> bool:
@@ -59,6 +66,12 @@ func _ready() -> void:
 # dragged by an edge: the row says how large the picture is now
 func resized() -> void:
 	dirty = 1.0
+	if not canvas.has_area():
+		tell_size()
+	if fills() and pulled == -1 and not get_window().borderless:
+		hurry = 0.4
+
+func tell_size() -> void:
 	var gv: GameView = app.game_view
 	if hot == -1 or gv == null or not gv.running or not gv.strip_on():
 		return
@@ -117,13 +130,20 @@ func _process(delta: float) -> void:
 		lift()
 	if fills() and win.borderless and win.mode == Window.MODE_MAXIMIZED:
 		fill()   # by Windows itself (Win+Up) during a game, or back from the full screen
-	if win.mode == Window.MODE_WINDOWED and not filled() and Rect2i(win.position, win.size) != windowed:
+	if pulled == -1 and win.mode == Window.MODE_WINDOWED and not filled() and Rect2i(win.position, win.size) != windowed:
 		windowed = Rect2i(win.position, win.size)
 		dirty = 1.0
 	if dirty > 0.0:
 		dirty -= delta
 		if dirty <= 0.0:
 			keep()
+	if hurry > 0.0 or hurried:
+		# The library's window is pulled by Windows, which waits for each of our
+		# pictures: none of them waits for the screen then.
+		hurry -= delta
+		if hurried != (hurry > 0.0):
+			hurried = hurry > 0.0
+			DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED if hurried else DisplayServer.VSYNC_ENABLED)
 	rest(delta)
 
 func _exit_tree() -> void:
@@ -332,30 +352,126 @@ func draw_frame() -> void:
 		frame.draw_rect(r, UI.FG)
 
 # Windows sizes a window in a loop of its own, in which the app gets to draw
-# only now and then: the picture comes long after the edge. There the app
-# itself moves the edge, once for each picture. Elsewhere the window manager
-# does it (on Wayland only it can).
+# only now and then. And a new size means new buffers from the graphics driver,
+# which can take longer than a picture lasts. So while an edge is pulled the
+# real window keeps one size: it is made as large as the edge can go, once, and
+# only the part that the player has pulled it to is shown (the window's region)
+# and drawn in (`app` gets that place). Letting go gives the window that size.
+# Elsewhere the window manager does it (on Wayland only it can).
 func start_resize(edge: int) -> void:
 	if OS.get_name() != "Windows":
 		DisplayServer.window_start_resize(edge)
 		return
+	begin_pull(edge)
+
+func begin_pull(edge: int, once := true) -> void:
+	var win := get_window()
 	pulled = edge
-	pulled_from = DisplayServer.mouse_get_position()
-	pulled_rect = Rect2i(get_window().position, get_window().size)
+	pulled_from = mouse_at()
+	pulled_rect = Rect2i(win.position, win.size)
+	shown = pulled_rect
+	canvas = Rect2i()
+	gaps = []
+	last_drawn = 0
+	if not once:
+		return   # each step a new size of the window: only to compare (WindowCheck)
+	var room := pulled_rect
+	var area := DisplayServer.screen_get_usable_rect(win.current_screen).merge(pulled_rect)
+	if edge in [DisplayServer.WINDOW_EDGE_LEFT, DisplayServer.WINDOW_EDGE_TOP_LEFT, DisplayServer.WINDOW_EDGE_BOTTOM_LEFT]:
+		room = room.grow_side(SIDE_LEFT, room.position.x - area.position.x)
+	elif edge in [DisplayServer.WINDOW_EDGE_RIGHT, DisplayServer.WINDOW_EDGE_TOP_RIGHT, DisplayServer.WINDOW_EDGE_BOTTOM_RIGHT]:
+		room = room.grow_side(SIDE_RIGHT, area.end.x - room.end.x)
+	if edge in [DisplayServer.WINDOW_EDGE_TOP, DisplayServer.WINDOW_EDGE_TOP_LEFT, DisplayServer.WINDOW_EDGE_TOP_RIGHT]:
+		room = room.grow_side(SIDE_TOP, room.position.y - area.position.y)
+	elif edge in [DisplayServer.WINDOW_EDGE_BOTTOM, DisplayServer.WINDOW_EDGE_BOTTOM_LEFT, DisplayServer.WINDOW_EDGE_BOTTOM_RIGHT]:
+		room = room.grow_side(SIDE_BOTTOM, area.end.y - room.end.y)
+	# of exactly the screen's size Godot takes a bare window for a maximized one
+	if room.size in [DisplayServer.screen_get_usable_rect(win.current_screen).size, DisplayServer.screen_get_size(win.current_screen)]:
+		room = room.grow_side(SIDE_BOTTOM, 1)
+	canvas = room
+	place_app()
+	show_part()   # first, so that the larger window is never seen whole
+	if win.position != canvas.position:
+		win.position = canvas.position
+	win.size = canvas.size
+
+# the app in its part of the large window, or in all of the window again
+func place_app() -> void:
+	for c: Control in [app, frame]:
+		if canvas.has_area():
+			c.set_anchors_preset(Control.PRESET_TOP_LEFT)
+			c.position = Vector2(shown.position - canvas.position) / app.ui_scale
+			c.size = Vector2(shown.size) / app.ui_scale
+		else:
+			c.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+func show_part() -> void:
+	var part := PackedVector2Array()
+	if canvas.has_area():
+		var r := Rect2(shown.position - canvas.position, shown.size)
+		part = PackedVector2Array([r.position, Vector2(r.end.x, r.position.y), r.end, Vector2(r.position.x, r.end.y)])
+	get_window().mouse_passthrough_polygon = part
+
+# the mouse, or what WindowCheck pretends
+var pretend: Callable
+
+func mouse_at() -> Vector2i:
+	return pretend.call() if pretend.is_valid() else DisplayServer.mouse_get_position()
 
 func pull() -> void:
 	var win := get_window()
 	if win.mode != Window.MODE_WINDOWED or not win.borderless:
-		pulled = -1
+		end_pull(false)
 		return
-	var to := pulled_to(pulled_rect, pulled, DisplayServer.mouse_get_position() - pulled_from, least())
-	if win.size != to.size:
-		win.size = to.size
-	if win.position != to.position:
-		win.position = to.position
 	still = 0.0
-	if not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
-		pulled = -1
+	if not pretend.is_valid() and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+		end_pull()
+		return
+	var now := Time.get_ticks_usec()
+	if last_drawn > 0:
+		gaps.append((now - last_drawn) / 1000.0)
+	last_drawn = now
+	var to := pulled_to(pulled_rect, pulled, mouse_at() - pulled_from, least())
+	if canvas.has_area():
+		to = to.intersection(canvas)
+		if to == shown:
+			return
+		shown = to
+		place_app()
+		tell_size()
+		await RenderingServer.frame_post_draw   # the picture of that size first, then its outline
+		if pulled != -1 and canvas.has_area():
+			show_part()
+	else:
+		shown = to
+		if win.size != to.size:
+			win.size = to.size
+		if win.position != to.position:
+			win.position = to.position
+
+func end_pull(keep_size := true) -> void:
+	var win := get_window()
+	var was := canvas.has_area()
+	pulled = -1
+	canvas = Rect2i()
+	if was:
+		place_app()
+		if keep_size:
+			if win.size != shown.size:
+				win.size = shown.size
+			if win.position != shown.position:
+				win.position = shown.position
+		show_part()
+	if not pretend.is_valid() and gaps.size() > 10:
+		last_pull = gaps_text(gaps)
+	dirty = 1.0
+
+static func gaps_text(list: Array) -> String:
+	if list.is_empty():
+		return "-"
+	var s := list.duplicate()
+	s.sort()
+	return "그림 %d장, 간격 보통 %.0f ms, 느린 10%% %.0f ms, 가장 오래 %.0f ms" % [s.size(), s[s.size() / 2], s[s.size() * 9 / 10], s[-1]]
 
 # the window with one edge or corner moved, the others where they were
 static func pulled_to(from: Rect2i, edge: int, by: Vector2i, smallest: Vector2i) -> Rect2i:
