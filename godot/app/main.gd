@@ -42,6 +42,8 @@ func _ready() -> void:
 	get_window().files_dropped.connect(on_drop)
 	Omni.files_received.connect(func(r): launcher.received(r))
 	Omni.receiving_started.connect(func(): launcher.show_notice("파일을 정리하는 중입니다…"))
+	if desktop != null and WindowCheck.asked_for() != "":
+		WindowCheck.second(self)
 	var shot_dir := OS.get_environment("OMNIMSX_SHOT")
 	if shot_dir == "" and Omni.android != null and Omni.android.startExtra("omnimsx_tour") != "":
 		shot_dir = Omni.data_dir + "/tour"   # emulator test (adb pulls it)
@@ -111,7 +113,7 @@ func start_game(g: Dictionary, resume: bool) -> void:
 		return
 	var gg := g.duplicate()
 	gg["resume"] = resume
-	launcher.visible = false
+	launcher.rest(true)
 	Omni.game_open = true
 	Omni.apply_orientation(Omni.orientation())
 	game_view = GameView.new(gg)
@@ -129,11 +131,11 @@ func start_game(g: Dictionary, resume: bool) -> void:
 func end_game() -> void:
 	game_view.queue_free()
 	game_view = null
-	launcher.visible = true
 	Omni.game_open = false
 	if desktop != null:
 		desktop.apply_title()
 	Omni.apply_orientation("auto")   # the launcher follows the phone
 	Omni.sync_up()   # Android: savestates, SRAM back to Documents/OmniMSX
 	Omni.scan_library()
+	launcher.rest(false)
 	launcher.pages.reset(launcher.library_page())

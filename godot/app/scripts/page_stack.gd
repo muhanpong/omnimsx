@@ -265,7 +265,28 @@ func full_height() -> float:
 static func text_of(t) -> String:
 	return t.call() if t is Callable else t
 
+# ms from asking for a page to its picture being handed to the screen, of the
+# last pages: what "the menu is slow" means on a computer we cannot see
+static var took: Array = []
+
+func measure() -> void:
+	var from := Time.get_ticks_usec()
+	await RenderingServer.frame_post_draw
+	await get_tree().process_frame   # after the picture went to the screen
+	took.append((Time.get_ticks_usec() - from) / 1000.0)
+	if took.size() > 50:
+		took.pop_front()
+
+static func took_text() -> String:
+	if took.is_empty():
+		return "-"
+	var s := took.duplicate()
+	s.sort()
+	return "보통 %d ms, 가장 오래 %d ms (최근 %d번)" % [s[s.size() / 2], s[-1], s.size()]
+
 func _show(scroll_to: int) -> void:
+	if is_visible_in_tree():
+		measure()
 	fling = 0.0
 	var page: Dictionary = stack.back()
 	title_label.text = text_of(page.get("title", ""))

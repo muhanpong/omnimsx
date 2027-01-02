@@ -29,11 +29,23 @@ func _ready() -> void:
 	column.add_child(pages)
 	fit(center, column)
 	pages.reset(library_page())
-	Omni.library_changed.connect(func(): if pages.depth() == 1: pages.refresh())
+	Omni.library_changed.connect(func(): if visible and pages.depth() == 1: pages.refresh())
 	Omni.storage_changed.connect(func(): pages.refresh())
 	Omni.folder_linked.connect(func(): show_notice(""))
 	Omni.folder_refused.connect(func(): show_notice("폴더를 연결하지 않았습니다. 다음 화면에서 \"이 폴더 사용\"과 \"허용\"을 차례로 눌러 주세요."))
-	get_viewport().size_changed.connect(func(): fit(center, column))
+	get_viewport().size_changed.connect(func(): if visible: fit(center, column))
+	visibility_changed.connect(func(): if visible: fit(center, column))
+
+# Behind a game it keeps its size: laying out a long library at each step of a
+# window being pulled made the game jerk.
+func rest(on: bool) -> void:
+	if on:
+		var s := size
+		set_anchors_preset(Control.PRESET_TOP_LEFT)
+		size = s
+	else:
+		set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	visible = not on
 
 # The column in the middle: on a wide touch screen (a tablet held sideways, a
 # foldable opened) wider, with long lists in two columns. Again at each turn

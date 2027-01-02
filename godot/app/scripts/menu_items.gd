@@ -171,7 +171,7 @@ func game_defs() -> Dictionary:
 		"game.screenshot": {"when": func(): return gv.desktop != null, "do": func(): gv.screenshot()},
 		"game.record": {"when": func(): return gv.recording.possible(), "icon": func(): return "stop" if gv.recording.on else "record",
 			"text": func(t): return "끝 " + Recording.clock(gv.recording.seconds()) if gv.recording.on else t, "do": func(): gv.recording.toggle()},
-		"game.exit": {"do": func(): gv.exit_game()},
+		"game.exit": {"leave": true, "do": func(): gv.exit_game()},
 		# media
 		"page:media": {"now": func(): return gv.disk_now().trim_prefix("디스크 ") if gv.tile_height() < 70.0 else gv.disk_now()},
 		"media.disks": {"build": func(body, t): gv.media.build_disks(body, t)},

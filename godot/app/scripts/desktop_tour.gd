@@ -200,6 +200,13 @@ func strip_test() -> void:
 	check("any size, the picture with it", win.size == Vector2i(917, 633 + row_px) and gv.screen.drawn_px.size == Vector2i(844, 633) and w.frame.visible, "%s %s %s" % [win.size, gv.screen.drawn_px, s.hint_text.text])
 	await shot("s0-edge")
 	w.set_hot(-1)
+	# the row pressed twice: as large as the screen, and back
+	w.toggle_large()
+	await pause(1.0)
+	var large := win.size
+	w.toggle_large()
+	await pause(1.0)
+	check("as large as the screen and back", large.x > 917 and large.y > 633 + row_px and win.size == Vector2i(917, 633 + row_px) and win.borderless, "%s %s" % [large, win.size])
 	w.set_window_size(Vector2i(800, 600 + row_px))
 	await pause(2.0)
 	await point(s.cart)

@@ -3,7 +3,7 @@ config_version=5
 [application]
 
 config/name="OmniMSX"
-config/version="0.4.54"
+config/version="0.4.58"
 run/main_scene="res://main.tscn"
 config/use_custom_user_dir=true
 config/custom_user_dir_name="OmniMSX"
@@ -28,6 +28,7 @@ window/handheld/orientation=6
 
 textures/vram_compression/import_etc2_astc=true
 renderer/rendering_method="gl_compatibility"
+gl_compatibility/driver.windows="opengl3_angle"
 renderer/rendering_method.mobile="gl_compatibility"
 
 [editor_plugins]

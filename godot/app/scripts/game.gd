@@ -404,6 +404,12 @@ func build_perf(body: VBoxContainer) -> void:
 	body.add_child(l)
 	body.add_child(UI.caption("코어가 MSX 한 프레임을 만드는 데 걸린 시간입니다. 100%를 넘으면 게임이 느려지거나 소리가 끊깁니다. 터치와 메뉴는 따로 돌아서 그대로입니다."))
 	body.add_child(UI.chips([UI.chip("게임하며 10초 재기", false, perf_run)]))
+	body.add_child(UI.caption("메뉴 페이지가 나오기까지: %s\n그래픽: %s" % [PageStack.took_text(), graphics_text()]))
+	if desktop != null:
+		WindowCheck.build(body, self)
+
+func graphics_text() -> String:
+	return "%s · %s · 창 %dx%d" % [RenderingServer.get_video_adapter_name(), RenderingServer.get_current_rendering_driver_name(), get_window().size.x, get_window().size.y]
 
 func build_sound_thread(body: VBoxContainer, title: String) -> void:
 	body.add_child(UI.section(title))
@@ -460,6 +466,7 @@ func diagnostics_text() -> String:
 	lines.append("picture: %s, window %s" % [screen.summary(), get_window().size])
 	lines.append("audio: " + audio_summary())
 	lines.append("perf: " + perf_summary())
+	lines.append("pages: %s, graphics: %s" % [PageStack.took_text(), graphics_text()])
 	lines.append("sound thread: %s %s" % [sound_thread(), str(perf_by_sound)])
 	if jog != null:
 		lines.append("jog shuttle: " + jog.summary())
