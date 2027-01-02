@@ -26,6 +26,9 @@ var windowed := Rect2i()    # its place while neither maximized nor full screen
 var before_full := Window.MODE_WINDOWED
 var frame: Control          # shows where the bare window ends (draw_frame)
 var hot := -1               # the edge the mouse is on
+var pulled := -1            # the edge that pull() moves
+var pulled_from := Vector2i()   # the mouse and the window when that began
+var pulled_rect := Rect2i()
 var lifted := NOWHERE       # where the mouse took hold of a window that fills the screen
 
 static func on() -> bool:
@@ -64,7 +67,7 @@ func resized() -> void:
 		gv.strip.say("그림 %.1f배" % (gv.screen.drawn_px.size.y / float(maxi(1, gv.screen.plan_now.get("dots", Picture.DOTS).y))))
 
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_WM_MOUSE_EXIT:
+	if what == NOTIFICATION_WM_MOUSE_EXIT and pulled == -1:
 		set_hot(-1)
 
 # --- place and size ----------------------------------------------------------
@@ -108,6 +111,8 @@ func keep() -> void:
 
 func _process(delta: float) -> void:
 	var win := get_window()
+	if pulled != -1:
+		pull()
 	if lifted != NOWHERE:
 		lift()
 	if fills() and win.borderless and win.mode == Window.MODE_MAXIMIZED:
@@ -326,6 +331,47 @@ func draw_frame() -> void:
 	for r in parts:
 		frame.draw_rect(r, UI.FG)
 
+# Windows sizes a window in a loop of its own, in which the app gets to draw
+# only now and then: the picture comes long after the edge. There the app
+# itself moves the edge, once for each picture. Elsewhere the window manager
+# does it (on Wayland only it can).
+func start_resize(edge: int) -> void:
+	if OS.get_name() != "Windows":
+		DisplayServer.window_start_resize(edge)
+		return
+	pulled = edge
+	pulled_from = DisplayServer.mouse_get_position()
+	pulled_rect = Rect2i(get_window().position, get_window().size)
+
+func pull() -> void:
+	var win := get_window()
+	if win.mode != Window.MODE_WINDOWED or not win.borderless:
+		pulled = -1
+		return
+	var to := pulled_to(pulled_rect, pulled, DisplayServer.mouse_get_position() - pulled_from, least())
+	if win.size != to.size:
+		win.size = to.size
+	if win.position != to.position:
+		win.position = to.position
+	still = 0.0
+	if not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+		pulled = -1
+
+# the window with one edge or corner moved, the others where they were
+static func pulled_to(from: Rect2i, edge: int, by: Vector2i, smallest: Vector2i) -> Rect2i:
+	var to := from
+	if edge in [DisplayServer.WINDOW_EDGE_LEFT, DisplayServer.WINDOW_EDGE_TOP_LEFT, DisplayServer.WINDOW_EDGE_BOTTOM_LEFT]:
+		to.size.x = maxi(from.size.x - by.x, smallest.x)
+		to.position.x = from.end.x - to.size.x
+	elif edge in [DisplayServer.WINDOW_EDGE_RIGHT, DisplayServer.WINDOW_EDGE_TOP_RIGHT, DisplayServer.WINDOW_EDGE_BOTTOM_RIGHT]:
+		to.size.x = maxi(from.size.x + by.x, smallest.x)
+	if edge in [DisplayServer.WINDOW_EDGE_TOP, DisplayServer.WINDOW_EDGE_TOP_LEFT, DisplayServer.WINDOW_EDGE_TOP_RIGHT]:
+		to.size.y = maxi(from.size.y - by.y, smallest.y)
+		to.position.y = from.end.y - to.size.y
+	elif edge in [DisplayServer.WINDOW_EDGE_BOTTOM, DisplayServer.WINDOW_EDGE_BOTTOM_LEFT, DisplayServer.WINDOW_EDGE_BOTTOM_RIGHT]:
+		to.size.y = maxi(from.size.y + by.y, smallest.y)
+	return to
+
 static func edge_cursor(edge: int) -> Input.CursorShape:
 	match edge:
 		DisplayServer.WINDOW_EDGE_LEFT, DisplayServer.WINDOW_EDGE_RIGHT: return Input.CURSOR_HSIZE
@@ -398,6 +444,9 @@ func _input(event: InputEvent) -> void:
 		return
 	if event is InputEventMouseMotion and event.relative != Vector2.ZERO:
 		still = 0.0
+	if pulled != -1:
+		get_viewport().set_input_as_handled()
+		return
 	# window pixels: the event is in the app's units
 	var p := get_viewport().get_final_transform() * (event as InputEventMouse).position
 	var edge := edge_at(p)
@@ -407,7 +456,7 @@ func _input(event: InputEvent) -> void:
 		Input.set_default_cursor_shape(edge_cursor(edge))
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed and get_window().borderless:
 		if edge != -1:
-			DisplayServer.window_start_resize(edge)
+			start_resize(edge)
 		elif event.alt_pressed and not is_full():
 			if app.game_view != null:
 				app.game_view.release_input()
@@ -476,10 +525,17 @@ static func times_text(t: float) -> String:
 	return ("%d배" % int(t)) if t == floorf(t) else "%.1f배" % t
 
 # 게임 창, for the in-game screen page
-# the window manager answers a moment later
+# The chip lights up with the next picture; again a moment later where the
+# window manager made something else of the window by then.
 func tell_later(changed: Callable) -> void:
+	await get_tree().process_frame
+	var win := get_window()
+	var was := [win.size, win.mode]
+	if changed.is_valid():
+		changed.call()
 	await get_tree().create_timer(0.25).timeout
-	changed.call()
+	if was != [win.size, win.mode] and changed.is_valid():
+		changed.call()
 
 func build_window(body: VBoxContainer, title: String, changed: Callable) -> void:
 	var win := get_window()

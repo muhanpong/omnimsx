@@ -84,7 +84,7 @@ func run(r: Node, d: String) -> void:
 	Omni.scan_library()
 	await settle()
 	check("letters", letters(ps) == "#0ABCDEFGHIJKLMNOPQRSTUVWXYZㄱㄷㅅㅇあ", letters(ps))
-	var listed := rows(ps).size()
+	var listed := rows(ps).size() + ps.index.late.size()   # the last ones are made when seen
 	check("all games listed", listed == NAMES.size(), listed)
 	# two games played: on top too, and an arrow back there
 	for g in Omni.library:

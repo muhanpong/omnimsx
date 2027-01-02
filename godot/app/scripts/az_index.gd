@@ -10,6 +10,8 @@ extends Control
 # letters when it finds such lines. A shorter list stays as it was.
 
 const LONG := 20               # rows from which a list gets its letters
+const AT_ONCE := 30            # rows made with the page; the others when they
+                               # are about to be seen (500 rows took 0.3 s)
 const WIDTH := 36.0
 const CELL := 34.0             # at most, per letter
 const TEXT := 12
@@ -25,6 +27,7 @@ var pages: PageStack
 var entries: Array = []        # [letter, its line in the list (null: the top)]
 var current := -1
 var held := false
+var late: Array = []           # places whose rows are still to be made
 var shown_scroll := -1         # scroll position `current` belongs to
 
 static func letter_of(name: String) -> String:
@@ -61,6 +64,8 @@ static func fill(body: VBoxContainer, items: Array, name_of: Callable, row_of: C
 	list.sort_custom(func(a, b): return a[0] < b[0] if a[0] != b[0] else a[1].naturalnocasecmp_to(b[1]) < 0)
 	var last := -1
 	var into: Container = body
+	var made := 0
+	var high := 0.0
 	for e in list:
 		if e[0] != last:
 			last = e[0]
@@ -68,7 +73,31 @@ static func fill(body: VBoxContainer, items: Array, name_of: Callable, row_of: C
 			line.set_meta("az", ORDER[last])
 			body.add_child(line)
 			into = holder(body)
-		into.add_child(row_of.call(e[2]))
+		if made < AT_ONCE:
+			var row: Control = row_of.call(e[2])
+			into.add_child(row)
+			high = row.custom_minimum_size.y
+			made += 1
+		else:
+			var place := Control.new()   # as high as a row: nothing moves later
+			place.custom_minimum_size.y = high
+			place.set_meta("row", row_of.bind(e[2]))
+			into.add_child(place)
+
+# the row that belongs in a place kept by fill()
+static func make(place: Control) -> Control:
+	if not place.has_meta("row"):
+		return place
+	var row: Control = place.get_meta("row").call()
+	var into := place.get_parent()
+	var at := place.get_index()
+	into.remove_child(place)
+	into.add_child(row)
+	into.move_child(row, at)
+	row.position = place.position   # until the list is laid out again
+	row.size = place.size
+	place.queue_free()
+	return row
 
 static func holder(body: VBoxContainer) -> Container:
 	var columns: int = body.get_meta("columns", 1)
@@ -90,6 +119,10 @@ func read(body: VBoxContainer) -> void:
 	held = false
 	current = -1
 	shown_scroll = -1
+	late = []
+	for c in body.find_children("*", "Control", true, false):
+		if c.has_meta("row") and not c.is_queued_for_deletion():
+			late.append(c)
 	var above := false         # something before the first letter
 	for c in body.get_children():
 		if c.is_queued_for_deletion():
@@ -133,14 +166,34 @@ func row_beside(row: Control, d: int) -> Control:
 			first = first.shown()[0]
 		if d > 0 and first.global_position.y > here:
 			go(entries.find(e))
-			return first
+			return make(first)
 		if d < 0 and first.global_position.y < here:
 			found = first
 	if found != null:
 		go(entry_at(found.global_position.y - pages.body.global_position.y))
-	return found
+		return make(found)
+	return null
+
+# the rows a screen above and below what is seen
+func make_near() -> void:
+	var view := pages.scroll.get_global_rect()
+	if view.size.y <= 0.0:
+		return
+	view = view.grow(view.size.y)
+	var left := []
+	for p in late:
+		if not is_instance_valid(p) or not p.has_meta("row") or p.get_parent() == null:
+			continue
+		var r: Rect2 = p.get_global_rect()
+		if r.size.x > 0.0 and r.position.y < view.end.y and r.end.y > view.position.y:
+			make(p)
+		else:
+			left.append(p)
+	late = left
 
 func _process(_delta: float) -> void:
+	if visible and not late.is_empty() and is_visible_in_tree():
+		make_near()
 	if visible and not held and pages.scroll.scroll_vertical != shown_scroll:
 		shown_scroll = pages.scroll.scroll_vertical
 		var now := entry_at(shown_scroll + 1.0)

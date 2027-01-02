@@ -42,6 +42,10 @@ static func make_theme() -> Theme:
 	var t := Theme.new()
 	t.default_font = font
 	t.default_font_size = 16
+	# A label is measured once before it knows this theme. With the engine's own
+	# font, which has no Hangul, each label then searched the system for one:
+	# 1 ms apiece, most of the time a page took to open.
+	ThemeDB.get_default_theme().default_font = font
 	t.set_color("font_color", "Label", FG)
 	t.set_color("font_color", "Button", FG)
 	t.set_color("font_hover_color", "Button", FG)
